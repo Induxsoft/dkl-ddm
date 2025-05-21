@@ -516,8 +516,8 @@ program "dbm"
 
         exception
         {
-            if dbr.is_open(db){ do dbr.close(db) }
             do print(last_error())
+            if isset("db"){ if dbr.is_open(db){ do dbr.close(db) } }
             return @false
         }
     }
