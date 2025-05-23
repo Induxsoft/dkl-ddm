@@ -16,10 +16,16 @@ program "dbm"
 
     do _map_function(-1, "System.IO.Path", "GetTempPath", "GetTempPath", "", "$")
     // do _map_function(-1, "System.IO.Directory", "GetCurrentDirectory", "GetCurrentDirectory", "", "$")
-
+    do _map_function(@lib_dbr,"induxsoft.Connections.Manager","ResetStorage","reset","void","void")
+    function ResetDB()
+    {
+        do reset()
+        exception{}
+    }
     function dbm.getEngineType(qname)
     {
         //#region getEngineType()
+        do ResetDB()
         ref info = dba.getconnection(qname)
         return @@(info,"$Engine")
     }
@@ -525,6 +531,7 @@ program "dbm"
     function dbm.getDDM(&db,dbname)
     {
         //#region getDDM()
+        do ResetDB()
         ref info = dba.getconnection(dbr.full_qname(db))
         ref sbuffer = text.create()
 
@@ -630,6 +637,7 @@ program "dbm"
     function dbm.getSchema(&db,dbname)
     {
         //#region getSchema()
+        do ResetDB()
         ref info = dba.getconnection(dbr.full_qname(db))
 
         if dbname != "" { info<"DefaultSchema"> : dbname }
