@@ -61,8 +61,9 @@ program "dbm"
 
         ref tbl1 = dbr.rec(db,"SHOW TABLES LIKE 'sys_model_log';",@null)
         ref tbl2 = dbr.rec(db,"SHOW TABLES LIKE 'sys_model_ddl_log';",@null)
+        ref tbl3 = dbr.rec(db,"SHOW TABLES LIKE 'sys_packs';",@null)
 
-        if not(isnull(tbl1)) && not(isnull(tbl2)) { exist = @true }
+        if not(isnull(tbl1)) && not(isnull(tbl2)) && not(isnull(tbl3)) { exist = @true }
 
         return exist
     }
@@ -423,6 +424,7 @@ program "dbm"
 
         ref result = dbr.rec(db,"SELECT * FROM sys_model_log WHERE sys_pk = @id",params)
         
+
         do dbr.close(db)
         do print("Modelo instalado con éxito")
         return @true
@@ -451,7 +453,73 @@ program "dbm"
             return @false
         }
     }
+    function get.manifest(src,pack_id)
+    {
+        if src == ""
+        {
+            src = _get(@_run_settings,"$SourceCodeFile")
+            src=dir.name(src)
+        }
+        
+        path_manifiest=path.concat(src,pack_id + ".manifest")
 
+        if not(file.exists(path_manifiest)){return @null}
+
+        ref manifiest=from.json(file.rtext(path_manifiest))
+        return manifiest
+    }
+    @path_deployed_md5="_deployed/db34bd7c09326754137a1adf95068874/"
+    function catalog.manifest(pack)
+    {
+        if not(dir.exists(@path_deployed_md5)){return @null}
+
+        ref manifest=get.manifest(@path_deployed_md5,pack)
+        if not(isnull(manifest)){return manifest}
+
+        path_catalog=path.concat(@path_deployed_md5,"catalog.json")
+        if not(file.exists(path_catalog)){return @null}
+
+        ref catalog=from.json(file.rtext(path_catalog))
+        
+        ref data=@@(catalog,"&"+pack)
+        
+        if isnull(data){return @null}
+
+        name_file=file.justname(list.str(data,0))
+        
+        return get.manifest(@path_deployed_md5,name_file)
+        
+        exception
+        {
+            do print(">> "+last_error())
+
+            return @null
+        }
+    }
+    
+    function set.version(&db,pack,&manifiest)
+    {
+        if trim(pack) == ""{return}
+        
+        if isnull(manifiest){ref manifiest=catalog.manifest(pack)}
+        
+        version=@@(manifiest,"$schema_ver")
+
+        do print("Estableciendo versión: "+version+" paquete: "+pack)
+
+        sql="INSERT INTO sys_packs(sys_timestamp,pack,`schema_ver`) VALUES(NOW(),@pack,@version)
+        ON DUPLICATE KEY UPDATE
+        sys_timestamp=NOW(),
+        `schema_ver`=@version"
+
+        new sys_packs
+        {
+            @"pack":pack
+            @"version":version
+        }
+
+        do dbr.execute(db,sql,sys_packs)
+    }
     function dbm.showLastError(qname)
     {
         //#region showLastError()

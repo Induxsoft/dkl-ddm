@@ -3,6 +3,13 @@ model "dbm.sys_tables"
 {
     #include "induxsoft.abstracts.ddm"
 
+    entity "sys_packs"
+    {
+        @"pack" string(50) required unique
+        @"schema_ver" string(32) required
+        @"sys_timestamp" datetime
+    }
+
     entity "sys_model_log" : "TableModel"
     {
         @"source" string(255) required
