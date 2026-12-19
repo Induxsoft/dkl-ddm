@@ -60,7 +60,9 @@ module "Enlace CRUD-L de elementos:"
 
 	// Archivo del motor que se sirve al navegador (element.client.js, chart.umd.min.js). Orden: la copia del paquete
 	// en <paquete>/_elem/ (paquetes que aún la traen), @elem_home si está definida, y la extensión instalada con
-	// dkl-ddm en la raíz de Devkron (se busca subiendo desde la carpeta del paquete).
+	// dkl-ddm en la raíz de Devkron: subiendo desde la carpeta del paquete, en la carpeta de dkl (AppContext.BaseDirectory)
+	// y en el directorio de trabajo. En V12 la ruta de la petición no cuelga de la raíz: valen las dos últimas.
+	do _map_function(-1, "System.AppContext", "get_BaseDirectory", "elem.__basedir", "void", "$")
 	elem.crudl.asset::name
 	{
 		d = elem.crudl.pack_dir()
@@ -79,6 +81,9 @@ module "Enlace CRUD-L de elementos:"
 			if p == "" || p == d { i = 8 }
 			d = p
 		}
+		f = path.concat(elem.__basedir(), name)
+		if file.exists(f) { return f }
+		if file.exists(name) { return name }
 		do elem.__err(305, "No se encontró " + name + " de la extensión element (instale dkl-ddm en la raíz de Devkron)")
 		return ""
 	}

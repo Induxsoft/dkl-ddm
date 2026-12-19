@@ -263,7 +263,7 @@ Los archivos incluidos son:
 * `install-model.dkl` - Instalador de modelos (DDM); con motores distintos de MySQL usa `install-model.sqlserver.dkl`, `install-model.postgresql.dkl` o `install-model.firebird.dkl`
 * `dbm.dkl`, `dbm.reverse.dkl`, `ddm.json.dkl` - Bitácora de modelos, ingeniería inversa y comparación (los usan los anteriores)
 * `element.dkh`, `ddm-element.dkh`, `element.*.dkh`, `element.client.js`, `chart.umd.min.js`, `element.validar.dkl` - La extensión `element` (ver más abajo)
-* `dkl-ddm.version` - Versión de esta distribución (la revisa la consola del entorno de desarrollo, DevEnv)
+* `dkl-ddm.version` - Versión de esta distribución (1.0.1) (la revisa la consola del entorno de desarrollo, DevEnv)
 
 ## Motores de base de datos
 
