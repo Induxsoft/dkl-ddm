@@ -1,0 +1,42 @@
+motor: SQL_SERVER  política: none
+OK     elem.config toma el motor de la conexión (SQL_SERVER)
+== lectura
+OK     list de clientes
+OK     list excluye las 2 bajas lógicas (estatus 'B'; obtuvo 8)
+OK     read por clave rfc
+OK     list de productos (llave de texto)
+OK     8 productos (obtuvo 8)
+OK     list de una tabla sin llave primaria
+OK     5 renglones de bitácora (obtuvo 5)
+OK     list de pedidos
+OK     6 pedidos (obtuvo 6)
+OK     read de un pedido con sus partidas (llave compuesta, solo lectura)
+OK     el pedido trae partidas
+OK     la referencia al cliente se resuelve (rfc XAXX010101001)
+OK     productos: llave de texto, escritura pendiente [215]
+OK     bitácora sin llave primaria [215]
+== escritura en tabla externa (none)
+OK     alta de cliente (autonumérico)
+OK     id_cliente nuevo = 11
+OK     fecha_alta (sys_dtcreated mapeado) se llenó
+OK     fecha_mod (sys_recver mapeado) viaja en el documento: 2026-12-19T23:04:10
+OK     concurrencia por fecha de modificación: versión vieja [206]
+OK     update con la fecha leída
+OK     baja lógica
+OK     la baja lógica deja estatus 'B' (when "B")
+OK     list después de la baja
+OK     sigue en 8 (obtuvo 8)
+OK     alta de pedido (llave por secuencia o autonumérico)
+OK     id del pedido nuevo = 7
+OK     usuario (sys_user mapeado) = prueba
+OK     referencia a un cliente que no existe [207]
+OK     partidas: llave compuesta (escritura pendiente) [215]
+== tabla propia (link, sin llave foránea)
+OK     alta en la tabla propia con referencia a la externa
+OK     sys_pk de la nota = 1
+OK     element valida la referencia lógica al escribir [207]
+OK     list de notas con su cliente
+OK     la nota trae el nombre del cliente externo
+
+Pasan: 35  Fallan: 0
+

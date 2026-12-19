@@ -1,0 +1,30 @@
+motor: SQL_SERVER  política: readonly
+OK     elem.config toma el motor de la conexión (SQL_SERVER)
+== lectura
+OK     list de clientes
+OK     list excluye las 2 bajas lógicas (estatus 'B'; obtuvo 8)
+OK     read por clave rfc
+OK     list de productos (llave de texto)
+OK     8 productos (obtuvo 8)
+OK     list de una tabla sin llave primaria
+OK     5 renglones de bitácora (obtuvo 5)
+OK     list de pedidos
+OK     6 pedidos (obtuvo 6)
+OK     read de un pedido con sus partidas (llave compuesta, solo lectura)
+OK     el pedido trae partidas
+OK     la referencia al cliente se resuelve (rfc XAXX010101001)
+OK     productos: llave de texto, escritura pendiente [215]
+OK     bitácora sin llave primaria [215]
+== política solo lectura
+OK     readonly: no da de alta [215]
+OK     readonly: lee
+OK     readonly: no borra [215]
+== tabla propia (link, sin llave foránea)
+OK     alta en la tabla propia con referencia a la externa
+OK     sys_pk de la nota = 1
+OK     element valida la referencia lógica al escribir [207]
+OK     list de notas con su cliente
+OK     la nota trae el nombre del cliente externo
+
+Pasan: 23  Fallan: 0
+
