@@ -262,8 +262,10 @@ Los archivos incluidos son:
 * `ddm.mysql.dkl`, `ddm.sqlserver.dkl`, `ddm.postgresql.dkl`, `ddm.firebird.dkl` - Funciones de generación de SQL de cada motor
 * `install-model.dkl` - Instalador de modelos (DDM); con motores distintos de MySQL usa `install-model.sqlserver.dkl`, `install-model.postgresql.dkl` o `install-model.firebird.dkl`
 * `dbm.dkl`, `dbm.reverse.dkl`, `ddm.json.dkl` - Bitácora de modelos, ingeniería inversa y comparación (los usan los anteriores)
+* `dbm.external.dkl` - Ingeniería inversa como modelo **externo** de `element` para bases ajenas: `dbgen db=<conexión> out=<archivo.ddm> external=add|none|readonly` (desde 1.1.0; ver `element/ESPEC-externo.md`)
 * `element.dkh`, `ddm-element.dkh`, `element.*.dkh`, `element.client.js`, `chart.umd.min.js`, `element.validar.dkl` - La extensión `element` (ver más abajo)
-* `dkl-ddm.version` - Versión de esta distribución (1.0.1) (la revisa la consola del entorno de desarrollo, DevEnv)
+* `element.control.dkl` - Campos de control para una base ajena: propone (y con `aplicar=1` agrega) las columnas `sys_` que falten, solo con nulos, tras verificar el permiso de `ALTER`; genera la reversa sin aplicarla (desde 1.1.0)
+* `dkl-ddm.version` - Versión de esta distribución (1.1.0) (la revisa la consola del entorno de desarrollo, DevEnv)
 * `pack.manifest` - Manifiesto para la distribución de V12 (id `dkl-ddm`, sin `installable`). `deployv12` lo guarda como `_deployed/<md5 de la fuente>/dkl-ddm.manifest` y no lo deja en la raíz
 
 ### Versiones y distribución con V12
