@@ -13,6 +13,7 @@ program "dbm"
     * #include "ddm.json.dkl"
     * #include "ddm.mysql.dkl"
     */
+    #include "dbm.reverse.dkl"
 
     do _map_function(-1, "System.IO.Path", "GetTempPath", "GetTempPath", "", "$")
     // do _map_function(-1, "System.IO.Directory", "GetCurrentDirectory", "GetCurrentDirectory", "", "$")
@@ -22,6 +23,13 @@ program "dbm"
         do reset()
         exception{}
     }
+    // Motor de la instalación en curso. Lo fijan los install-model.<motor>.dkl; sin fijar es MySQL (comportamiento original).
+    function dbm.eng()
+    {
+        if isset("@dbm_engine") { return @dbm_engine }
+        return "MY_SQL"
+    }
+
     function dbm.getEngineType(qname)
     {
         //#region getEngineType()
@@ -51,12 +59,14 @@ program "dbm"
         ref schema = getTableSchema("dbm.sys_tables.ddm")
         sql_create_dbm_sys_tables = getSQL(schema)
 
-        do dbr.execute(db,sql_create_dbm_sys_tables,@null)
+        if dbm.eng() != "MY_SQL" { do dbm.rev.execScript(db,dbm.eng(),sql_create_dbm_sys_tables) }
+        else { do dbr.execute(db,sql_create_dbm_sys_tables,@null) }
     }
 
     function dbm.existLogTables(&db)
     {
         //#region existLogTables()
+        if dbm.eng() != "MY_SQL" { return dbm.rev.hasLogTables(db,dbm.eng()) }
         exist = @false
 
         ref tbl1 = dbr.rec(db,"SHOW TABLES LIKE 'sys_model_log';",@null)
@@ -90,6 +100,7 @@ program "dbm"
             @"success": res
             @"message": msg
         }
+        if dbm.eng() != "MY_SQL" { do field.remove(sys_model_ddl_log,"sys_pk") }
         do dbr.insert(db,"sys_model_ddl_log",sys_model_ddl_log)
     }
 
@@ -196,7 +207,7 @@ program "dbm"
 
         ref schema = jsonmodel
 
-        str_model = dbr.str(db,"SELECT IFNULL((SELECT model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC LIMIT 1),'{}') AS model;",@null)
+        str_model = dbr.str(db,dbm.rev.sql(dbm.eng(),"last_model","SELECT IFNULL((SELECT model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC LIMIT 1),'{}') AS model;"),@null)
         ref current_model = from.json(str_model)
         if list.count(list.create_from_fields(current_model)) > 0 
         {
@@ -248,6 +259,7 @@ program "dbm"
             sys_model_log<"compatible"> : @@(fo,"#compatible")
         }
         
+        if dbm.eng() != "MY_SQL" { do field.remove(sys_model_log,"sys_pk") }
         do dbr.insert(db,"sys_model_log",sys_model_log)
         LAST_ID = dbr.num(db,"SELECT MAX(sys_pk) FROM sys_model_log",@null)
         new params { @"id": LAST_ID }
@@ -273,6 +285,7 @@ program "dbm"
 
             // Obtener SQL CREATE TABLE
             sql_create_table = trim(create_table(tdata))
+            sql_create_table = dbm.rev.ddl(dbm.eng(),sql_create_table)
             do dbr.execute(db,sql_create_table,@null)
             do dbm.insert_sys_model_ddl_log(db,LAST_ID,"create_table",sql_create_table,tdata,@true,"")
             do dbm.updateModel(current_model,tdata,"new_table")
@@ -320,6 +333,7 @@ program "dbm"
             ref idx = @@(index,"&idx")
             sql_idx = @@(index,"$sql")
 
+            sql_idx = dbm.rev.ddl(dbm.eng(),sql_idx)
             do dbr.execute(db,sql_idx,@null)
             do dbm.insert_sys_model_ddl_log(db,LAST_ID,"create_index",sql_idx,idx,@true,"")
             do print("nuevo indice: " + @@(idx,"$name") + " en " + @@(index,"$tbl"))
@@ -339,6 +353,7 @@ program "dbm"
             ref col = @@(reference,"&col")
             sql_ref = @@(reference,"$sql")
 
+            sql_ref = dbm.rev.ddl(dbm.eng(),sql_ref)
             do dbr.execute(db,sql_ref,@null)
             do dbm.insert_sys_model_ddl_log(db,LAST_ID,"create_reference",sql_ref,col,@true,"")
             do print("nuevo fk: " + @@(reference,"$tbl") + "." + @@(col,"$name") + " a " + @@(col,"$reference") + "." + @@(col,"$keyfield"))
@@ -368,6 +383,7 @@ program "dbm"
                     case "new"
                     {
                         sql = new_column(act)
+                        sql = dbm.rev.ddl(dbm.eng(),sql)
                         do dbr.execute(db,sql,@null)
                         do dbm.insert_sys_model_ddl_log(db,LAST_ID,"new_column",sql,act,@true,"")
                         do dbm.updateModel(current_model,act,"new_column")
@@ -386,6 +402,7 @@ program "dbm"
                     case "change"
                     {
                         sql = change_column(act)
+                        sql = dbm.rev.ddl(dbm.eng(),sql)
                         do dbr.execute(db,sql,@null)
                         do dbm.insert_sys_model_ddl_log(db,LAST_ID,"change_column",sql,act,@true,"")
                         do dbm.updateModel(current_model,act,"change_column")
@@ -518,6 +535,7 @@ program "dbm"
             @"version":version
         }
 
+        sql = dbm.rev.sql(dbm.eng(),"set_version",sql)
         do dbr.execute(db,sql,sys_packs)
     }
     function dbm.showLastError(qname)
@@ -526,7 +544,7 @@ program "dbm"
         ref db = dbr.open(qname)
         do dbm.checkLogTables(db)
 
-        last_error = dbr.str(db,"SELECT message FROM sys_model_ddl_log WHERE NOT IFNULL(success,0) ORDER BY sys_pk DESC LIMIT 1;",@null)
+        last_error = dbr.str(db,dbm.rev.sql(dbm.eng(),"last_error","SELECT message FROM sys_model_ddl_log WHERE NOT IFNULL(success,0) ORDER BY sys_pk DESC LIMIT 1;"),@null)
         if trim(last_error) == "" { last_error = "No se encontraron errores." }
 
         do dbr.close(db)
@@ -545,7 +563,7 @@ program "dbm"
         ref db = dbr.open(qname)
         // do dbm.checkLogTables(db)
 
-        last_model = dbr.str(db,"SELECT IFNULL((SELECT model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC LIMIT 1),'{}') AS model;",@null)
+        last_model = dbr.str(db,dbm.rev.sql(dbm.eng(),"last_model","SELECT IFNULL((SELECT model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC LIMIT 1),'{}') AS model;"),@null)
 
         do dbr.close(db)
         do print(last_model)
@@ -581,6 +599,7 @@ program "dbm"
             @"success": @true
             @"model": to.json(schema)
         }
+        if dbm.eng() != "MY_SQL" { do field.remove(sys_model_log,"sys_pk") }
         do dbr.insert(db,"sys_model_log",sys_model_log)
 
         do dbr.close(db)
@@ -601,6 +620,13 @@ program "dbm"
         //#region getDDM()
         do ResetDB()
         ref info = dba.getconnection(dbr.full_qname(db))
+        if not(isanyword(@@(info,"$Engine"),",MY_SQL"))
+        {
+            // SQL Server, PostgreSQL y Firebird: dbm.reverse.dkl (dbname es el esquema del motor)
+            ref rdef = dbm.rev.defaults(db,@@(info,"$Engine"),info,dbname)
+            ref rschema = dbm.rev.getSchema(db,@@(info,"$Engine"),@@(rdef,"$schema"),@@(rdef,"$dbname"))
+            return dbm.rev.schemaToDDM(rschema)
+        }
         ref sbuffer = text.create()
 
         if dbname != "" { info<"DefaultSchema"> : dbname }
@@ -707,6 +733,12 @@ program "dbm"
         //#region getSchema()
         do ResetDB()
         ref info = dba.getconnection(dbr.full_qname(db))
+        if not(isanyword(@@(info,"$Engine"),",MY_SQL"))
+        {
+            // SQL Server, PostgreSQL y Firebird: dbm.reverse.dkl (dbname es el esquema del motor)
+            ref rdef = dbm.rev.defaults(db,@@(info,"$Engine"),info,dbname)
+            return dbm.rev.getSchema(db,@@(info,"$Engine"),@@(rdef,"$schema"),@@(rdef,"$dbname"))
+        }
 
         if dbname != "" { info<"DefaultSchema"> : dbname }
         else { dbname = @@(info,"$DefaultSchema") }

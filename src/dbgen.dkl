@@ -42,6 +42,14 @@ program "dbgen"
         gen = "gen_sqlserver.dkl"
         fmt = "sql"
     }
+    else if isanyword(fmt,"postgresql,postgres,pgsql,gen_postgresql,gen_postgresql.dkl") {
+        gen = "gen_postgresql.dkl"
+        fmt = "sql"
+    }
+    else if isanyword(fmt,"firebird,gen_firebird,gen_firebird.dkl") {
+        gen = "gen_firebird.dkl"
+        fmt = "sql"
+    }
 
     ref schema = @null
     output = ""

@@ -1,0 +1,494 @@
+#include "dkli.dkh"
+#!
+module "Ingeniería inversa de DDM (SQL Server, PostgreSQL, Firebird):"
+{
+    /*
+    * dbm.reverse.dkl — lee el catálogo de una base existente y devuelve su modelo DDM crudo (solo tablas).
+    * MySQL sigue en dbm.getDDM / dbm.getSchema (dbm.dkl), sin cambios. Este archivo atiende los demás motores:
+    * SQL_SERVER, POSTGRE_SQL y FB_SQL (nombres de motor de Devkron, adapters.xml).
+    *
+    * Salida: la misma forma de esquema que dbm.getSchema (tables/<t>/columns, indexes) y el mismo estilo de .ddm
+    * que dbm.getDDM. Es una lectura determinista, sin interpretación: no se agregan ni se quitan campos (sys_ u
+    * otros), no se infieren abstracciones y los nombres se pasan a minúsculas (convención de DDM).
+    *
+    * Normalización de tipos a DDM (lo que no está en la tabla se deja con el nombre del motor):
+    *   texto variable -> string(n) (sin límite o MAX -> lmemo); texto fijo -> char(n); text/ntext/blob de texto -> memo
+    *   int/integer -> int; smallint -> smallint; tinyint -> tinyint; bigint -> bigint; boolean/bit -> bool
+    *   decimal/numeric -> decimal(p,s); real/float(24) -> float; double/float(53) -> double
+    *   timestamp/datetime/datetime2/smalldatetime -> datetime; date -> date; time -> time; binario/blob/bytea -> blob
+    *
+    * Requiere: functions.dkh, serialize.dkh, dbr.dkh.
+    */
+
+    dbm.rev.lname::name
+    {
+        return tolower(trim(name))
+    }
+
+    // ------------------------------------------------------------------ catálogo por motor
+    dbm.rev.tables::&db, eng, schema
+    {
+        new p {}
+        p<"schema">: schema
+        if eng == "SQL_SERVER" { return dbr.list(db, "SELECT TABLE_NAME AS table_name FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = @schema AND TABLE_NAME NOT IN ('sys_model_log','sys_model_ddl_log') ORDER BY TABLE_NAME", p) }
+        if eng == "POSTGRE_SQL" { return dbr.list(db, "SELECT table_name AS table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = @schema AND table_name NOT IN ('sys_model_log','sys_model_ddl_log') ORDER BY table_name", p) }
+        if eng == "FB_SQL" { return dbr.list(db, "SELECT TRIM(r.RDB$RELATION_NAME) AS table_name FROM RDB$RELATIONS r WHERE COALESCE(r.RDB$SYSTEM_FLAG,0) = 0 AND r.RDB$VIEW_BLR IS NULL AND UPPER(TRIM(r.RDB$RELATION_NAME)) NOT IN ('SYS_MODEL_LOG','SYS_MODEL_DDL_LOG') ORDER BY 1", @null) }
+        do rise_error(1, "Motor no soportado para ingeniería inversa: " + eng)
+    }
+
+    // Columnas: column_name, data_type, size, nprecision, nscale, required (0/1), autoinc (0/1)
+    dbm.rev.columns::&db, eng, schema, table
+    {
+        new p {}
+        p<"schema">: schema
+        p<"table">: table
+        if eng == "SQL_SERVER"
+        {
+            sql = "SELECT c.COLUMN_NAME AS column_name, c.DATA_TYPE AS data_type, COALESCE(c.CHARACTER_MAXIMUM_LENGTH,0) AS size, CAST(COALESCE(c.NUMERIC_PRECISION,0) AS INT) AS nprecision, CAST(COALESCE(c.NUMERIC_SCALE,0) AS INT) AS nscale, "
+            sql = sql + "CASE WHEN c.IS_NULLABLE = 'YES' THEN 0 ELSE 1 END AS required, COALESCE(COLUMNPROPERTY(OBJECT_ID(QUOTENAME(c.TABLE_SCHEMA) + '.' + QUOTENAME(c.TABLE_NAME)), c.COLUMN_NAME, 'IsIdentity'),0) AS autoinc "
+            sql = sql + "FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table ORDER BY c.ORDINAL_POSITION"
+            return dbr.list(db, sql, p)
+        }
+        if eng == "POSTGRE_SQL"
+        {
+            sql = "SELECT c.column_name AS column_name, c.data_type AS data_type, COALESCE(c.character_maximum_length,0) AS size, COALESCE(c.numeric_precision,0) AS nprecision, COALESCE(c.numeric_scale,0) AS nscale, "
+            sql = sql + "CASE WHEN c.is_nullable = 'YES' THEN 0 ELSE 1 END AS required, CASE WHEN c.is_identity = 'YES' OR COALESCE(c.column_default,'') LIKE 'nextval(%' THEN 1 ELSE 0 END AS autoinc "
+            sql = sql + "FROM information_schema.columns c WHERE c.table_schema = @schema AND c.table_name = @table ORDER BY c.ordinal_position"
+            return dbr.list(db, sql, p)
+        }
+        if eng == "FB_SQL"
+        {
+            sql = "SELECT TRIM(rf.RDB$FIELD_NAME) AS column_name, f.RDB$FIELD_TYPE AS ftype, COALESCE(f.RDB$FIELD_SUB_TYPE,0) AS fsub, COALESCE(f.RDB$CHARACTER_LENGTH,0) AS size, COALESCE(f.RDB$FIELD_PRECISION,0) AS nprecision, COALESCE(0 - f.RDB$FIELD_SCALE,0) AS nscale, "
+            sql = sql + "CASE WHEN COALESCE(rf.RDB$NULL_FLAG,0) = 1 OR COALESCE(f.RDB$NULL_FLAG,0) = 1 THEN 1 ELSE 0 END AS required, CASE WHEN rf.RDB$IDENTITY_TYPE IS NULL THEN 0 ELSE 1 END AS autoinc "
+            sql = sql + "FROM RDB$RELATION_FIELDS rf JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME = rf.RDB$FIELD_SOURCE WHERE rf.RDB$RELATION_NAME = @table ORDER BY rf.RDB$FIELD_POSITION"
+            ref l = dbr.list(db, sql, p)
+            for i = 0; i < list.count(l)
+            {
+                ref r = list.obj(l, i)
+                r<"data_type">: dbm.rev.fbtype(@@(r, "#ftype"), @@(r, "#fsub"), @@(r, "#nscale"))
+            }
+            return l
+        }
+        do rise_error(1, "Motor no soportado para ingeniería inversa: " + eng)
+    }
+
+    // Tipo de Firebird (RDB$FIELD_TYPE, RDB$FIELD_SUB_TYPE) a un nombre de tipo SQL
+    dbm.rev.fbtype::ftype, fsub, nscale
+    {
+        if ftype == 7 || ftype == 8 || ftype == 16
+        {
+            if fsub == 1 || fsub == 2 || nscale > 0 { return "decimal" }
+            if ftype == 7 { return "smallint" }
+            if ftype == 8 { return "integer" }
+            return "bigint"
+        }
+        if ftype == 10 { return "real" }
+        if ftype == 27 { return "double precision" }
+        if ftype == 12 { return "date" }
+        if ftype == 13 || ftype == 28 { return "time" }
+        if ftype == 35 || ftype == 29 { return "timestamp" }
+        if ftype == 14 { return "char" }
+        if ftype == 37 { return "varchar" }
+        if ftype == 23 { return "boolean" }
+        if ftype == 261
+        {
+            if fsub == 1 { return "blob text" }
+            return "blob"
+        }
+        return "fbtype" + str(ftype)
+    }
+
+    // Índices y restricciones: index_name, column_list (separadas por coma, en orden), is_unique, is_primary, is_desc
+    dbm.rev.indexes::&db, eng, schema, table
+    {
+        new p {}
+        p<"schema">: schema
+        p<"table">: table
+        if eng == "SQL_SERVER"
+        {
+            sql = "SELECT i.name AS index_name, STRING_AGG(c.name, ',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS column_list, CAST(i.is_unique AS INT) AS is_unique, CAST(i.is_primary_key AS INT) AS is_primary, MAX(CAST(ic.is_descending_key AS INT)) AS is_desc "
+            sql = sql + "FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+            sql = sql + "WHERE i.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@table)) AND i.type > 0 GROUP BY i.name, i.is_unique, i.is_primary_key ORDER BY i.name"
+            return dbr.list(db, sql, p)
+        }
+        if eng == "POSTGRE_SQL"
+        {
+            sql = "SELECT i.relname AS index_name, string_agg(a.attname, ',' ORDER BY k.n) AS column_list, CASE WHEN ix.indisunique THEN 1 ELSE 0 END AS is_unique, CASE WHEN ix.indisprimary THEN 1 ELSE 0 END AS is_primary, MAX(CASE WHEN (ix.indoption[k.n - 1] & 1) = 1 THEN 1 ELSE 0 END) AS is_desc "
+            sql = sql + "FROM pg_class t JOIN pg_namespace ns ON ns.oid = t.relnamespace JOIN pg_index ix ON ix.indrelid = t.oid JOIN pg_class i ON i.oid = ix.indexrelid "
+            sql = sql + "CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n) JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum "
+            sql = sql + "WHERE ns.nspname = @schema AND t.relname = @table GROUP BY i.relname, ix.indisunique, ix.indisprimary ORDER BY i.relname"
+            return dbr.list(db, sql, p)
+        }
+        if eng == "FB_SQL"
+        {
+            // Los índices que Firebird crea para las llaves foráneas no se devuelven (la llave ya está en la columna).
+            sql = "SELECT TRIM(i.RDB$INDEX_NAME) AS index_name, TRIM(s.RDB$FIELD_NAME) AS column_name, COALESCE(i.RDB$UNIQUE_FLAG,0) AS is_unique, CASE WHEN rc.RDB$CONSTRAINT_TYPE = 'PRIMARY KEY' THEN 1 ELSE 0 END AS is_primary, COALESCE(i.RDB$INDEX_TYPE,0) AS is_desc "
+            sql = sql + "FROM RDB$INDICES i JOIN RDB$INDEX_SEGMENTS s ON s.RDB$INDEX_NAME = i.RDB$INDEX_NAME LEFT JOIN RDB$RELATION_CONSTRAINTS rc ON rc.RDB$INDEX_NAME = i.RDB$INDEX_NAME "
+            sql = sql + "WHERE i.RDB$RELATION_NAME = @table AND i.RDB$FOREIGN_KEY IS NULL ORDER BY i.RDB$INDEX_NAME, s.RDB$FIELD_POSITION"
+            ref l = dbr.list(db, sql, p)
+            ref out = list.create()
+            ref cur = @null
+            prev = ""
+            for i = 0; i < list.count(l)
+            {
+                ref r = list.obj(l, i)
+                if @@(r, "$index_name") != prev
+                {
+                    prev = @@(r, "$index_name")
+                    new o {}
+                    o<"index_name">: prev
+                    o<"column_list">: @@(r, "$column_name")
+                    o<"is_unique">: @@(r, "#is_unique")
+                    o<"is_primary">: @@(r, "#is_primary")
+                    o<"is_desc">: @@(r, "#is_desc")
+                    do list.add(out, o)
+                    ref cur = o
+                }
+                else { cur<"column_list">: @@(cur, "$column_list") + "," + @@(r, "$column_name") }
+            }
+            return out
+        }
+        do rise_error(1, "Motor no soportado para ingeniería inversa: " + eng)
+    }
+
+    // Llaves foráneas de una sola columna: column_name, referenced_table_name, referenced_column_name
+    dbm.rev.fks::&db, eng, schema, table
+    {
+        new p {}
+        p<"schema">: schema
+        p<"table">: table
+        if eng == "SQL_SERVER"
+        {
+            sql = "SELECT pc.name AS column_name, rt.name AS referenced_table_name, rc.name AS referenced_column_name FROM sys.foreign_keys fk "
+            sql = sql + "JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id "
+            sql = sql + "JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id "
+            sql = sql + "WHERE fk.parent_object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@table)) AND (SELECT COUNT(*) FROM sys.foreign_key_columns x WHERE x.constraint_object_id = fk.object_id) = 1 ORDER BY pc.column_id"
+            return dbr.list(db, sql, p)
+        }
+        if eng == "POSTGRE_SQL"
+        {
+            sql = "SELECT a.attname AS column_name, cf.relname AS referenced_table_name, af.attname AS referenced_column_name FROM pg_constraint c "
+            sql = sql + "JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace ns ON ns.oid = t.relnamespace JOIN pg_class cf ON cf.oid = c.confrelid "
+            sql = sql + "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] JOIN pg_attribute af ON af.attrelid = c.confrelid AND af.attnum = c.confkey[1] "
+            sql = sql + "WHERE c.contype = 'f' AND array_length(c.conkey, 1) = 1 AND ns.nspname = @schema AND t.relname = @table ORDER BY a.attnum"
+            return dbr.list(db, sql, p)
+        }
+        if eng == "FB_SQL"
+        {
+            sql = "SELECT TRIM(s.RDB$FIELD_NAME) AS column_name, TRIM(i2.RDB$RELATION_NAME) AS referenced_table_name, TRIM(s2.RDB$FIELD_NAME) AS referenced_column_name "
+            sql = sql + "FROM RDB$RELATION_CONSTRAINTS rc JOIN RDB$INDICES i ON i.RDB$INDEX_NAME = rc.RDB$INDEX_NAME JOIN RDB$INDEX_SEGMENTS s ON s.RDB$INDEX_NAME = i.RDB$INDEX_NAME "
+            sql = sql + "JOIN RDB$INDICES i2 ON i2.RDB$INDEX_NAME = i.RDB$FOREIGN_KEY JOIN RDB$INDEX_SEGMENTS s2 ON s2.RDB$INDEX_NAME = i2.RDB$INDEX_NAME "
+            sql = sql + "WHERE rc.RDB$CONSTRAINT_TYPE = 'FOREIGN KEY' AND rc.RDB$RELATION_NAME = @table AND i.RDB$SEGMENT_COUNT = 1 ORDER BY 1"
+            return dbr.list(db, sql, p)
+        }
+        do rise_error(1, "Motor no soportado para ingeniería inversa: " + eng)
+    }
+
+    // ------------------------------------------------------------------ normalización de tipos
+    // Llena type, size, precision y scale de una columna del esquema a partir del tipo del motor.
+    dbm.rev.settype::&ocolumn, eng, dtype, size, nprecision, nscale
+    {
+        t = tolower(trim(dtype))
+        if isanyword(t, "varchar,nvarchar,character varying,varchar2")
+        {
+            if size <= 0
+            {
+                ocolumn<"type">: "lmemo"
+                return
+            }
+            ocolumn<"type">: "string"
+            ocolumn<"size">: size
+            return
+        }
+        if isanyword(t, "char,nchar,character")
+        {
+            ocolumn<"type">: "char"
+            ocolumn<"size">: size
+            return
+        }
+        if isanyword(t, "text,ntext,blob text") { ocolumn<"type">: "memo" }
+        else if isanyword(t, "int,integer,int4") { ocolumn<"type">: "int" }
+        else if isanyword(t, "smallint,int2") { ocolumn<"type">: "smallint" }
+        else if t == "tinyint" { ocolumn<"type">: "tinyint" }
+        else if isanyword(t, "bigint,int8") { ocolumn<"type">: "bigint" }
+        else if isanyword(t, "bit,boolean,bool") { ocolumn<"type">: "bool" }
+        else if isanyword(t, "decimal,numeric,money,smallmoney")
+        {
+            ocolumn<"type">: "decimal"
+            ocolumn<"precision">: nprecision
+            ocolumn<"scale">: nscale
+        }
+        else if t == "real" { ocolumn<"type">: "float" }
+        else if t == "float"
+        {
+            // SQL Server: float(24) es real; float(53) (predeterminado) es doble precisión
+            if nprecision > 0 && nprecision <= 24 { ocolumn<"type">: "float" }
+            else { ocolumn<"type">: "double" }
+        }
+        else if isanyword(t, "double precision,double") { ocolumn<"type">: "double" }
+        else if isanyword(t, "timestamp,timestamp without time zone,timestamp with time zone,datetime,datetime2,smalldatetime,datetimeoffset") { ocolumn<"type">: "datetime" }
+        else if t == "date" { ocolumn<"type">: "date" }
+        else if isanyword(t, "time,time without time zone,time with time zone") { ocolumn<"type">: "time" }
+        else if isanyword(t, "bytea,blob,varbinary,binary,image") { ocolumn<"type">: "blob" }
+        else
+        {
+            // Tipo sin equivalente directo en DDM: se conserva el nombre del motor (sin espacios).
+            ocolumn<"type">: replace(t, " ", "_")
+            if size > 0 { ocolumn<"size">: size }
+        }
+    }
+
+    // ------------------------------------------------------------------ esquema y .ddm
+    // schema: esquema del motor (SQL Server: dbo; PostgreSQL: public; Firebird: no se usa). dbname: nombre del modelo.
+    dbm.rev.getSchema::&db, eng, schema, dbname
+    {
+        new oschema
+        {
+            @"name": dbname
+            @"tables*": record.create()
+        }
+
+        ref tables = dbm.rev.tables(db, eng, schema)
+        for t = 0; t < list.count(tables); t+1
+        {
+            rawt = trim(@@(list.obj(tables, t), "$table_name"))
+            tname = dbm.rev.lname(rawt)
+
+            new otable
+            {
+                @"name": tname
+                @"columns*": record.create()
+                @"indexes*": record.create()
+            }
+
+            ref columns = dbm.rev.columns(db, eng, schema, rawt)
+            for c = 0; c < list.count(columns); c+1
+            {
+                ref column = list.obj(columns, c)
+                cname = dbm.rev.lname(@@(column, "$column_name"))
+                new ocolumn { @"name": cname }
+                do dbm.rev.settype(ocolumn, eng, @@(column, "$data_type"), @@(column, "#size"), @@(column, "#nprecision"), @@(column, "#nscale"))
+                if @@(column, "#required") == 1 { ocolumn<"isRequired"> : @true }
+                if @@(column, "#autoinc") == 1 { ocolumn<"isAutoIncrement"> : @true }
+                otable<"columns/" + cname + "*"> : ocolumn
+            }
+
+            ref foreign_keys = dbm.rev.fks(db, eng, schema, rawt)
+            for r = 0; r < list.count(foreign_keys); r+1
+            {
+                ref fk = list.obj(foreign_keys, r)
+                fcol = dbm.rev.lname(@@(fk, "$column_name"))
+                if field.exist(otable, "columns/" + fcol)
+                {
+                    otable<"columns/" + fcol + "/reference"> : dbm.rev.lname(@@(fk, "$referenced_table_name"))
+                    otable<"columns/" + fcol + "/keyfield"> : dbm.rev.lname(@@(fk, "$referenced_column_name"))
+                }
+            }
+
+            ref indexes = dbm.rev.indexes(db, eng, schema, rawt)
+            for i = 0; i < list.count(indexes); i+1
+            {
+                ref index = list.obj(indexes, i)
+                ref clist = split(dbm.rev.lname(@@(index, "$column_list")), ",")
+                iname = dbm.rev.lname(@@(index, "$index_name"))
+                unique = @@(index, "#is_unique") == 1
+                if @@(index, "#is_primary") == 1
+                {
+                    // Llave primaria: de una columna, atributo key; compuesta, key en cada columna (como la lee DDM de MySQL)
+                    go foreach.lstr(value:kc) with(clist)
+                    {
+                        if field.exist(otable, "columns/" + kc) { otable<"columns/" + kc + "/isKey"> : @true }
+                    }
+                }
+                else if list.count(clist) == 1 && unique
+                {
+                    kc = list.str(clist, 0)
+                    if field.exist(otable, "columns/" + kc) { otable<"columns/" + kc + "/isUnique"> : @true }
+                }
+                else
+                {
+                    new oindex
+                    {
+                        @"name": iname
+                        @"type": ifstr(unique, "unique", "")
+                        @"columns*": record.create()
+                    }
+                    desc = @@(index, "#is_desc") == 1
+                    go foreach.lstr(value:ic) with(clist)
+                    {
+                        new col { @"name": ic }
+                        if desc { col<"desc">: @true }
+                        oindex<"columns/" + ic + "*"> : col
+                    }
+                    otable<"indexes/" + iname + "*"> : oindex
+                }
+            }
+
+            oschema<"tables/" + tname + "*"> : otable
+        }
+
+        return oschema
+    }
+
+    // Texto .ddm de un esquema (misma forma que dbm.getDDM de MySQL; las llaves foráneas llevan tipo y campo llave)
+    dbm.rev.schemaToDDM::&oschema
+    {
+        ref sbuffer = text.create()
+        ref tables = @@(oschema, "&tables")
+        ref lt = list.create_from_fields(tables)
+        for t = 0; t < list.count(lt)
+        {
+            ref table = @@(tables, "&" + list.str(lt, t))
+            tname = @@(table, "$name")
+            ref tbuffer = text.create()
+            ref cols = @@(table, "&columns")
+            ref lc = list.create_from_fields(cols)
+            for c = 0; c < list.count(lc)
+            {
+                ref col = @@(cols, "&" + list.str(lc, c))
+                name = @@(col, "$name")
+                ctype = @@(col, "$type")
+                if ctype == "decimal" { ctype = ctype + "(" + str(@@(col, "#precision")) + "," + str(@@(col, "#scale")) + ")" }
+                else if @@(col, "#size") > 0 { ctype = ctype + "(" + str(@@(col, "#size")) + ")" }
+                fk = ""
+                if @@(col, "$reference") != "" { fk = ' ref:"' + @@(col, "$reference") + '" ["' + @@(col, "$keyfield") + '"]' }
+                key = ifstr(@@(col, "#isKey"), " key", "")
+                unique = ifstr(@@(col, "#isUnique"), " unique", "")
+                required = ifstr(@@(col, "#isRequired"), " required", "")
+                autoincrement = ifstr(@@(col, "#isAutoIncrement"), " autoincrement", "")
+                column_template = '\t\t@"#<name>" #<ctype>#<fk>#<key>#<unique>#<required>#<autoincrement>'
+                do text.say(tbuffer, ftext(column_template))
+            }
+            ref idxs = @@(table, "&indexes")
+            ref li = list.create_from_fields(idxs)
+            for i = 0; i < list.count(li)
+            {
+                ref idx = @@(idxs, "&" + list.str(li, i))
+                iname = @@(idx, "$name")
+                itype = ifstr(@@(idx, "$type") != "", " " + @@(idx, "$type"), "")
+                ref ibuffer = text.create()
+                ref icols = @@(idx, "&columns")
+                ref lic = list.create_from_fields(icols)
+                for f = 0; f < list.count(lic)
+                {
+                    fname = list.str(lic, f)
+                    fdesc = ifstr(@@(icols, "#" + fname + "/desc"), " desc", "")
+                    do text.say(ibuffer, ftext('\t\t\tfield "#<fname>"#<fdesc>'))
+                }
+                fields = rtrim(text.get(ibuffer))
+                do text.say(tbuffer, ftext('\n\t\tindex "#<iname>"#<itype>\r\n\t\t{\r\n#<fields>\r\n\t\t}'))
+            }
+            definition = rtrim(text.get(tbuffer))
+            do text.say(sbuffer, ftext('\tentity "#<tname>"\r\n\t{\r\n#<definition>\r\n\t}'))
+        }
+        definition = rtrim(text.get(sbuffer))
+        dbname = @@(oschema, "$name")
+        return ftext('#include "ddm.dkh"\r\nmodel "#<dbname>"\r\n{\r\n#<definition>\r\n}')
+    }
+
+    // Esquema y nombre del modelo predeterminados por motor (schema vacío = el del usuario de la conexión)
+    dbm.rev.defaults::&db, eng, &info, schema
+    {
+        new d {}
+        if eng == "SQL_SERVER"
+        {
+            d<"schema">: ifstr(schema != "", schema, dbr.str(db, "SELECT SCHEMA_NAME()", @null))
+            d<"dbname">: dbr.str(db, "SELECT DB_NAME()", @null)
+        }
+        if eng == "POSTGRE_SQL"
+        {
+            d<"schema">: ifstr(schema != "", schema, dbr.str(db, "SELECT current_schema()", @null))
+            d<"dbname">: dbr.str(db, "SELECT current_database()", @null)
+        }
+        if eng == "FB_SQL"
+        {
+            d<"schema">: ""
+            dbn = @@(info, "$DefaultSchema")
+            if dbn == "" { dbn = "firebird" }
+            d<"dbname">: tolower(file.justname(dbn))
+        }
+        return d
+    }
+
+    // ------------------------------------------------------------------ apoyo de dbm.dkl (install-model) por motor
+    // Con MY_SQL todas devuelven/ejecutan exactamente lo de siempre.
+
+    // SQL de las consultas de bitácora de dbm.dkl. mysql: el SQL original, que se devuelve sin cambios en MySQL.
+    dbm.rev.sql::eng, what, mysql
+    {
+        if eng == "MY_SQL" || eng == "" { return mysql }
+        if what == "last_model"
+        {
+            if eng == "SQL_SERVER" { return "SELECT COALESCE((SELECT TOP 1 model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC),'{}') AS model" }
+            if eng == "POSTGRE_SQL" { return "SELECT COALESCE((SELECT model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC LIMIT 1),'{}') AS model" }
+            if eng == "FB_SQL" { return "SELECT COALESCE((SELECT FIRST 1 model FROM sys_model_log WHERE model IS NOT NULL ORDER BY sys_pk DESC),'{}') AS model FROM RDB$DATABASE" }
+        }
+        if what == "last_error"
+        {
+            if eng == "SQL_SERVER" { return "SELECT TOP 1 message FROM sys_model_ddl_log WHERE COALESCE(success,0) = 0 ORDER BY sys_pk DESC" }
+            if eng == "POSTGRE_SQL" { return "SELECT message FROM sys_model_ddl_log WHERE COALESCE(success,0) = 0 ORDER BY sys_pk DESC LIMIT 1" }
+            if eng == "FB_SQL" { return "SELECT FIRST 1 message FROM sys_model_ddl_log WHERE COALESCE(success,0) = 0 ORDER BY sys_pk DESC" }
+        }
+        if what == "set_version"
+        {
+            if eng == "SQL_SERVER" { return "MERGE sys_packs AS t USING (SELECT @pack AS pack) AS s ON t.pack = s.pack WHEN MATCHED THEN UPDATE SET sys_timestamp = GETDATE(), schema_ver = @version WHEN NOT MATCHED THEN INSERT (sys_timestamp, pack, schema_ver) VALUES (GETDATE(), @pack, @version);" }
+            if eng == "POSTGRE_SQL" { return "INSERT INTO sys_packs(sys_timestamp,pack,schema_ver) VALUES(NOW(),@pack,@version) ON CONFLICT (pack) DO UPDATE SET sys_timestamp = NOW(), schema_ver = EXCLUDED.schema_ver" }
+            if eng == "FB_SQL" { return "UPDATE OR INSERT INTO sys_packs(sys_timestamp,pack,schema_ver) VALUES(CURRENT_TIMESTAMP,@pack,@version) MATCHING (pack)" }
+        }
+        do rise_error(1, "dbm: consulta '" + what + "' sin versión para el motor " + eng)
+    }
+
+    // Ajuste del DDL generado antes de ejecutarlo (install-model).
+    // SQL_SERVER: ddm.sqlserver.dkl genera memo/mmemo como VARCHAR(65535)/VARCHAR(16777215), que SQL Server rechaza
+    //   (máximo 8000); dbgen no se cambia (su salida es la de referencia) y aquí se ejecutan como VARCHAR(MAX).
+    // FB_SQL: Firebird no acepta el ';' final en un comando.
+    dbm.rev.ddl::eng, sql
+    {
+        if eng == "SQL_SERVER"
+        {
+            sql = replace(sql, "VARCHAR(65535)", "VARCHAR(MAX)")
+            sql = replace(sql, "VARCHAR(16777215)", "VARCHAR(MAX)")
+        }
+        if eng == "FB_SQL"
+        {
+            sql = trim(sql)
+            if length(sql) > 0
+            {
+                if right(sql, 1) == ";" { sql = substring(sql, 0, length(sql) - 1) }
+            }
+        }
+        return sql
+    }
+
+    // Ejecuta un guion de varias sentencias (una por renglón terminado en ';'), una por una.
+    dbm.rev.execScript::&db, eng, script
+    {
+        ref lines = split(replace(script, "\r", ""), "\n")
+        cur = ""
+        for i = 0; i < list.count(lines)
+        {
+            ln = trim(list.str(lines, i))
+            cur = cur + ln + "\n"
+            if length(ln) > 0
+            {
+                if right(ln, 1) == ";"
+                {
+                    do dbr.execute(db, dbm.rev.ddl(eng, cur), @null)
+                    cur = ""
+                }
+            }
+        }
+        if trim(cur) != "" { do dbr.execute(db, dbm.rev.ddl(eng, cur), @null) }
+    }
+
+    // ¿Existen las tres tablas de bitácora (sys_model_log, sys_model_ddl_log, sys_packs)?
+    dbm.rev.hasLogTables::&db, eng
+    {
+        names = "'sys_model_log','sys_model_ddl_log','sys_packs'"
+        n = 0
+        if eng == "SQL_SERVER" { n = dbr.num(db, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = SCHEMA_NAME() AND LOWER(TABLE_NAME) IN (" + names + ")", @null) }
+        if eng == "POSTGRE_SQL" { n = dbr.num(db, "SELECT COUNT(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = current_schema() AND LOWER(table_name) IN (" + names + ")", @null) }
+        if eng == "FB_SQL" { n = dbr.num(db, "SELECT COUNT(*) FROM RDB$RELATIONS r WHERE COALESCE(r.RDB$SYSTEM_FLAG,0) = 0 AND LOWER(TRIM(r.RDB$RELATION_NAME)) IN (" + names + ")", @null) }
+        return n == 3
+    }
+}

@@ -20,7 +20,20 @@ program
     do dbm.vQname(qname)
     engine = dbm.getEngineType(qname)
     supported_engines = "MY_SQL" //"MY_SQL,SQL_SERVER,POSTGRE_SQL"
-    if not(containsword(engine,supported_engines)) { do rise_error(1,"El motor de base de datos de la conexión no esta soportada.") }
+    if not(containsword(engine,supported_engines))
+    {
+        // Otros motores: el mismo proceso con su generador, en install-model.<motor>.dkl (MySQL sigue aquí, sin cambios).
+        new other_engines
+        {
+            @"SQL_SERVER": "install-model.sqlserver.dkl"
+            @"POSTGRE_SQL": "install-model.postgresql.dkl"
+            @"FB_SQL": "install-model.firebird.dkl"
+        }
+        other = field.dstr(other_engines,engine,"")
+        if other == "" { do rise_error(1,"El motor de base de datos de la conexión no esta soportada.") }
+        do runscript(path.concat(dir.name(_get(@_run_settings,"$SourceCodeFile")),other))
+        return
+    }
 
     switch tolower(action)
     {

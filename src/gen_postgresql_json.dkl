@@ -1,0 +1,9 @@
+#include "dkli.dkh"
+#!
+program
+{
+    #include "ddm.postgresql.dkl"
+    
+    @context<"output">:"text"
+    @context<"text">:to.json(schema2postgresql(@@(@context,"&schema")))
+}

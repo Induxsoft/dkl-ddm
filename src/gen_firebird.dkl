@@ -1,0 +1,25 @@
+#include "dkli.dkh"
+#!
+program
+{
+    #include "ddm.firebird.dkl"
+    
+    ref sentences=schema2firebird(@@(@context,"&schema"))
+    ref buffer=text.create()
+
+    if @@(@context,"$schema/name") != "" {
+        DB_NAME = ranychars(tolower(trim(@@(@context,"$schema/name"))), " .:;-/\\", "_")
+
+        // En Firebird la base es un archivo: se crea aparte (CREATE DATABASE en isql) y el script
+        // se ejecuta conectado a ella.
+        do text.say(buffer,"-- Base de datos: "+DB_NAME+" (archivo creado antes con CREATE DATABASE)")
+    }
+    
+    for i=0;i<@count(sentences)
+    {
+        do text.say(buffer,list.str(sentences,i))
+    }
+
+    @context<"output"> : "text"
+    @context<"text"> : text.get(buffer)
+}

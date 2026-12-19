@@ -1,0 +1,25 @@
+#include "dkli.dkh"
+#!
+program
+{
+    #include "ddm.postgresql.dkl"
+    
+    ref sentences=schema2postgresql(@@(@context,"&schema"))
+    ref buffer=text.create()
+
+    if @@(@context,"$schema/name") != "" {
+        DB_NAME = ranychars(tolower(trim(@@(@context,"$schema/name"))), " .:;-/\\", "_")
+
+        // PostgreSQL no admite CREATE DATABASE IF NOT EXISTS ni cambiar de base dentro de un script:
+        // la base se crea aparte (createdb) y el script se ejecuta conectado a ella.
+        do text.say(buffer,"-- Base de datos: "+DB_NAME+" (crearla antes: CREATE DATABASE "+DB_NAME+";)")
+    }
+    
+    for i=0;i<@count(sentences)
+    {
+        do text.say(buffer,list.str(sentences,i))
+    }
+
+    @context<"output"> : "text"
+    @context<"text"> : text.get(buffer)
+}
