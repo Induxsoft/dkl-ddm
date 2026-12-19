@@ -1035,10 +1035,6 @@ Los tipos de las columnas (para `CAST` de parámetros en PostgreSQL) salen del r
 
 El motor se elige con `cfg.engine`. Pruebas por motor: `pruebas/motores/correr-motores.sh`.
 
----|---|
-| `MY_SQL` | Implementado |
-| `SQL_SERVER`, `POSTGRE_SQL` | Interfaz presente; responden **301** |
-
 Motores implementados: `MY_SQL`, `SQL_SERVER`, `POSTGRE_SQL` y `FB_SQL` (Firebird 4 o posterior). Para agregar otro: implementar en `element.query.dkh` las funciones de la tabla del §10.3 para ese motor y agregarlo a `elem.q.__check` (que responde 301 a cualquier motor fuera de esos cuatro). El motor se elige con `cfg.engine`. No hace falta tocar el cargador ni las operaciones.
 
 ---
