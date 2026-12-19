@@ -264,6 +264,14 @@ Los archivos incluidos son:
 * `dbm.dkl`, `dbm.reverse.dkl`, `ddm.json.dkl` - Bitácora de modelos, ingeniería inversa y comparación (los usan los anteriores)
 * `element.dkh`, `ddm-element.dkh`, `element.*.dkh`, `element.client.js`, `chart.umd.min.js`, `element.validar.dkl` - La extensión `element` (ver más abajo)
 * `dkl-ddm.version` - Versión de esta distribución (1.0.1) (la revisa la consola del entorno de desarrollo, DevEnv)
+* `pack.manifest` - Manifiesto para la distribución de V12 (id `dkl-ddm`, sin `installable`). `deployv12` lo guarda como `_deployed/<md5 de la fuente>/dkl-ddm.manifest` y no lo deja en la raíz
+
+### Versiones y distribución con V12
+dkl-ddm se distribuye con V12 como parte de `core` (`dkl-ddm.zip`, armado de `src/`). `updatev12` lo despliega en la raíz, antes que los paquetes, cuando la `version` de `manifest.json` de la fuente es mayor que la del `dkl-ddm.manifest` local, y así todos los paquetes se instalan con el mismo DDM.
+
+Cada cambio publicado sube **juntos** `version` de `src/pack.manifest` y `src/dkl-ddm.version` (mismo número, V.x.y). Si no sube, el empaquetador no lo publica y las raíces existentes no lo reciben. Después de copiarlo hay que reiniciar los FastCGI de la raíz, que guardan en caché lo incluido.
+
+Los paquetes no deben llevar copias de estos archivos (ni `_elem/`): declaran `dkl-ddm` en `requires` con la versión mínima que necesitan.
 
 ## Motores de base de datos
 
