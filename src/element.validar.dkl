@@ -223,6 +223,7 @@ program "validar-element"
 			ref o = list.obj(items, i)
 			if @@(o, "$name") == "entity" { tables<@@(o, "$attributes/name") + "*">: elem.__table(o, abstracts) }
 		}
+		do elem.__ext_links(tables)
 		do elem.__fixrefs(tables)
 		return 1
 		exception
@@ -269,6 +270,37 @@ program "validar-element"
 			do anota(@avisos, @@(u3, "$file"), @@(u3, "#line"), en, 131, str(nh) + " gancho(s) DKL declarados: deben ser solo lógica de negocio (folios, importes, totales y cambios de estado se declaran con set/compute)")
 		}
 		return nh
+	}
+
+	// Bases ajenas (ESPEC-externo §3.4): avisa qué campos de control faltan en la tabla raíz y qué se apaga
+	revisa_externo::&E, en, &fuentes
+	{
+		if not(@@(E, "#external")) { return 0 }
+		new u {}
+		do ubica(fuentes, en, "", u)
+		if @@(E, "#readonly")
+		{
+			razon = @@(E, "$readonly_reason")
+			if razon == "" { razon = "política readonly" }
+			do anota(@avisos, @@(u, "$file"), @@(u, "#line"), en, 142, "La tabla externa '" + @@(E, "$entity") + "' es de solo lectura (" + razon + ")")
+		}
+		ref ab = @@(E, "&absent")
+		if isnull(ab) { return 0 }
+		efecto = ""
+		for i = 0; i < list.count(ab)
+		{
+			a = list.str(ab, i)
+			if a == "sys_recver" { efecto = efecto + "; sin sys_recver se guarda sin comprobar la versión" }
+			if a == "sys_guid" { efecto = efecto + "; sin sys_guid no hay clave de intercambio" }
+			if a == "sys_deleted" { efecto = efecto + "; sin sys_deleted solo hay baja física" }
+			if a == "sys_dtcreated" || a == "sys_timestamp" { efecto = efecto + "; " + a + " no se registra" }
+			if a == "sys_user" || a == "sys_lastuser" { efecto = efecto + "; " + a + " no se registra" }
+		}
+		if list.count(ab) > 0 && not(@@(E, "#readonly"))
+		{
+			do anota(@avisos, @@(u, "$file"), @@(u, "#line"), en, 143, "Campos de control ausentes en '" + @@(E, "$entity") + "' (política " + @@(E, "$policy") + "): " + to.json(ab) + efecto)
+		}
+		return 1
 	}
 
 	ref args = commandline("=")
@@ -366,6 +398,7 @@ program "validar-element"
 					if intenta_elemento(S, raws, en, ro)
 					{
 						do revisa_ganchos(@@(ro, "&E"), en, fuentes, fnset, codigo)
+						do revisa_externo(@@(ro, "&E"), en, fuentes)
 					}
 					else
 					{

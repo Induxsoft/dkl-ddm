@@ -180,7 +180,16 @@ module "Motor de elementos:"
 			ref f = @@(fx, "&" + list.str(fk, i))
 			do elem.__cond_eq(env, where, params, alias + "." + @@(f, "$column"), f, "value")
 		}
-		if @@(E, "$deletion") == "logical" { do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeleted") }
+		if @@(E, "$deletion") == "logical"
+		{
+			if @@(E, "#external") && @@(E, "$deleted_value") != ""
+			{
+				do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeletedv")
+				ref lc = list.obj(where, list.count(where) - 1)
+				lc<"value">: @@(E, "$deleted_value")
+			}
+			else { do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeleted") }
+		}
 	}
 
 	// ================================================================ evaluación de expresiones
@@ -452,7 +461,7 @@ module "Motor de elementos:"
 		{
 			ref f = @@(fs, "&" + list.str(fk, i))
 			fn = @@(f, "$name")
-			ident = isanyword(@@(f, "$column"), "sys_pk,sys_guid,sys_recver") && (isroot || @@(f, "$column") == @@(st, "$pk"))
+			ident = (isanyword(@@(f, "$column"), "sys_pk,sys_guid,sys_recver") || @@(f, "#ident")) && (isroot || @@(f, "$column") == @@(st, "$pk"))
 			if ident || elem.__want(want, prefix + fn)
 			{
 				n = @@(env, "#ac")
@@ -793,6 +802,7 @@ module "Motor de elementos:"
 	// Resuelve todas las referencias del documento (raíz, partes y filas): deja el valor en <ref>.__fk
 	elem.__resolve_refs::&env, &st, &doc, path
 	{
+		if @@(st, "#readonly") { do elem.__err(215, "La tabla '" + @@(st, "$entity") + "' es de solo lectura" + ifstr(@@(st, "$readonly_reason") == "", "", " (" + @@(st, "$readonly_reason") + ")") + " (en '" + path + "')") }
 		ref rs = @@(st, "&refs")
 		ref rk = list.create_from_fields(rs)
 		for i = 0; i < list.count(rk)
@@ -911,7 +921,7 @@ module "Motor de elementos:"
 			if field.exist(in, fn)
 			{
 				col = @@(f, "$column")
-				if not(@@(f, "#protected")) || isanyword(col, "sys_pk,sys_guid,sys_recver")
+				if not(@@(f, "#protected")) || isanyword(col, "sys_pk,sys_guid,sys_recver") || @@(f, "#ident")
 				{
 					do elem.__setval(d, fn, in, fn, @@(f, "$type"))
 				}
@@ -1203,15 +1213,136 @@ module "Motor de elementos:"
 		return @@(env, "$now")
 	}
 
+	// ---------------------------------------------------------------- bases ajenas (ESPEC-externo §3.4)
+	// Columnas de control de una tabla externa que element llena al escribir (mapeadas o agregadas)
+	elem.__ext_write_cols::&env, &st, &cols, &p, now, nuevo, id
+	{
+		u = @@(env, "$user")
+		if @@(st, "$timestamp") != ""
+		{
+			do list.addstr(cols, @@(st, "$timestamp"))
+			p<"p_" + @@(st, "$timestamp")>: now
+		}
+		if @@(st, "$lastuser") != "" && u != ""
+		{
+			do list.addstr(cols, @@(st, "$lastuser"))
+			p<"p_" + @@(st, "$lastuser")>: u
+		}
+		rv = @@(st, "$recver")
+		if rv != "" && @@(st, "$recver_kind") == "date" && rv != @@(st, "$timestamp")
+		{
+			do list.addstr(cols, rv)
+			p<"p_" + rv>: now
+		}
+		// un renglón que insertó otro sistema recibe su sys_guid (agregado) la próxima vez que element lo escribe
+		if not(nuevo) && @@(st, "$guid") != "" && not(@@(st, "#guid_mapped")) && id > 0
+		{
+			ref dbg = @@(env, "&db")
+			ref qg = record.create()
+			qg<"v">: id
+			eng = @@(env, "$eng")
+			gv = dbr.str(dbg, "SELECT " + elem.q.__ifnull(eng) + "(" + elem.q.ident(eng, @@(st, "$guid")) + ",'') FROM " + elem.q.ident(eng, @@(st, "$entity")) + " WHERE " + elem.q.ident(eng, @@(st, "$pk")) + " = @v", qg)
+			if trim(gv) == ""
+			{
+				do list.addstr(cols, @@(st, "$guid"))
+				p<"p_" + @@(st, "$guid")>: dbr.str(dbg, elem.q.new_guid(eng), @null)
+			}
+		}
+		if nuevo
+		{
+			if rv != "" && @@(st, "$recver_kind") != "date"
+			{
+				do list.addstr(cols, rv)
+				p<"p_" + rv>: 1
+			}
+			if @@(st, "$guid") != "" && not(@@(st, "#guid_mapped"))
+			{
+				do list.addstr(cols, @@(st, "$guid"))
+				ref dbx = @@(env, "&db")
+				p<"p_" + @@(st, "$guid")>: dbr.str(dbx, elem.q.new_guid(@@(env, "$eng")), @null)
+			}
+			if @@(st, "$dtcreated") != ""
+			{
+				do list.addstr(cols, @@(st, "$dtcreated"))
+				p<"p_" + @@(st, "$dtcreated")>: now
+			}
+			if @@(st, "$user") != "" && u != ""
+			{
+				do list.addstr(cols, @@(st, "$user"))
+				p<"p_" + @@(st, "$user")>: u
+			}
+		}
+		return 1
+	}
+
+	// Alta en una tabla externa cuya llave no es autonumérica: secuencia, captura o máximo (+1, reintenta si choca)
+	elem.__ext_insert::&env, &st, table, &cols, &p, &doc, pkn, id
+	{
+		eng = @@(env, "$eng")
+		ref db = @@(env, "&db")
+		pkcol = @@(st, "$pk")
+		gen = @@(st, "$pkgen")
+		if gen == "input"
+		{
+			if id == 0 { do elem.__err(210, "Falta la llave '" + pkn + "' (se captura) en '" + table + "'") }
+			do list.addstr(cols, pkcol)
+			p<"p_" + pkcol>: id
+			do dbr.execute(db, elem.q.insert(eng, table, cols), p)
+			return id
+		}
+		if gen == "sequence"
+		{
+			id = dbr.num(db, elem.q.seq_next(eng, @@(st, "$pkseq")), @null)
+			do list.addstr(cols, pkcol)
+			p<"p_" + pkcol>: id
+			do dbr.execute(db, elem.q.insert(eng, table, cols), p)
+			return id
+		}
+		// by max: MAX+1 con bloqueo donde el motor lo admite; si choca (otro sistema escribió), reintenta (3 veces).
+		// En PostgreSQL el choque aborta la transacción: ahí no hay reintento (limitación documentada).
+		do list.addstr(cols, pkcol)
+		sql = elem.q.insert(eng, table, cols)
+		for intento = 1; intento <= 3
+		{
+			ref vacio = list.create()
+			id = dbr.num(db, elem.q.next(eng, table, pkcol, vacio), @null)
+			p<"p_" + pkcol>: id
+			if elem.__ext_try_exec(db, sql, p) { return id }
+		}
+		do elem.__err(212, "No se pudo asignar la llave de '" + table + "' por máximo (3 intentos)")
+		return 0
+	}
+
+	elem.__ext_try_exec::&db, sql, &p
+	{
+		do dbr.execute(db, sql, p)
+		return 1
+		exception
+		{
+			do pop_exception()
+			return 0
+		}
+	}
+
 	// Escribe una fila (raíz, parte o fila de colección) con sus partes y colecciones. Devuelve su sys_pk.
 	elem.__write::&env, &st, table, &doc, &prev, &extra, scope
 	{
 		eng = @@(env, "$eng")
 		ref db = @@(env, "&db")
+		if @@(st, "#readonly") { do elem.__err(215, "La tabla '" + table + "' es de solo lectura" + ifstr(@@(st, "$readonly_reason") == "", "", " (" + @@(st, "$readonly_reason") + ")")) }
 		pkcol = @@(st, "$pk")
 		pkn = elem.__pkexposed(st)
+		ext = @@(st, "#external")
 		id = 0
 		if elem.__has(doc, pkn) { id = @@(doc, "#" + pkn) }
+		// llave capturada (by input): el documento la trae; si no existe la fila, es alta
+		nuevo_input = @false
+		if ext && @@(st, "$pkgen") == "input" && id != 0
+		{
+			ref qpi = record.create()
+			qpi<"v">: id
+			if dbr.num(db, "SELECT COUNT(*) FROM " + elem.q.ident(eng, table) + " WHERE " + elem.q.ident(eng, pkcol) + " = @v", qpi) == 0 { nuevo_input = @true }
+		}
 		ref cols = list.create()
 		ref p = record.create()
 		ref fs = @@(st, "&fields")
@@ -1269,41 +1400,60 @@ module "Motor de elementos:"
 			do elem.__cp(extra, list.str(xk, i), p, "p_" + list.str(xk, i))
 		}
 		now = elem.__now(env)
-		if @@(st, "$timestamp") != ""
+		if ext
 		{
-			do list.addstr(cols, "sys_timestamp")
-			p<"p_sys_timestamp">: now
+			do elem.__ext_write_cols(env, st, cols, p, now, id == 0 || nuevo_input, id)
 		}
-		if id == 0
+		else
 		{
-			if @@(st, "$guid") != ""
+			if @@(st, "$timestamp") != ""
 			{
-				do list.addstr(cols, "sys_guid")
-				if elem.__has(doc, "sys_guid") { p<"p_sys_guid">: @@(doc, "$sys_guid") }
-				else { p<"p_sys_guid">: dbr.str(db, elem.q.new_guid(eng), @null) }
+				do list.addstr(cols, "sys_timestamp")
+				p<"p_sys_timestamp">: now
 			}
-			if @@(st, "$recver") != ""
+		}
+		if id == 0 || nuevo_input
+		{
+			if not(ext)
 			{
-				do list.addstr(cols, "sys_recver")
-				p<"p_sys_recver">: 1
+				if @@(st, "$guid") != ""
+				{
+					do list.addstr(cols, "sys_guid")
+					if elem.__has(doc, "sys_guid") { p<"p_sys_guid">: @@(doc, "$sys_guid") }
+					else { p<"p_sys_guid">: dbr.str(db, elem.q.new_guid(eng), @null) }
+				}
+				if @@(st, "$recver") != ""
+				{
+					do list.addstr(cols, "sys_recver")
+					p<"p_sys_recver">: 1
+				}
+				if field.exist(@@(env, "&entities/" + table + "/columns"), "sys_dtcreated")
+				{
+					do list.addstr(cols, "sys_dtcreated")
+					p<"p_sys_dtcreated">: now
+				}
 			}
-			if field.exist(@@(env, "&entities/" + table + "/columns"), "sys_dtcreated")
+			if ext && @@(st, "$pkgen") != "auto"
 			{
-				do list.addstr(cols, "sys_dtcreated")
-				p<"p_sys_dtcreated">: now
+				id = elem.__ext_insert(env, st, table, cols, p, doc, pkn, id)
 			}
-			if elem.q.insert_returns(eng) { id = dbr.num(db, elem.q.insert_id(eng, table, cols, pkcol), p) }
 			else
 			{
-				do dbr.execute(db, elem.q.insert(eng, table, cols), p)
-				id = dbr.num(db, elem.q.last_id(eng), @null)
+				if elem.q.insert_returns(eng) { id = dbr.num(db, elem.q.insert_id(eng, table, cols, pkcol), p) }
+				else
+				{
+					do dbr.execute(db, elem.q.insert(eng, table, cols), p)
+					id = dbr.num(db, elem.q.last_id(eng), @null)
+				}
 			}
 			doc<pkn>: id
 		}
 		else
 		{
 			p<"p__pk">: id
-			n = dbr.execute(db, elem.q.update(eng, table, cols, pkcol, @@(st, "$recver")), p)
+			rvu = @@(st, "$recver")
+			if ext && @@(st, "$recver_kind") == "date" { rvu = "" }
+			n = dbr.execute(db, elem.q.update(eng, table, cols, pkcol, rvu), p)
 			if n == 0 { do elem.__err(205, "La fila " + str(id) + " de '" + table + "' no existe") }
 		}
 		do elem.__write_colls(env, st, id, doc, prev, scope)
@@ -1468,6 +1618,7 @@ module "Motor de elementos:"
 	{
 		eng = @@(env, "$eng")
 		ref db = @@(env, "&db")
+		if @@(st, "#readonly") { do elem.__err(215, "La tabla '" + @@(st, "$entity") + "' es de solo lectura") }
 		ref cs = @@(st, "&collections")
 		ref ck = list.create_from_fields(cs)
 		for i = 0; i < list.count(ck)
@@ -1647,10 +1798,45 @@ module "Motor de elementos:"
 		}
 	}
 
+	// Concurrencia en una tabla externa: la versión viaja con el nombre de su columna (fecha_mod o la agregada)
+	elem.__ext_check_recver::&env, &E, id, &input, required
+	{
+		rv = @@(E, "$recver")
+		ref f = elem.__fbycol(@@(E, "&fields"), rv)
+		rvn = rv
+		if not(isnull(f)) { rvn = @@(f, "$name") }
+		eng = @@(env, "$eng")
+		ref qp = record.create()
+		qp<"v">: id
+		ref dbx = @@(env, "&db")
+		if not(elem.__has(input, rvn))
+		{
+			// un renglón que nunca escribió element (sys_recver agregado y vacío) no tiene versión que comparar
+			if required && @@(E, "$recver_kind") != "date"
+			{
+				if dbr.num(dbx, elem.q.lock_value(eng, @@(E, "$entity"), rv, @@(E, "$pk")), qp) == 0 { return 1 }
+			}
+			if required { do elem.__err(210, "Falta " + rvn + " (concurrencia optimista)") }
+			return 1
+		}
+		if @@(E, "$recver_kind") == "date"
+		{
+			actual = dbr.str(dbx, elem.q.lock_text(eng, @@(E, "$entity"), rv, @@(E, "$pk")), qp)
+			llego = replace(str(@@(input, "$" + rvn)), "T", " ")
+			if length(llego) > 19 { llego = substring(llego, 0, 19) }
+			if trim(actual) != trim(llego) { do elem.__err(206, "El documento cambió desde que se leyó (" + rvn + " " + llego + ", guardado " + actual + ")") }
+			return 1
+		}
+		actual = dbr.num(dbx, elem.q.lock_value(eng, @@(E, "$entity"), rv, @@(E, "$pk")), qp)
+		if actual != @@(input, "#" + rvn) { do elem.__err(206, "El documento cambió desde que se leyó (" + rvn + " " + str(@@(input, "#" + rvn)) + ", guardado " + str(actual) + ")") }
+		return 1
+	}
+
 	elem.__check_recver::&env, &E, id, &input, required
 	{
 		rv = @@(E, "$recver")
 		if rv == "" { return 1 }
+		if @@(E, "#external") { return elem.__ext_check_recver(env, E, id, input, required) }
 		if not(elem.__has(input, "sys_recver"))
 		{
 			if required { do elem.__err(210, "Falta sys_recver (concurrencia optimista)") }
@@ -2831,9 +3017,17 @@ module "Motor de elementos:"
 			do list.addstr(cl, @@(E, "$deleted"))
 			ref p = record.create()
 			p<"p_" + @@(E, "$deleted")>: 1
+			if @@(E, "#external") && @@(E, "$deleted_value") != "" { p<"p_" + @@(E, "$deleted")>: @@(E, "$deleted_value") }
 			p<"p__pk">: id
 			ref dbx = @@(env, "&db")
-			do dbr.execute(dbx, elem.q.update(@@(env, "$eng"), @@(E, "$entity"), cl, @@(E, "$pk"), @@(E, "$recver")), p)
+			rvd = @@(E, "$recver")
+			if @@(E, "#external")
+			{
+				if @@(E, "#readonly") { do elem.__err(215, "La tabla '" + @@(E, "$entity") + "' es de solo lectura") }
+				do elem.__ext_write_cols(env, E, cl, p, elem.__now(env), @false, id)
+				if @@(E, "$recver_kind") == "date" { rvd = "" }
+			}
+			do dbr.execute(dbx, elem.q.update(@@(env, "$eng"), @@(E, "$entity"), cl, @@(E, "$pk"), rvd), p)
 		}
 		else
 		{
@@ -2994,13 +3188,27 @@ module "Motor de elementos:"
 
 	// ================================================================ API pública
 	// cfg: {db (ref) | qname, models (rutas), cache, engine, authorize, user}
+	// Motor de una conexión (adapters/connections de Devkron); MY_SQL si no se puede saber
+	elem.__engine_of::qname
+	{
+		ref info = dba.getconnection(qname)
+		e = @@(info, "$Engine")
+		if isanyword(e, "MY_SQL,SQL_SERVER,POSTGRE_SQL,FB_SQL") { return e }
+		return "MY_SQL"
+		exception
+		{
+			do pop_exception()
+			return "MY_SQL"
+		}
+	}
+
 	elem.config::qname, models, cachedir
 	{
 		new cfg {}
 		cfg<"qname">: qname
 		cfg<"models">: models
 		cfg<"cache">: cachedir
-		cfg<"engine">: "MY_SQL"
+		cfg<"engine">: elem.__engine_of(qname)
 		cfg<"authorize">: ""
 		cfg<"user">: ""
 		cfg<"db*">: dbr.open(qname)
@@ -3049,6 +3257,8 @@ module "Motor de elementos:"
 			return res
 		}
 		if not(field.exist(@@(E, "&operations"), opname)) { do elem.__err(202, "La operación '" + opname + "' no existe en '" + ename + "'") }
+		// tabla externa de solo lectura (política, sin llave o llave aún no escribible): nada que escriba
+		if @@(E, "#readonly") && not(isanyword(opname, "read,list,blank")) { do elem.__err(215, "La tabla '" + @@(E, "$entity") + "' es de solo lectura" + ifstr(@@(E, "$readonly_reason") == "", "", " (" + @@(E, "$readonly_reason") + ")")) }
 		ref op = @@(E, "&operations/" + opname)
 		ref data = @null
 		if opname == "read" { ref data = elem.__op_read(env, E, op, params, input) }

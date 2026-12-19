@@ -1,0 +1,13 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Tabla propia nueva en la base ajena: sigue los patrones de Induxsoft y NO declara llave foránea a la externa
+model "ajena_propio"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "nota_cliente" : "TableModel"
+	{
+		@"id_cliente" int required
+		@"texto" string(200)
+		link "id_cliente" to "clientes"
+	}
+}

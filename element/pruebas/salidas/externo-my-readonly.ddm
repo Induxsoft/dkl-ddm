@@ -1,0 +1,78 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Modelo externo (ESPEC-externo.md): no se instala con install-model.
+model "ajena" external readonly
+{
+	entity "bitacora_externa" external
+	{
+		@"fecha" datetime required
+		@"mensaje" string(250) required
+		// sin llave primaria: element la deja de solo lectura
+	}
+	entity "clientes" external
+	{
+		@"id_cliente" int key required autoincrement
+		@"rfc" string(13) unique required
+		@"nombre" string(120) required
+		@"estatus" char(1) required
+		@"fecha_alta" datetime required
+		@"fecha_mod" datetime
+		map "sys_pk" = "id_cliente" auto
+		map "sys_recver" = "fecha_mod"
+		map "sys_timestamp" = "fecha_mod"
+		map "sys_dtcreated" = "fecha_alta"
+		map "sys_deleted" = "estatus" when "B"
+		map "sys_guid" = "rfc"
+	}
+	entity "nota_cliente" external
+	{
+		@"sys_pk" int key required autoincrement
+		@"sys_guid" string(32) unique required
+		@"sys_dtcreated" datetime
+		@"sys_timestamp" datetime required
+		@"sys_info" string(32)
+		@"sys_user" string(32)
+		@"sys_lastuser" string(32)
+		@"sys_exported" bool
+		@"sys_dtexported" datetime
+		@"sys_recver" int
+		@"sys_deleted" bool
+		@"sys_lock" int
+		@"id_cliente" int required
+		@"texto" string(200)
+		map "sys_pk" = "sys_pk" auto
+	}
+	entity "pedido_partidas" external
+	{
+		@"id_pedido" int ref:"pedidos" ["id"] required
+		@"renglon" int required
+		@"clave_producto" ref:"productos" required // string(20) ["clave"]
+		@"cantidad" decimal(12,2) required
+		@"precio" decimal(12,2) required
+
+		index "PRIMARY" unique
+		{
+			field "id_pedido"
+			field "renglon"
+		}
+		map "sys_pk" = "id_pedido, renglon" by input
+	}
+	entity "pedidos" external
+	{
+		@"id" int key required autoincrement
+		@"id_cliente" int ref:"clientes" ["id_cliente"] required
+		@"fecha" datetime required
+		@"total" decimal(14,2) required
+		@"usuario" string(30)
+		map "sys_pk" = "id" auto
+		map "sys_user" = "usuario"
+	}
+	entity "productos" external
+	{
+		@"clave" string(20) key required
+		@"descripcion" string(150) required
+		@"precio" decimal(12,2) required
+		@"existencia" int required
+		map "sys_pk" = "clave" by input
+	}
+}

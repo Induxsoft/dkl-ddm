@@ -81,6 +81,7 @@ module "Cargador de elementos DDM:"
 		c<"reference">: @@(node, "$attributes/reference")
 		c<"keyfield">: @@(node, "$attributes/keyfield")
 		c<"enum">: @@(node, "$attributes/enum")
+		c<"autoinc">: isanyword("autoincrement", q)
 		return c
 	}
 
@@ -148,7 +149,111 @@ module "Cargador de elementos DDM:"
 		}
 		t<"columns*">: cols
 		t<"indexes*">: idx
+		do elem.__ext_table(node, t)
 		return t
+	}
+
+	// ---------------------------------------------------------------- bases ajenas (ESPEC-externo.md)
+	// Política efectiva de una entidad: "native" (tabla propia), "add", "none" o "readonly".
+	// Lo de la entidad (readonly, control) manda sobre lo del modelo.
+	elem.__ext_table::&node, &t
+	{
+		ext = @@(node, "$attributes/external") == "1" || @@(node, "$__mext") == "1"
+		t<"external">: ext
+		t<"policy">: "native"
+		ref maps = record.create()
+		ref links = record.create()
+		t<"maps*">: maps
+		t<"links*">: links
+		ref nodes = @@(node, "&nodes")
+		if not(isnull(nodes))
+		{
+			for i = 0; i < list.count(nodes)
+			{
+				ref o = list.obj(nodes, i)
+				if @@(o, "$name") == "map"
+				{
+					if not(ext) { do elem.__err(140, "map solo se admite en una entidad externa ('" + @@(t, "$name") + "')") }
+					fname = @@(o, "$attributes/field")
+					if not(isanyword(fname, "sys_pk,sys_guid,sys_recver,sys_deleted,sys_dtcreated,sys_timestamp,sys_user,sys_lastuser")) { do elem.__err(140, "map '" + fname + "' no es un campo de control (entidad '" + @@(t, "$name") + "')") }
+					if field.exist(maps, fname) { do elem.__err(140, "map '" + fname + "' repetido en la entidad '" + @@(t, "$name") + "'") }
+					new m {}
+					m<"field">: fname
+					m<"gen">: @@(o, "$attributes/gen")
+					m<"sequence">: @@(o, "$attributes/sequence")
+					m<"value">: @@(o, "$attributes/value")
+					m<"hasvalue">: field.exist(@@(o, "&attributes"), "value")
+					cl = @@(o, "$attributes/column")
+					if cl == "" { cl = replace(@@(o, "$attributes/columns"), "\"", "") }
+					ref mc = elem.__words(cl)
+					if list.count(mc) == 0 { do elem.__err(140, "map '" + fname + "' sin columna (entidad '" + @@(t, "$name") + "')") }
+					for j = 0; j < list.count(mc)
+					{
+						if not(field.exist(@@(t, "&columns"), list.str(mc, j))) { do elem.__err(104, "La columna '" + list.str(mc, j) + "' de map '" + fname + "' no existe en '" + @@(t, "$name") + "'") }
+					}
+					if list.count(mc) > 1 && fname != "sys_pk" { do elem.__err(140, "Solo sys_pk admite varias columnas (entidad '" + @@(t, "$name") + "')") }
+					m<"columns*">: mc
+					m<"column">: list.str(mc, 0)
+					maps<fname + "*">: m
+				}
+				if @@(o, "$name") == "link"
+				{
+					links<@@(o, "$attributes/field")>: @@(o, "$attributes/entity")
+				}
+			}
+		}
+		if not(ext) { return 0 }
+		pol = @@(node, "$__mctl")
+		if @@(node, "$__mro") == "1" { pol = "readonly" }
+		if @@(node, "$attributes/control") != "" { pol = @@(node, "$attributes/control") }
+		if @@(node, "$attributes/readonly") == "1" { pol = "readonly" }
+		if pol == "" { pol = "none" }
+		if not(isanyword(pol, "add,none,readonly")) { do elem.__err(140, "Política '" + pol + "' desconocida en '" + @@(t, "$name") + "' (add, none o readonly)") }
+		t<"policy">: pol
+		return 1
+	}
+
+	// Después de cargar todas las entidades: link -> referencia lógica; una tabla propia no declara llave foránea a una externa
+	elem.__ext_links::&tables
+	{
+		ref ts = list.create_from_fields(tables)
+		for i = 0; i < list.count(ts)
+		{
+			ref t = @@(tables, "&" + list.str(ts, i))
+			ref cols = @@(t, "&columns")
+			ref lk = @@(t, "&links")
+			if not(isnull(lk))
+			{
+				ref ln = list.create_from_fields(lk)
+				for j = 0; j < list.count(ln)
+				{
+					col = list.str(ln, j)
+					dest = @@(lk, "$" + col)
+					if not(field.exist(cols, col)) { do elem.__err(104, "La columna '" + col + "' de link no existe en '" + list.str(ts, i) + "'") }
+					if not(field.exist(tables, dest)) { do elem.__err(103, "La entidad '" + dest + "' de link (desde '" + list.str(ts, i) + "." + col + "') no existe") }
+					ref c = @@(cols, "&" + col)
+					c<"reference">: dest
+					c<"logical">: @true
+				}
+			}
+			if not(@@(t, "#external"))
+			{
+				ref cs = list.create_from_fields(cols)
+				for j = 0; j < list.count(cs)
+				{
+					ref c = @@(cols, "&" + list.str(cs, j))
+					rt = @@(c, "$reference")
+					if rt != "" && not(@@(c, "#logical"))
+					{
+						if field.exist(tables, rt)
+						{
+							if @@(tables, "#" + rt + "/external") { do elem.__err(141, "La tabla propia '" + list.str(ts, i) + "' declara una llave foránea ('" + list.str(cs, j) + "' ref: " + rt + ") hacia la tabla externa '" + rt + "': use link \"" + list.str(cs, j) + "\" to \"" + rt + "\" (sin ref:)") }
+						}
+					}
+				}
+			}
+		}
+		return 1
 	}
 
 	elem.__pkcol::&t
@@ -194,9 +299,27 @@ module "Cargador de elementos DDM:"
 		{
 			ref o = list.obj(nodes, i)
 			n = @@(o, "$name")
-			if n == "model" { do elem.__collect(@@(o, "&nodes"), out) }
+			if n == "model"
+			{
+				mext = @@(out, "$__mext")
+				mctl = @@(out, "$__mctl")
+				mro = @@(out, "$__mro")
+				if @@(o, "$attributes/external") == "1"
+				{
+					out<"__mext">: "1"
+					out<"__mctl">: @@(o, "$attributes/control")
+					out<"__mro">: @@(o, "$attributes/readonly")
+				}
+				do elem.__collect(@@(o, "&nodes"), out)
+				out<"__mext">: mext
+				out<"__mctl">: mctl
+				out<"__mro">: mro
+			}
 			if isanyword(n, "abstract,entity,element")
 			{
+				o<"__mext">: @@(out, "$__mext")
+				o<"__mctl">: @@(out, "$__mctl")
+				o<"__mro">: @@(out, "$__mro")
 				o<"__file">: @@(out, "$__file")
 				do list.add(@@(out, "&items"), o)
 			}
@@ -268,6 +391,149 @@ module "Cargador de elementos DDM:"
 		f<"protected">: elem.__starts(cn, "sys_")
 		f<"from">: from
 		return f
+	}
+
+	// Campo expuesto de una columna (nulo si la columna no viaja en este elemento)
+	elem.__fbycol::&fields, col
+	{
+		ref fk = list.create_from_fields(fields)
+		for i = 0; i < list.count(fk)
+		{
+			ref f = @@(fields, "&" + list.str(fk, i))
+			if @@(f, "$column") == col { return f }
+		}
+		return @null
+	}
+
+	elem.__ext_mark::&fields, col, system, protected, ident
+	{
+		ref f = elem.__fbycol(fields, col)
+		if isnull(f) { return 0 }
+		if system { f<"system">: @true }
+		if protected { f<"protected">: @true }
+		if ident { f<"ident">: @true }
+		return 1
+	}
+
+	// Resolución por campo de control (ESPEC-externo §3.4): mapeado -> agregado (columna sys_ que ya existe) -> ausente.
+	// Para las tablas propias solo fija los nombres de siempre (no cambia nada de lo anterior).
+	elem.__ext_struct::&t, &st, &fields, entity
+	{
+		ref cols = @@(t, "&columns")
+		st<"external">: @@(t, "#external")
+		st<"policy">: @@(t, "$policy")
+		st<"readonly">: @false
+		st<"pkgen">: ""
+		st<"dtcreated">: ifstr(field.exist(cols, "sys_dtcreated"), "sys_dtcreated", "")
+		if not(@@(t, "#external")) { return 0 }
+		st<"readonly">: @@(t, "$policy") == "readonly"
+		st<"user">: ifstr(field.exist(cols, "sys_user"), "sys_user", "")
+		st<"lastuser">: ifstr(field.exist(cols, "sys_lastuser"), "sys_lastuser", "")
+		st<"recver_kind">: "num"
+		st<"deleted_value">: ""
+		st<"guid_mapped">: @false
+		ref absent = list.create()
+		ref maps = @@(t, "&maps")
+		// sys_pk: mapeado o la llave declarada de la tabla
+		pk = @@(st, "$pk")
+		gen = ""
+		if field.exist(maps, "sys_pk")
+		{
+			ref m = @@(maps, "&sys_pk")
+			ref mc = @@(m, "&columns")
+			gen = @@(m, "$gen")
+			if list.count(mc) > 1
+			{
+				// llave compuesta: se lee; escribir con llave compuesta queda pendiente (solo lectura)
+				st<"pkcols*">: mc
+				pk = ""
+			}
+			else { pk = @@(m, "$column") }
+		}
+		else
+		{
+			if pk != ""
+			{
+				gen = "input"
+				if @@(cols, "#" + pk + "/autoinc") { gen = "auto" }
+			}
+		}
+		if gen == "" { gen = "input" }
+		if pk != ""
+		{
+			if not(elem.__isnumtype(@@(cols, "$" + pk + "/type")))
+			{
+				// llave de texto: la identidad del motor es numérica; por ahora la tabla se lee (pendiente: escribir)
+				st<"pk_text">: pk
+				pk = ""
+			}
+		}
+		if pk == ""
+		{
+			st<"readonly">: @true
+			if field.exist(st, "pkcols") { st<"readonly_reason">: "llave compuesta (escritura pendiente)" }
+			else
+			{
+				if field.exist(st, "pk_text") { st<"readonly_reason">: "llave de texto (escritura pendiente)" }
+				else { st<"readonly_reason">: "sin llave primaria" }
+			}
+			// para leer, una columna que identifique: la primera de la llave o la primera columna
+			if field.exist(st, "pkcols") { pk = list.str(@@(st, "&pkcols"), 0) }
+			if field.exist(st, "pk_text") { pk = @@(st, "$pk_text") }
+			if pk == ""
+			{
+				ref cn = list.create_from_fields(cols)
+				if list.count(cn) > 0 { pk = list.str(cn, 0) }
+			}
+			do list.addstr(absent, "sys_pk")
+		}
+		st<"pk">: pk
+		st<"pkgen">: gen
+		if field.exist(maps, "sys_pk") { st<"pkseq">: @@(maps, "$sys_pk/sequence") }
+		do elem.__ext_mark(fields, pk, isanyword(gen, "auto,sequence,max"), isanyword(gen, "auto,sequence,max"), @true)
+		// los demás campos de control
+		ref names = elem.__words("sys_guid,sys_recver,sys_deleted,sys_dtcreated,sys_timestamp,sys_user,sys_lastuser")
+		for i = 0; i < list.count(names)
+		{
+			fname = list.str(names, i)
+			key = substring(fname, 4, length(fname) - 4)
+			col = ""
+			if field.exist(maps, fname) { col = @@(maps, "$" + fname + "/column") }
+			else
+			{
+				if field.exist(cols, fname) { col = fname }
+			}
+			if key == "guid" { st<"guid">: col }
+			if key == "recver" { st<"recver">: col }
+			if key == "deleted" { st<"deleted">: col }
+			if key == "dtcreated" { st<"dtcreated">: col }
+			if key == "timestamp" { st<"timestamp">: col }
+			if key == "user" { st<"user">: col }
+			if key == "lastuser" { st<"lastuser">: col }
+			if col == "" { do list.addstr(absent, fname) }
+			if col != "" && field.exist(maps, fname)
+			{
+				if key == "guid"
+				{
+					st<"guid_mapped">: @true
+					do elem.__ext_mark(fields, col, @false, @false, @true)
+				}
+				if key == "recver"
+				{
+					if isanyword(@@(cols, "$" + col + "/type"), "date,datetime,time,timestamp") { st<"recver_kind">: "date" }
+					do elem.__ext_mark(fields, col, @true, @true, @true)
+				}
+				if key == "deleted"
+				{
+					st<"deleted_value">: @@(maps, "$sys_deleted/value")
+					// el valor activo lo captura el usuario (el sistema original lo exige): no se protege
+					do elem.__ext_mark(fields, col, @false, @false, @false)
+				}
+				if isanyword(key, "dtcreated,timestamp,user,lastuser") { do elem.__ext_mark(fields, col, @true, @true, @false) }
+			}
+		}
+		st<"absent*">: absent
+		return 1
 	}
 
 	// only: registro de columnas permitidas (nulo = todas); exclude: columna que no viaja (enlace)
@@ -414,7 +680,7 @@ module "Cargador de elementos DDM:"
 		}
 
 		// claves: por omisión sys_guid si la entidad lo tiene
-		if list.count(keys) == 0 && field.exist(cols, "sys_guid")
+		if list.count(keys) == 0 && field.exist(cols, "sys_guid") && not(@@(t, "#external"))
 		{
 			ref kg = list.create()
 			do list.addstr(kg, "sys_guid")
@@ -425,6 +691,18 @@ module "Cargador de elementos DDM:"
 		st<"recver">: ifstr(field.exist(cols, "sys_recver"), "sys_recver", "")
 		st<"deleted">: ifstr(field.exist(cols, "sys_deleted"), "sys_deleted", "")
 		st<"timestamp">: ifstr(field.exist(cols, "sys_timestamp"), "sys_timestamp", "")
+		do elem.__ext_struct(t, st, fields, entity)
+		// tabla externa: la clave por omisión es la clave de negocio mapeada a sys_guid, si es única
+		if list.count(keys) == 0 && @@(st, "#guid_mapped")
+		{
+			ref gf = elem.__fbycol(fields, @@(st, "$guid"))
+			if not(isnull(gf)) && @@(cols, "#" + @@(st, "$guid") + "/isUnique")
+			{
+				ref kg = list.create()
+				do list.addstr(kg, @@(gf, "$name"))
+				do list.add(keys, kg)
+			}
+		}
 		st<"keys*">: keys
 		st<"fields*">: fields
 		st<"refs*">: refs
@@ -1273,6 +1551,8 @@ module "Cargador de elementos DDM:"
 			{
 				dm = tolower(@@(d, "$attributes/mode"))
 				if not(isanyword(dm, "logical,physical")) { do elem.__err(111, "delete '" + dm + "' no es logical ni physical") }
+				// tabla externa sin sys_deleted (ni mapeado ni agregado): la baja lógica se apaga y queda la física (ESPEC-externo §3.4)
+				if dm == "logical" && @@(E, "$deleted") == "" && @@(E, "#external") { dm = "physical" }
 				if dm == "logical" && @@(E, "$deleted") == "" { do elem.__err(104, "delete logical requiere la columna sys_deleted en '" + entity + "'") }
 				E<"deletion">: dm
 			}
@@ -1360,6 +1640,7 @@ module "Cargador de elementos DDM:"
 				do list.addstr(order, en)
 			}
 		}
+		do elem.__ext_links(tables)
 		do elem.__fixrefs(tables)
 		S<"entities*">: tables
 		ref els = record.create()

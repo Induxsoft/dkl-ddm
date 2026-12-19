@@ -1,0 +1,94 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Modelo externo (ESPEC-externo.md): no se instala con install-model.
+model "ajena" external control add
+{
+	entity "bitacora_externa" external
+	{
+		@"fecha" datetime required
+		@"mensaje" string(250) required
+		// sin llave primaria: element la deja de solo lectura
+	}
+	entity "clientes" external
+	{
+		@"id_cliente" int key required autoincrement
+		@"rfc" string(13) unique required
+		@"nombre" string(120) required
+		@"estatus" char(1) required
+		@"fecha_alta" datetime required
+		@"fecha_mod" datetime
+		@"sys_guid" string(50)
+		@"sys_recver" int
+		@"sys_deleted" int
+		@"sys_dtcreated" datetime
+		@"sys_timestamp" datetime
+		@"sys_user" string(50)
+		@"sys_lastuser" string(50)
+		map "sys_pk" = "id_cliente" auto
+	}
+	entity "nota_cliente" external
+	{
+		@"sys_pk" int key required autoincrement
+		@"sys_guid" string(32) unique required
+		@"sys_dtcreated" datetime
+		@"sys_timestamp" datetime required
+		@"sys_info" string(32)
+		@"sys_user" string(32)
+		@"sys_lastuser" string(32)
+		@"sys_exported" smallint
+		@"sys_dtexported" datetime
+		@"sys_recver" int
+		@"sys_deleted" smallint
+		@"sys_lock" int
+		@"id_cliente" int required
+		@"texto" string(200)
+		map "sys_pk" = "sys_pk" auto
+	}
+	entity "pedido_partidas" external
+	{
+		@"id_pedido" int ref:"pedidos" ["id"] key required
+		@"renglon" int key required
+		@"clave_producto" ref:"productos" required // string(20) ["clave"]
+		@"cantidad" decimal(12,2) required
+		@"precio" decimal(12,2) required
+		@"sys_guid" string(50)
+		@"sys_recver" int
+		@"sys_deleted" int
+		@"sys_dtcreated" datetime
+		@"sys_timestamp" datetime
+		@"sys_user" string(50)
+		@"sys_lastuser" string(50)
+		map "sys_pk" = "id_pedido, renglon" by input
+	}
+	entity "pedidos" external
+	{
+		@"id" int key required autoincrement
+		@"id_cliente" int ref:"clientes" ["id_cliente"] required
+		@"fecha" datetime required
+		@"total" decimal(14,2) required
+		@"usuario" string(30)
+		@"sys_guid" string(50)
+		@"sys_recver" int
+		@"sys_deleted" int
+		@"sys_dtcreated" datetime
+		@"sys_timestamp" datetime
+		@"sys_user" string(50)
+		@"sys_lastuser" string(50)
+		map "sys_pk" = "id" by sequence "gen_pedidos"
+	}
+	entity "productos" external
+	{
+		@"clave" string(20) key required
+		@"descripcion" string(150) required
+		@"precio" decimal(12,2) required
+		@"existencia" int required
+		@"sys_guid" string(50)
+		@"sys_recver" int
+		@"sys_deleted" int
+		@"sys_dtcreated" datetime
+		@"sys_timestamp" datetime
+		@"sys_user" string(50)
+		@"sys_lastuser" string(50)
+		map "sys_pk" = "clave" by input
+	}
+}

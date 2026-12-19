@@ -1,0 +1,32 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Elementos de prueba sobre la base ajena «ajena» (pruebas/externo, ESPEC-externo.md)
+model "ajena_elementos"
+{
+	element "cliente" of "clientes"
+	{
+		key "rfc"
+		delete logical
+	}
+	element "pedido" of "pedidos"
+	{
+		@"id_cliente" as "cliente" : "rfc, nombre"
+		{
+			key "rfc"
+		}
+		collection "partidas" : "pedido_partidas"
+	}
+	element "producto" of "productos"
+	{
+	}
+	element "bitacora" of "bitacora_externa"
+	{
+	}
+	element "nota" of "nota_cliente"
+	{
+		@"id_cliente" as "cliente" : "rfc, nombre"
+		{
+			key "rfc"
+		}
+	}
+}

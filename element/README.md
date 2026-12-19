@@ -28,6 +28,10 @@ El motor deja la plomería declarada en el `.ddm`: forma del documento JSON, ref
 | `pruebas/` | Modelo de prueba, pruebas contra MySQL, endpoint, validador y generadores (`correr.sh`). |
 | `notas/contrato.md` | Contrato interno del primer día (lo vigente está en `ESPEC.md`). |
 
+## Bases ajenas (desde 1.1.0)
+
+`element` trabaja también sobre bases que no siguen los patrones de Induxsoft (sin `sys_`): modelo `external` con su política (`control add`, `control none` o `readonly`), `map` de los campos de control a columnas existentes, generación de la llave (`auto`, `by sequence`, `by input`, `by max`) y baja lógica con valor (`when`). install-model y dbgen no reciben nunca un modelo externo. La ingeniería inversa lo produce con `dbgen db=<qn> out=<f.ddm> external=add|none|readonly`, y `element.control.dkl` propone (y con `aplicar=1` aplica) las columnas de control que falten, con su reversa. Especificación e implementación: [`ESPEC-externo.md`](ESPEC-externo.md).
+
 ## Validar un modelo (antes de instalar)
 
 Desde la carpeta del `.ddm` (donde sus `#include "ddm.dkh"` y `"element.dkh"` se resuelven):

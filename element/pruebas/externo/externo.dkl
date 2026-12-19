@@ -1,0 +1,173 @@
+#include "dkli.dkh"
+#!
+/*
+	externo.dkl — pruebas de bases ajenas (ESPEC-externo.md) sobre la base de muestra «ajena».
+	Lo corre correr-externo.sh, que recrea la base, hace la ingeniería inversa y arma los modelos:
+		dkl externo.dkl db=<qn> politica=none|readonly|add modelo=<externo.ddm> engine=<motor> -hide-log
+	none: con mapeos de consolidación (fecha_mod, estatus 'B', rfc, fecha_alta, usuario).
+	add: sin esos mapeos y con las columnas sys_ ya agregadas por element.control.dkl.
+*/
+program "pruebas-externo"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "element.loader.dkh"
+	#include "element.expr.dkh"
+	#include "element.query.dkh"
+	#include "element.engine.dkh"
+	@pasan = 0
+	@fallas = 0
+
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+	run::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		return res
+	}
+	falla_con::&cfg, el, op, p, i, codigo, nombre
+	{
+		ref res = run(cfg, el, op, p, i)
+		c = 0
+		if not(@@(res, "#ok")) { c = @@(res, "#error/code") }
+		if not(verifica(c == codigo, nombre + " [" + str(codigo) + "]")) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+	exito::&cfg, el, op, p, i, nombre
+	{
+		ref res = run(cfg, el, op, p, i)
+		if not(verifica(@@(res, "#ok"), nombre)) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+	cuenta::&cfg, sql
+	{
+		ref db = @@(cfg, "&db")
+		return dbr.num(db, sql, @null)
+	}
+	texto::&cfg, sql
+	{
+		ref db = @@(cfg, "&db")
+		return dbr.str(db, sql, @null)
+	}
+	filas::&res
+	{
+		ref d = @@(res, "&data")
+		if isnull(d) { return -1 }
+		if field.exist(d, "items") { return list.count(@@(d, "&items")) }
+		return list.count(d)
+	}
+
+	ref args = commandline("=")
+	pol = @@(args, "$politica")
+	modelos = @@(args, "$modelo") + ",propio.ddm,elementos.ddm"
+	ref cfg = elem.config(@@(args, "$db"), modelos, "")
+	cfg<"user">: "prueba"
+	eng = @@(cfg, "$engine")
+	do print("motor: " + eng + "  política: " + pol)
+	do verifica(eng == field.dstr(args, "engine", eng), "elem.config toma el motor de la conexión (" + eng + ")")
+
+	// ---------------------------------------------------------------- lectura (todas las políticas)
+	do print("== lectura")
+	ref r = exito(cfg, "cliente", "list", '{"size":50}', "{}", "list de clientes")
+	if pol == "add"
+	{
+		do verifica(filas(r) == 10, "list: 10 clientes (sin mapeo de baja lógica cuenta los 10; obtuvo " + str(filas(r)) + ")")
+	}
+	else
+	{
+		do verifica(filas(r) == 8, "list excluye las 2 bajas lógicas (estatus 'B'; obtuvo " + str(filas(r)) + ")")
+	}
+	ref r = exito(cfg, "cliente", "read", '{"key":{"rfc":"XAXX010101003"}}', "{}", "read por clave rfc")
+	ref r = exito(cfg, "producto", "list", '{"size":50}', "{}", "list de productos (llave de texto)")
+	do verifica(filas(r) == 8, "8 productos (obtuvo " + str(filas(r)) + ")")
+	ref r = exito(cfg, "bitacora", "list", '{"size":50}', "{}", "list de una tabla sin llave primaria")
+	do verifica(filas(r) == 5, "5 renglones de bitácora (obtuvo " + str(filas(r)) + ")")
+	ref r = exito(cfg, "pedido", "list", '{"size":50}', "{}", "list de pedidos")
+	do verifica(filas(r) == 6, "6 pedidos (obtuvo " + str(filas(r)) + ")")
+	idp = @@(list.obj(@@(r, "&data/items"), 0), "#id")
+	ref r = exito(cfg, "pedido", "read", '{"id":' + str(idp) + '}', "{}", "read de un pedido con sus partidas (llave compuesta, solo lectura)")
+	do verifica(list.count(@@(r, "&data/partidas")) > 0, "el pedido trae partidas")
+	do verifica(@@(r, "$data/cliente/rfc") != "", "la referencia al cliente se resuelve (rfc " + @@(r, "$data/cliente/rfc") + ")")
+
+	// ---------------------------------------------------------------- solo lectura
+	do falla_con(cfg, "producto", "create", "{}", '{"clave":"PX","descripcion":"x","precio":1,"existencia":1}', 215, "productos: llave de texto, escritura pendiente")
+	do falla_con(cfg, "bitacora", "create", "{}", '{"mensaje":"x"}', 215, "bitácora sin llave primaria")
+	if pol == "readonly"
+	{
+		do print("== política solo lectura")
+		do falla_con(cfg, "cliente", "create", "{}", '{"rfc":"XAXX010101099","nombre":"Nuevo"}', 215, "readonly: no da de alta")
+		ref r = exito(cfg, "cliente", "read", '{"key":{"rfc":"XAXX010101003"}}', "{}", "readonly: lee")
+		idc = @@(r, "#data/id_cliente")
+		do falla_con(cfg, "cliente", "delete", '{"id":' + str(idc) + '}', "{}", 215, "readonly: no borra")
+	}
+
+	// ---------------------------------------------------------------- escritura en tabla externa
+	if pol != "readonly"
+	{
+		do print("== escritura en tabla externa (" + pol + ")")
+		fechas = ""
+		if pol == "add" { fechas = ',"fecha_alta":"2026-12-19T09:00:00","fecha_mod":"2026-12-19T09:00:00"' }
+		ref r = exito(cfg, "cliente", "create", "{}", '{"rfc":"XAXX010101099","nombre":"Cliente nuevo","estatus":"A"' + fechas + '}', "alta de cliente (autonumérico)")
+		idc = @@(r, "#data/id_cliente")
+		do verifica(idc > 10, "id_cliente nuevo = " + str(idc))
+		if pol == "none"
+		{
+			do verifica(texto(cfg, "SELECT " + elem.q.ident(eng, "fecha_alta") + " FROM clientes WHERE id_cliente = " + str(idc)) != "", "fecha_alta (sys_dtcreated mapeado) se llenó")
+			fm = @@(r, "$data/fecha_mod")
+			do verifica(fm != "", "fecha_mod (sys_recver mapeado) viaja en el documento: " + fm)
+			do falla_con(cfg, "cliente", "update", '{"id":' + str(idc) + '}', '{"nombre":"Otro","fecha_mod":"2001-01-01T00:00:00"}', 206, "concurrencia por fecha de modificación: versión vieja")
+			ref r2 = exito(cfg, "cliente", "update", '{"id":' + str(idc) + '}', '{"nombre":"Cliente cambiado","fecha_mod":"' + fm + '"}', "update con la fecha leída")
+			do exito(cfg, "cliente", "delete", '{"id":' + str(idc) + '}', "{}", "baja lógica")
+			do verifica(texto(cfg, "SELECT estatus FROM clientes WHERE id_cliente = " + str(idc)) == "B", "la baja lógica deja estatus 'B' (when \"B\")")
+			ref r = exito(cfg, "cliente", "list", '{"size":50}', "{}", "list después de la baja")
+			do verifica(filas(r) == 8, "sigue en 8 (obtuvo " + str(filas(r)) + ")")
+		}
+		if pol == "add"
+		{
+			do verifica(texto(cfg, "SELECT sys_guid FROM clientes WHERE id_cliente = " + str(idc)) != "", "sys_guid agregado se llenó")
+			do verifica(cuenta(cfg, "SELECT sys_recver FROM clientes WHERE id_cliente = " + str(idc)) == 1, "sys_recver agregado = 1")
+			do verifica(texto(cfg, "SELECT sys_user FROM clientes WHERE id_cliente = " + str(idc)) == "prueba", "sys_user agregado = prueba")
+			rv = @@(r, "#data/sys_recver")
+			do falla_con(cfg, "cliente", "update", '{"id":' + str(idc) + '}', '{"nombre":"Otro","sys_recver":99}', 206, "concurrencia con sys_recver agregado")
+			do exito(cfg, "cliente", "update", '{"id":' + str(idc) + '}', '{"nombre":"Cliente cambiado","sys_recver":' + str(rv) + '}', "update con sys_recver")
+			do verifica(cuenta(cfg, "SELECT sys_recver FROM clientes WHERE id_cliente = " + str(idc)) == 2, "sys_recver sube a 2")
+			do verifica(texto(cfg, "SELECT sys_lastuser FROM clientes WHERE id_cliente = " + str(idc)) == "prueba", "sys_lastuser agregado = prueba")
+			do exito(cfg, "cliente", "delete", '{"id":' + str(idc) + '}', "{}", "baja lógica con sys_deleted agregado")
+			do verifica(cuenta(cfg, "SELECT sys_deleted FROM clientes WHERE id_cliente = " + str(idc)) == 1, "sys_deleted = 1")
+			// un renglón que escribió el otro sistema: element le pone sys_guid al escribirlo
+			do exito(cfg, "cliente", "update", '{"id":2}', '{"nombre":"Tocado por element"}', "update de un renglón del sistema original (sin versión)")
+			do verifica(texto(cfg, "SELECT sys_guid FROM clientes WHERE id_cliente = 2") != "", "el renglón ajeno recibe su sys_guid al escribirlo")
+		}
+		ref r = exito(cfg, "pedido", "create", "{}", '{"cliente":{"rfc":"XAXX010101003"},"fecha":"2026-12-19T10:00:00","total":150.5}', "alta de pedido (llave por secuencia o autonumérico)")
+		idp = @@(r, "#data/id")
+		do verifica(idp > 6, "id del pedido nuevo = " + str(idp))
+		if pol == "none" { do verifica(texto(cfg, "SELECT usuario FROM pedidos WHERE id = " + str(idp)) == "prueba", "usuario (sys_user mapeado) = prueba") }
+		do falla_con(cfg, "pedido", "create", "{}", '{"cliente":{"rfc":"NOEXISTE"},"fecha":"2026-12-19T10:00:00","total":1}', 207, "referencia a un cliente que no existe")
+		do falla_con(cfg, "pedido", "create", "{}", '{"cliente":{"rfc":"XAXX010101003"},"fecha":"2026-12-19T10:00:00","total":1,"partidas":[{"renglon":1,"clave_producto":"PROD-001","cantidad":1,"precio":1}]}', 215, "partidas: llave compuesta (escritura pendiente)")
+	}
+
+	// ---------------------------------------------------------------- tabla propia nueva con referencia lógica
+	do print("== tabla propia (link, sin llave foránea)")
+	ref r = exito(cfg, "nota", "create", "{}", '{"cliente":{"rfc":"XAXX010101003"},"texto":"nota de prueba"}', "alta en la tabla propia con referencia a la externa")
+	do verifica(@@(r, "#data/sys_pk") > 0, "sys_pk de la nota = " + str(@@(r, "#data/sys_pk")))
+	do falla_con(cfg, "nota", "create", "{}", '{"cliente":{"id_cliente":99999},"texto":"x"}', 207, "element valida la referencia lógica al escribir")
+	ref r = exito(cfg, "nota", "list", "{}", "{}", "list de notas con su cliente")
+	do verifica(@@(list.obj(@@(r, "&data/items"), 0), "$cliente/nombre") != "", "la nota trae el nombre del cliente externo")
+
+	do print("")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+	do elem.close(cfg)
+}

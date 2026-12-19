@@ -337,6 +337,7 @@ module "Capa de consultas:"
 		if op == "null" { return l + " IS NULL" }
 		if op == "notnull" { return l + " IS NOT NULL" }
 		if op == "notdeleted" { return "(" + l + " IS NULL OR " + l + " = 0)" }
+		if op == "notdeletedv" { return "(" + l + " IS NULL OR " + l + " <> '" + replace(@@(c, "$value"), "'", "''") + "')" }
 		if op == "in"
 		{
 			ref ps = @@(c, "&params")
@@ -810,6 +811,30 @@ module "Capa de consultas:"
 		if eng == "POSTGRE_SQL" { return "SELECT COALESCE(" + c + ",0) FROM " + t + w + " FOR UPDATE" }
 		if eng == "SQL_SERVER" { return "SELECT COALESCE(" + c + ",0) FROM " + t + " WITH (UPDLOCK, ROWLOCK)" + w }
 		return "SELECT COALESCE(" + c + ",0) FROM " + t + w + " WITH LOCK"
+	}
+
+	// Valor actual de una columna de fecha como texto 'aaaa-mm-dd hh:mm:ss' (por llave, @v), con bloqueo; NULL -> ''
+	elem.q.lock_text::eng, table, col, pk
+	{
+		do elem.q.__check(eng)
+		c = elem.q.ident(eng, col)
+		t = elem.q.ident(eng, table)
+		w = " WHERE " + elem.q.ident(eng, pk) + " = @v"
+		if eng == "MY_SQL" { return "SELECT IFNULL(DATE_FORMAT(" + c + ",'%Y-%m-%d %H:%i:%s'),'') FROM " + t + w + " FOR UPDATE" }
+		if eng == "POSTGRE_SQL" { return "SELECT COALESCE(to_char(" + c + ",'YYYY-MM-DD HH24:MI:SS'),'') FROM " + t + w + " FOR UPDATE" }
+		if eng == "SQL_SERVER" { return "SELECT COALESCE(CONVERT(VARCHAR(19)," + c + ",120),'') FROM " + t + " WITH (UPDLOCK, ROWLOCK)" + w }
+		return "SELECT COALESCE(SUBSTRING(CAST(" + c + " AS VARCHAR(24)) FROM 1 FOR 19),'') FROM " + t + w + " WITH LOCK"
+	}
+
+	// Siguiente valor de una secuencia o generador (tablas externas con map sys_pk … by sequence)
+	elem.q.seq_next::eng, seq
+	{
+		do elem.q.__check(eng)
+		if eng == "POSTGRE_SQL" { return "SELECT nextval('" + replace(seq, "'", "''") + "')" }
+		if eng == "FB_SQL" { return "SELECT GEN_ID(" + elem.q.ident(eng, seq) + ", 1) FROM RDB$DATABASE" }
+		if eng == "SQL_SERVER" { return "SELECT NEXT VALUE FOR " + elem.q.ident(eng, seq) }
+		do elem.__err(301, "El motor '" + eng + "' no tiene secuencias: use map sys_pk … auto")
+		return ""
 	}
 
 	// Consecutivo: MAX(campo)+1 con filtros (condiciones abstractas)

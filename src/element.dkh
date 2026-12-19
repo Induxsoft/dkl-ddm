@@ -209,3 +209,34 @@
 #def dashTable(report) "table"
 #pattern dashTable "table '@report'"
 #pattern dashTable "table '@report' title '@title'"
+
+// --- Bases ajenas (D82, D86–D88; ESPEC-externo.md) ---
+// Modelo externo y su política. install-model y dbgen nunca reciben un modelo externo (solo element lo usa).
+#def externalModel(name) "model" (external="1")
+#pattern externalModel "model '@name' external control '$control'"
+#def externalModelRO(name) "model" (external="1" readonly="1")
+#pattern externalModelRO "model '@name' external readonly"
+// Entidad externa: la tabla tal como existe, con sus nombres reales; puede cambiar la política del modelo
+#def externalEntity(name) "entity" (external="1")
+#pattern externalEntity "entity '@name' external"
+#pattern externalEntity "entity '@name' external control '$control'"
+#def externalEntityRO(name) "entity" (external="1" readonly="1")
+#pattern externalEntityRO "entity '@name' external readonly"
+// Mapeo de un campo de control a una columna existente (dentro de la entidad externa)
+#def mapField(field) "map"
+#pattern mapField "map '@field' = '@column'"
+#def mapAuto(field) "map" (gen="auto")
+#pattern mapAuto "map '@field' = '@column' auto"
+#def mapSequence(field) "map" (gen="sequence")
+#pattern mapSequence "map '@field' = '@column' by sequence '@sequence'"
+#def mapInput(field) "map" (gen="input")
+#pattern mapInput "map '@field' = '@column' by input"
+#pattern mapInput "map '@field' = ('&columns') by input"
+#def mapMax(field) "map" (gen="max")
+#pattern mapMax "map '@field' = '@column' by max"
+#def mapWhen(field) "map"
+#pattern mapWhen "map '@field' = '@column' when '@value'"
+#pattern mapWhen "map '@field' = '@column' when '#value'"
+// Referencia lógica de una tabla propia a una externa (sin llave foránea en la base; element la valida al escribir)
+#def logicalRef(field) "link"
+#pattern logicalRef "link '@field' to '@entity'"

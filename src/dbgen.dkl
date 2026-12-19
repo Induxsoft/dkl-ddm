@@ -9,6 +9,7 @@ program "dbgen"
     #include "ddm.json.dkl"
     #include "ddm.mysql.dkl"
     #include "dbm.dkl"
+    #include "dbm.external.dkl"
 
     ref args=commandline("=")
 
@@ -85,7 +86,8 @@ program "dbgen"
                 ref schema:dbm.getSchema(db,@@(args,"$schema"))
             }
             else {
-                output = dbm.getDDM(db,@@(args,"$schema"))
+                if field.exist(args,"external") { output = dbm.ext.getDDM(db,@@(args,"$schema"),tolower(trim(@@(args,"$external")))) }
+                else { output = dbm.getDDM(db,@@(args,"$schema")) }
             }
 
             do dbr.close(db)

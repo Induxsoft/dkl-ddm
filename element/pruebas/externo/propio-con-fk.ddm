@@ -1,0 +1,11 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Error esperado 141: tabla propia con ref: hacia una tabla externa
+model "ajena_propio_mal"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "nota_mal" : "TableModel"
+	{
+		@"id_cliente" ref:"clientes"
+	}
+}

@@ -1,0 +1,184 @@
+#include "dkli.dkh"
+#!
+/*
+	element.control.dkl — campos de control para una base ajena (ESPEC-externo §4; D86–D88).
+	Lee un modelo externo (.ddm con «model … external control add») y la base de la conexión, y propone las
+	columnas sys_ que faltan en cada tabla con política «control add» (las mapeadas o ya existentes no se agregan).
+	Solo agrega columnas que aceptan nulos (nunca borra ni cambia tipos). Verifica el permiso de ALTER por tabla:
+	una tabla sin permiso no se toca (queda «control none»). Genera el script de reversa, que NUNCA se aplica.
+
+	Uso (desde la carpeta con connections.xml y con ddm.dkh/element.dkh al lado del modelo):
+		dkl element.control.dkl db=<qn> model=<externo.ddm> [aplicar=1]
+	Salida JSON: {"ok":1,"motor","alter":1|0,"tablas":[{"tabla","alter","columnas":[{"columna","tipo"}]}],
+	              "sin_permiso":[…],"script":[…],"reversa":[…],"aviso":"…"[,"aplicado":1]}
+*/
+program "element-control"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "element.loader.dkh"
+	#include "element.expr.dkh"
+	#include "element.query.dkh"
+	#include "element.engine.dkh"
+
+	// Columnas de control que se agregan: nombre, tipo DDM
+	@ctl_cols = "sys_guid:string,sys_recver:int,sys_deleted:int,sys_dtcreated:datetime,sys_timestamp:datetime,sys_user:string,sys_lastuser:string"
+
+	ctl.sqltype::eng, t
+	{
+		if t == "string" { return "VARCHAR(50)" }
+		if t == "int" { return "INTEGER" }
+		if eng == "MY_SQL" || eng == "SQL_SERVER" { return "DATETIME" }
+		return "TIMESTAMP"
+	}
+
+	ctl.add::eng, table, col, t
+	{
+		if eng == "SQL_SERVER" || eng == "FB_SQL" { return "ALTER TABLE " + elem.q.ident(eng, table) + " ADD " + elem.q.ident(eng, col) + " " + ctl.sqltype(eng, t) + ifstr(eng == "SQL_SERVER", " NULL", "") }
+		return "ALTER TABLE " + elem.q.ident(eng, table) + " ADD COLUMN " + elem.q.ident(eng, col) + " " + ctl.sqltype(eng, t) + " NULL"
+	}
+
+	ctl.drop::eng, table, col
+	{
+		if eng == "FB_SQL" { return "ALTER TABLE " + elem.q.ident(eng, table) + " DROP " + elem.q.ident(eng, col) }
+		return "ALTER TABLE " + elem.q.ident(eng, table) + " DROP COLUMN " + elem.q.ident(eng, col)
+	}
+
+	// 1 si el usuario de la conexión puede alterar la tabla
+	ctl.alter::&db, eng, table, schema
+	{
+		new p {}
+		p<"t">: table
+		p<"s">: schema
+		if eng == "MY_SQL"
+		{
+			sql = "SELECT (SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g) + (SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g AND TABLE_SCHEMA=DATABASE()) + (SELECT COUNT(*) FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g AND TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@t)"
+			cu = dbr.str(db, "SELECT CURRENT_USER()", @null)
+			k = findstr(cu, "@")
+			p<"g">: "'" + substring(cu, 0, k) + "'@'" + substring(cu, k + 1, length(cu) - k - 1) + "'"
+			return if(dbr.num(db, sql, p) > 0, 1, 0)
+		}
+		if eng == "POSTGRE_SQL" { return if(dbr.num(db, "SELECT COUNT(*) FROM pg_tables WHERE schemaname=@s AND tablename=@t AND pg_has_role(current_user, tableowner, 'USAGE')", p) > 0, 1, 0) }
+		if eng == "SQL_SERVER" { return if(dbr.num(db, "SELECT COALESCE(HAS_PERMS_BY_NAME(@t,'OBJECT','ALTER'),0)", p) > 0, 1, 0) }
+		return if(dbr.num(db, "SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME=UPPER(@t) AND (TRIM(RDB$OWNER_NAME)=CURRENT_USER OR CURRENT_USER='SYSDBA' OR CURRENT_ROLE='RDB$ADMIN')", p) > 0, 1, 0)
+	}
+
+	// Columnas que existen hoy en la base (minúsculas)
+	ctl.cols::&db, eng, table, schema
+	{
+		new p {}
+		p<"t">: table
+		p<"s">: schema
+		ref out = record.create()
+		ref l = @null
+		if eng == "MY_SQL" { ref l = dbr.list(db, "SELECT LOWER(COLUMN_NAME) AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@t", p) }
+		if eng == "POSTGRE_SQL" { ref l = dbr.list(db, "SELECT LOWER(column_name) AS c FROM information_schema.columns WHERE table_schema=@s AND table_name=@t", p) }
+		if eng == "SQL_SERVER" { ref l = dbr.list(db, "SELECT LOWER(COLUMN_NAME) AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME=@t", p) }
+		if eng == "FB_SQL" { ref l = dbr.list(db, "SELECT LOWER(TRIM(RDB$FIELD_NAME)) AS c FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME=UPPER(@t)", p) }
+		for i = 0; i < list.count(l)
+		{
+			out<trim(@@(list.obj(l, i), "$c"))>: 1
+		}
+		return out
+	}
+
+	ref args = commandline("=")
+	qn = @@(args, "$db")
+	modelo = @@(args, "$model")
+	aplicar = @@(args, "$aplicar") == "1"
+	new res {}
+	ref db = dbr.open(qn)
+	eng = elem.__engine_of(qn)
+	ref info = dba.getconnection(qn)
+	schema = "public"
+	if eng == "SQL_SERVER" { schema = "dbo" }
+	if eng == "MY_SQL" { schema = @@(info, "$DefaultSchema") }
+	ref S = elem.compile(modelo)
+	ref ents = @@(S, "&entities")
+	ref en = list.create_from_fields(ents)
+	ref tablas = list.create()
+	ref script = list.create()
+	ref reversa = list.create()
+	ref sinp = list.create()
+	todas = 1
+	ref cc = elem.__words(@ctl_cols)
+	for i = 0; i < list.count(en)
+	{
+		ref t = @@(ents, "&" + list.str(en, i))
+		// sin llave no hay identidad (sys_pk no se agrega): la tabla queda de solo lectura y no se toca
+		conllave = field.exist(@@(t, "&maps"), "sys_pk") || elem.__pkcol(t) != ""
+		if @@(t, "#external") && @@(t, "$policy") == "add" && conllave
+		{
+			tname = list.str(en, i)
+			ref maps = @@(t, "&maps")
+			ref hoy = ctl.cols(db, eng, tname, schema)
+			ref faltan = list.create()
+			for j = 0; j < list.count(cc)
+			{
+				par = list.str(cc, j)
+				k = findstr(par, ":")
+				col = substring(par, 0, k)
+				ty = substring(par, k + 1, length(par) - k - 1)
+				if not(field.exist(maps, col)) && not(field.exist(hoy, col))
+				{
+					new fc {}
+					fc<"columna">: col
+					fc<"tipo">: ty
+					do list.add(faltan, fc)
+				}
+			}
+			if list.count(faltan) > 0
+			{
+				al = ctl.alter(db, eng, tname, schema)
+				new ot {}
+				ot<"tabla">: tname
+				ot<"alter">: al
+				ot<"columnas*">: faltan
+				do list.add(tablas, ot)
+				if al == 0
+				{
+					todas = 0
+					tname -> sinp
+				}
+				else
+				{
+					for j = 0; j < list.count(faltan)
+					{
+						ref fc = list.obj(faltan, j)
+						ctl.add(eng, tname, @@(fc, "$columna"), @@(fc, "$tipo")) -> script
+						ctl.drop(eng, tname, @@(fc, "$columna")) -> reversa
+					}
+				}
+			}
+		}
+	}
+	res<"ok">: 1
+	res<"motor">: eng
+	res<"alter">: todas
+	res<"tablas*">: tablas
+	res<"sin_permiso*">: sinp
+	res<"script*">: script
+	res<"reversa*">: reversa
+	res<"aviso">: "Agregar columnas puede afectar a software antiguo que use INSERT sin lista de columnas o SELECT *. En tablas grandes, agregar una columna puede bloquear la tabla un rato. La reversa no se aplica: queda para revisión (lista «Para eliminar»)."
+	if aplicar
+	{
+		for i = 0; i < list.count(script)
+		{
+			do dbr.execute(db, list.str(script, i), @null)
+		}
+		res<"aplicado">: 1
+	}
+	do dbr.close(db)
+	do print(to.json(res))
+	exception
+	{
+		msg = last_error()
+		do pop_exception()
+		new er {}
+		er<"ok">: 0
+		er<"error">: msg
+		do print(to.json(er))
+		do rise_error(1, "element.control: " + msg)
+	}
+}

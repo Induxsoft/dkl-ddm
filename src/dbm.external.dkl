@@ -1,0 +1,230 @@
+#!
+module "Ingeniería inversa para bases ajenas (modelo externo de element):"
+{
+    /*
+    * dbm.external.dkl — a partir del esquema que leen dbm.getSchema (MySQL) y dbm.reverse.dkl (los demás motores),
+    * escribe un modelo EXTERNO de la extensión element (ESPEC-externo.md): cabecera con element.dkh,
+    * «model "x" external control add|none» o «external readonly», cada tabla como «entity "t" external» con sus
+    * nombres reales y la generación de su llave:
+    *   autonumérico o identity                                   -> map "sys_pk" = "col" auto
+    *   secuencia por omisión (PostgreSQL) o generador + disparador
+    *   BEFORE INSERT (Firebird, incluido el par que crea Devkron)  -> map "sys_pk" = "col" by sequence "gen"
+    *   nada que la genere                                         -> map "sys_pk" = "col" by input
+    *   llave compuesta                                            -> map "sys_pk" = "a, b" by input
+    *   sin llave primaria                                         -> sin map (element la deja de solo lectura)
+    * Nunca escribe «by max». No interpreta nada más: los demás campos de control los mapea Vika (consolidación).
+    * install-model y dbgen (salvo esta acción) no cambian; un modelo externo nunca se instala.
+    * Requiere: functions.dkh, serialize.dkh, dbr.dkh, dbm.dkl.
+    */
+
+    // Secuencias por omisión de PostgreSQL: tabla -> columna -> nombre de la secuencia
+    dbm.ext.pgseqs::&db, schema
+    {
+        new p {}
+        p<"schema">: schema
+        ref out = record.create()
+        ref l = dbr.list(db, "SELECT table_name AS t, column_name AS c, column_default AS d FROM information_schema.columns WHERE table_schema = @schema AND column_default LIKE 'nextval(%'", p)
+        for i = 0; i < list.count(l)
+        {
+            ref r = list.obj(l, i)
+            d = @@(r, "$d")
+            a = findstr(d, "'")
+            seq = ""
+            if a >= 0
+            {
+                resto = substring(d, a + 1, length(d) - a - 1)
+                b = findstr(resto, "'")
+                if b > 0 { seq = substring(resto, 0, b) }
+            }
+            if seq != "" { out<tolower(@@(r, "$t")) + "." + tolower(@@(r, "$c"))>: seq }
+        }
+        return out
+    }
+
+    // Columnas identity de PostgreSQL (GENERATED … AS IDENTITY): son «auto», no secuencia
+    dbm.ext.pgidentity::&db, schema
+    {
+        new p {}
+        p<"schema">: schema
+        ref out = record.create()
+        ref l = dbr.list(db, "SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = @schema AND is_identity = 'YES'", p)
+        for i = 0; i < list.count(l)
+        {
+            out<tolower(@@(list.obj(l, i), "$t")) + "." + tolower(@@(list.obj(l, i), "$c"))>: 1
+        }
+        return out
+    }
+
+    // Firebird: disparadores BEFORE INSERT activos con GEN_ID(g, …) o NEXT VALUE FOR g -> tabla -> generador
+    dbm.ext.fbgens::&db
+    {
+        ref out = record.create()
+        ref l = dbr.list(db, "SELECT TRIM(t.RDB$RELATION_NAME) AS tabla, t.RDB$TRIGGER_SOURCE AS fuente FROM RDB$TRIGGERS t WHERE t.RDB$TRIGGER_TYPE = 1 AND COALESCE(t.RDB$SYSTEM_FLAG,0) = 0 AND COALESCE(t.RDB$TRIGGER_INACTIVE,0) = 0", @null)
+        for i = 0; i < list.count(l)
+        {
+            ref r = list.obj(l, i)
+            src = toupper(@@(r, "$fuente"))
+            g = ""
+            a = findstr(src, "GEN_ID(")
+            if a >= 0
+            {
+                resto = substring(src, a + 7, length(src) - a - 7)
+                b = findstr(resto, ",")
+                if b > 0 { g = trim(substring(resto, 0, b)) }
+            }
+            if g == ""
+            {
+                a = findstr(src, "NEXT VALUE FOR ")
+                if a >= 0
+                {
+                    resto = trim(substring(src, a + 15, length(src) - a - 15))
+                    g = resto
+                    b = findstr(resto, ";")
+                    if b > 0 { g = trim(substring(resto, 0, b)) }
+                    b = findstr(g, " ")
+                    if b > 0 { g = substring(g, 0, b) }
+                }
+            }
+            g = replace(g, "\"", "")
+            if g != "" { out<tolower(@@(r, "$tabla"))>: tolower(g) }
+        }
+        return out
+    }
+
+    // Llave primaria de una tabla del esquema (lista de columnas)
+    dbm.ext.pkcols::&table
+    {
+        ref out = list.create()
+        ref cols = @@(table, "&columns")
+        ref lc = list.create_from_fields(cols)
+        for c = 0; c < list.count(lc)
+        {
+            if @@(cols, "#" + list.str(lc, c) + "/isKey") { do list.addstr(out, list.str(lc, c)) }
+        }
+        // MySQL (dbm.getSchema) deja la llave compuesta solo como índice PRIMARY
+        if list.count(out) == 0
+        {
+            ref idxs = @@(table, "&indexes")
+            if not(isnull(idxs))
+            {
+                if field.exist(idxs, "PRIMARY")
+                {
+                    ref icols = @@(idxs, "&PRIMARY/columns")
+                    ref lic = list.create_from_fields(icols)
+                    for f = 0; f < list.count(lic)
+                    {
+                        do list.addstr(out, list.str(lic, f))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    // Modelo externo (texto .ddm). policy: add | none | readonly
+    dbm.ext.getDDM::&db, dbname, policy
+    {
+        if not(isanyword(policy, "add,none,readonly")) { do rise_error(1, "external= debe ser add, none o readonly") }
+        ref info = dba.getconnection(dbr.full_qname(db))
+        eng = @@(info, "$Engine")
+        // dbm.getDDM/getSchema de MySQL agrupa sin todas las columnas: sin ONLY_FULL_GROUP_BY en esta sesión
+        if eng == "MY_SQL" { do dbr.execute(db, "set session sql_mode=(select replace(@@sql_mode,'ONLY_FULL_GROUP_BY',''))", @null) }
+        ref schema = dbm.getSchema(db, dbname)
+        ref seqs = record.create()
+        ref idents = record.create()
+        ref gens = record.create()
+        if eng == "POSTGRE_SQL"
+        {
+            ref rdef = dbm.rev.defaults(db, eng, info, dbname)
+            ref seqs = dbm.ext.pgseqs(db, @@(rdef, "$schema"))
+            ref idents = dbm.ext.pgidentity(db, @@(rdef, "$schema"))
+        }
+        if eng == "FB_SQL" { ref gens = dbm.ext.fbgens(db) }
+
+        ref sbuffer = text.create()
+        ref tables = @@(schema, "&tables")
+        ref lt = list.create_from_fields(tables)
+        for t = 0; t < list.count(lt)
+        {
+            ref table = @@(tables, "&" + list.str(lt, t))
+            tname = @@(table, "$name")
+            ref tbuffer = text.create()
+            ref cols = @@(table, "&columns")
+            ref lc = list.create_from_fields(cols)
+            for c = 0; c < list.count(lc)
+            {
+                ref col = @@(cols, "&" + list.str(lc, c))
+                name = @@(col, "$name")
+                ctype = @@(col, "$type")
+                if ctype == "decimal" { ctype = ctype + "(" + str(@@(col, "#precision")) + "," + str(@@(col, "#scale")) + ")" }
+                else if @@(col, "#size") > 0 { ctype = ctype + "(" + str(@@(col, "#size")) + ")" }
+                fk = ""
+                note = ""
+                if @@(col, "$reference") != ""
+                {
+                    if findstr(ctype, "(") < 0 { fk = ' ref:"' + @@(col, "$reference") + '" ["' + @@(col, "$keyfield") + '"]' }
+                    else
+                    {
+                        note = ' // ' + ctype + ' ["' + @@(col, "$keyfield") + '"]'
+                        ctype = ""
+                        fk = 'ref:"' + @@(col, "$reference") + '"'
+                    }
+                }
+                key = ifstr(@@(col, "#isKey"), " key", "")
+                unique = ifstr(@@(col, "#isUnique"), " unique", "")
+                required = ifstr(@@(col, "#isRequired"), " required", "")
+                autoincrement = ifstr(@@(col, "#isAutoIncrement"), " autoincrement", "")
+                do text.say(tbuffer, ftext('\t\t@"#<name>" #<ctype>#<fk>#<key>#<unique>#<required>#<autoincrement>#<note>'))
+            }
+            ref idxs = @@(table, "&indexes")
+            ref li = list.create_from_fields(idxs)
+            for i = 0; i < list.count(li)
+            {
+                ref idx = @@(idxs, "&" + list.str(li, i))
+                iname = @@(idx, "$name")
+                itype = ifstr(@@(idx, "$type") != "", " " + @@(idx, "$type"), "")
+                ref ibuffer = text.create()
+                ref icols = @@(idx, "&columns")
+                ref lic = list.create_from_fields(icols)
+                for f = 0; f < list.count(lic)
+                {
+                    fname = list.str(lic, f)
+                    fdesc = ifstr(@@(icols, "#" + fname + "/desc"), " desc", "")
+                    do text.say(ibuffer, ftext('\t\t\tfield "#<fname>"#<fdesc>'))
+                }
+                ifields = rtrim(text.get(ibuffer))
+                do text.say(tbuffer, ftext('\n\t\tindex "#<iname>"#<itype>\r\n\t\t{\r\n#<ifields>\r\n\t\t}'))
+            }
+            // generación de la llave
+            ref pkl = dbm.ext.pkcols(table)
+            mapa = ""
+            if list.count(pkl) == 1
+            {
+                pk = list.str(pkl, 0)
+                kk = tname + "." + pk
+                gen = " by input"
+                if @@(cols, "#" + pk + "/isAutoIncrement") { gen = " auto" }
+                if field.exist(seqs, kk) && not(field.exist(idents, kk)) { gen = ' by sequence "' + @@(seqs, "$" + kk) + '"' }
+                if field.exist(gens, tname) { gen = ' by sequence "' + @@(gens, "$" + tname) + '"' }
+                mapa = ftext('\r\n\t\tmap "sys_pk" = "#<pk>"#<gen>')
+            }
+            if list.count(pkl) > 1
+            {
+                cl = ""
+                for k = 0; k < list.count(pkl)
+                {
+                    if k > 0 { cl = cl + ", " }
+                    cl = cl + list.str(pkl, k)
+                }
+                mapa = ftext('\r\n\t\tmap "sys_pk" = "#<cl>" by input')
+            }
+            if list.count(pkl) == 0 { mapa = ftext('\r\n\t\t// sin llave primaria: element la deja de solo lectura') }
+            definition = rtrim(text.get(tbuffer))
+            do text.say(sbuffer, ftext('\tentity "#<tname>" external\r\n\t{\r\n#<definition>#<mapa>\r\n\t}'))
+        }
+        definition = rtrim(text.get(sbuffer))
+        dbname = @@(schema, "$name")
+        pol = ifstr(policy == "readonly", "external readonly", "external control " + policy)
+        return ftext('#include "ddm.dkh"\r\n#include "element.dkh"\r\n// Modelo externo (ESPEC-externo.md): no se instala con install-model.\r\nmodel "#<dbname>" #<pol>\r\n{\r\n#<definition>\r\n}')
+    }
+}

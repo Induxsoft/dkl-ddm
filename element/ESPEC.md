@@ -1501,6 +1501,8 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 123 | — | `default` con fuente que no es `referencia.campo`, referencia inexistente o campo no declarado en ella |
 | 124 | — | `summary` que no es `sum`/`count`/`min`/`max`/`avg` de un campo |
 | 130 | — | Función de gancho no encontrada en los archivos de código (`codigo=` del validador) |
+| 140 | — | Bases ajenas: `map` fuera de una entidad externa, campo de control desconocido o repetido, `map` sin columna, varias columnas fuera de `sys_pk`, política desconocida ([ESPEC-externo.md](ESPEC-externo.md)) |
+| 141 | — | Tabla propia con `ref:` (llave foránea) hacia una tabla externa: se usa `link "col" to "tabla"` |
 | 199 | — | Error del validador sin código reconocible (mensaje original) |
 | 201 | 404 | Elemento inexistente o abstracto |
 | 202 | 404 | Operación inexistente o quitada (`none`) |
@@ -1515,6 +1517,7 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 211 | 422 | Rechazado por un gancho (devolvió 0 o lanzó un error) |
 | 212 | 409 | `create` con una clave que ya existe |
 | 214 | 500 | La función de un gancho no existe en el programa |
+| 215 | 403 | Escritura en una tabla externa de solo lectura (política `readonly`, sin llave primaria, o llave de texto o compuesta) |
 | 301 | 500 | Motor de base de datos sin implementación en la capa de consultas |
 | 302 | 400 | Operador de filtro desconocido |
 | 303 | 400 | Campo de filtro u orden desconocido |
@@ -1522,8 +1525,10 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 401 | — | Advertencia: falló un gancho `ext` |
 | 402 | — | Advertencia: `save` con `newer` no actualizó (lo guardado es igual o más reciente) |
 | 131 | — | Advertencia del validador: el elemento usa ganchos (recordatorio: solo lógica de negocio real) |
+| 142 | — | Advertencia del validador: la tabla externa raíz del elemento es de solo lectura (y por qué) |
+| 143 | — | Advertencia del validador: campos de control ausentes en la tabla externa y qué función se apaga |
 
-Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 112–114, 116, 118–119, 123–129 y 213 quedan reservados. 131 es advertencia aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
+Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 112–114, 116, 118–119, 123–129 y 213 quedan reservados. 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
 
 ### 15.2 Errores del cargador
 
