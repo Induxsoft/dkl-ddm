@@ -1,0 +1,851 @@
+#!
+/*
+	element.query.dkh — capa de consultas independiente del motor de base de datos (prototipo 2026-12-17; multimotor 2026-12-19)
+	El motor arma consultas abstractas (registros) y esta capa las traduce al SQL de cada motor.
+	Motores: MY_SQL, SQL_SERVER, POSTGRE_SQL y FB_SQL (nombres de adapters.xml). Otro motor: error 301.
+	Lo que se genera para MY_SQL es exactamente lo del prototipo (cada función atiende MY_SQL primero).
+	Identificadores: MY_SQL `x`; SQL_SERVER [x]; POSTGRE_SQL "x" en minúsculas; FB_SQL "X" en mayúsculas
+	(como los generadores de DDL de dkl-ddm). Los alias de columnas de resultado van entre comillas tal cual
+	(en Firebird un alias sin comillas vuelve en MAYÚSCULAS).
+	Tipos de los parámetros: PostgreSQL (Npgsql) no convierte texto a TIMESTAMP ni compara texto con números,
+	así que la capa pone CAST(@p AS <tipo>) según el tipo de la columna. El tipo sale del registro de tablas
+	(elem.q.tables, lo fija elem.run) y del alias de la tabla en la consulta. En Firebird solo se pone CAST
+	donde el servidor no puede deducir el tipo del parámetro (lista de columnas, funciones, LIKE).
+	Requiere: functions.dkh, serialize.dkh, element.loader.dkh (elem.__err).
+
+	Consulta abstracta (select):
+	{
+		"from": "venta", "alias": "t0",
+		"columns": [ {"expr": <expresión>, "as": "a0"} ],
+		"joins": [ {"table": "cliente", "alias": "t1", "left": "t0.icliente", "right": "t1.sys_pk"} ],
+		"where": [ <condición> ], "order": [ {"expr": <expresión>, "dir": "asc"|"desc"} ],
+		"group": ["t1.sys_pk"], "limit": 20, "offset": 0, "lock": 0
+	}
+	Expresión: {"col": "t0.folio"} | {"col": "t0.fecha", "out": "datetime"} | {"param": "p1"} | {"param": "p1", "type": "date"} | {"raw": "1"}
+	Condición: {"left": <expr>, "op": "=", "right": <expr>} | {"left": <expr>, "op": "in", "params": ["p1","p2"]}
+	           | {"left": <expr>, "op": "null"} | {"left": <expr>, "op": "like"|"starts", "right": <expr>}
+	           | {"op": "or", "conds": [ <condición>, … ]}  (entre paréntesis)
+*/
+module "Capa de consultas:"
+{
+	elem.q.__check::eng
+	{
+		if isanyword(eng, "MY_SQL,SQL_SERVER,POSTGRE_SQL,FB_SQL") { return 1 }
+		do elem.__err(301, "El motor de base de datos '" + eng + "' no tiene implementación en la capa de consultas (MY_SQL, SQL_SERVER, POSTGRE_SQL, FB_SQL)")
+		return 0
+	}
+
+	// Registro de tablas del modelo (nombre -> {columns: {col: {type}}}), para tipar parámetros. Lo fija elem.run.
+	elem.q.tables::&tables
+	{
+		ref @elem_q_tables = tables
+		return 1
+	}
+
+	// Tipo DDM de una columna de una tabla ("" si no se conoce)
+	elem.q.__tcoltype::table, col
+	{
+		if not(isset("@elem_q_tables")) { return "" }
+		if isnull(@elem_q_tables) { return "" }
+		ref ts = @elem_q_tables
+		if not(field.exist(ts, table)) { return "" }
+		ref t = @@(ts, "&" + table)
+		ref cs = @@(t, "&columns")
+		if isnull(cs) { return "" }
+		if not(field.exist(cs, col)) { return "" }
+		return @@(cs, "$" + col + "/type")
+	}
+
+	// Tipo DDM de "alias.columna" según los alias de la consulta en curso (elem.q.__from los fija)
+	elem.q.__coltype::name
+	{
+		if not(isset("@elem_q_amap")) { return "" }
+		p = findstr(name, ".")
+		if p < 0 { return "" }
+		a = substring(name, 0, p)
+		c = substring(name, p + 1, length(name) - p - 1)
+		ref am = @elem_q_amap
+		if not(field.exist(am, a)) { return "" }
+		return elem.q.__tcoltype(@@(am, "$" + a), c)
+	}
+
+	// Tipo SQL de PostgreSQL para un tipo DDM ("" sin conversión)
+	elem.q.__pgtype::type
+	{
+		if isanyword(type, "bool,tinyint,smallint") { return "SMALLINT" }
+		if type == "int" { return "INTEGER" }
+		if type == "bigint" { return "BIGINT" }
+		if isanyword(type, "memo,mmemo,lmemo") { return "TEXT" }
+		if type == "datetime" { return "TIMESTAMP" }
+		if type == "date" { return "DATE" }
+		if type == "time" { return "TIME" }
+		if isanyword(type, "decimal,money") { return "NUMERIC" }
+		if type == "float" { return "REAL" }
+		if type == "double" { return "DOUBLE PRECISION" }
+		if isanyword(type, "string,char,guid") { return "VARCHAR" }
+		return ""
+	}
+
+	// Parámetro enlazado comparado o asignado a una columna del tipo DDM dado
+	elem.q.param::eng, name, type
+	{
+		if eng == "POSTGRE_SQL"
+		{
+			pt = elem.q.__pgtype(type)
+			if pt != "" { return "CAST(@" + name + " AS " + pt + ")" }
+		}
+		return "@" + name
+	}
+
+	// Parámetro de texto suelto (sin columna que dé su tipo: lista de columnas, funciones, LIKE)
+	elem.q.strparam::eng, name
+	{
+		if eng == "FB_SQL" { return "CAST(@" + name + " AS VARCHAR(4000))" }
+		if eng == "POSTGRE_SQL" { return "CAST(@" + name + " AS VARCHAR)" }
+		return "@" + name
+	}
+
+	// Parámetro de fecha suelto (texto aaaa-mm-dd)
+	elem.q.dateparam::eng, name
+	{
+		if eng == "MY_SQL" { return "@" + name }
+		return "CAST(@" + name + " AS DATE)"
+	}
+
+	elem.q.__qi::eng, s
+	{
+		if eng == "MY_SQL" { return "`" + replace(s, "`", "") + "`" }
+		if eng == "SQL_SERVER" { return "[" + replace(replace(s, "]", ""), "[", "") + "]" }
+		if eng == "POSTGRE_SQL" { return '"' + tolower(replace(s, '"', "")) + '"' }
+		return '"' + toupper(replace(s, '"', "")) + '"'
+	}
+
+	// Identificador con alias de tabla opcional: "t0.folio" -> `t0`.`folio`
+	elem.q.ident::eng, name
+	{
+		do elem.q.__check(eng)
+		ref p = split(name, ".")
+		out = ""
+		for i = 0; i < list.count(p)
+		{
+			if i > 0 { out = out + "." }
+			out = out + elem.q.__qi(eng, list.str(p, i))
+		}
+		return out
+	}
+
+	// Alias de una columna de resultado (select): se conserva tal cual en todos los motores
+	elem.q.as::eng, name
+	{
+		if eng == "MY_SQL" { return elem.q.ident(eng, name) }
+		if eng == "SQL_SERVER" { return "[" + replace(replace(name, "]", ""), "[", "") + "]" }
+		return '"' + replace(name, '"', "") + '"'
+	}
+
+	// Alias en SQL escrito por el motor ("SELECT x AS v"): en MySQL sin comillas, como siempre
+	elem.q.alias::eng, name
+	{
+		if eng == "MY_SQL" { return name }
+		return elem.q.as(eng, name)
+	}
+
+	// " FROM RDB$DATABASE" en Firebird (un SELECT sin tabla)
+	elem.q.__dual::eng
+	{
+		if eng == "FB_SQL" { return " FROM RDB$DATABASE" }
+		return ""
+	}
+
+	// Conversión de salida por tipo: fechas a texto ISO, bool a número
+	elem.q.out::eng, type, sqlexpr
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL"
+		{
+			if type == "datetime" { return "DATE_FORMAT(" + sqlexpr + ",'%Y-%m-%dT%H:%i:%s')" }
+			if type == "date" { return "DATE_FORMAT(" + sqlexpr + ",'%Y-%m-%d')" }
+			if type == "time" { return "TIME_FORMAT(" + sqlexpr + ",'%H:%i:%s')" }
+			if type == "bool" { return "(" + sqlexpr + "+0)" }
+			return sqlexpr
+		}
+		if eng == "POSTGRE_SQL"
+		{
+			if type == "datetime" { return "to_char(" + sqlexpr + ",'YYYY-MM-DD" + '"T"' + "HH24:MI:SS')" }
+			if type == "date" { return "to_char(" + sqlexpr + ",'YYYY-MM-DD')" }
+			if type == "time" { return "to_char(" + sqlexpr + ",'HH24:MI:SS')" }
+			if type == "bool" { return "CAST(" + sqlexpr + " AS INTEGER)" }
+			return sqlexpr
+		}
+		if eng == "SQL_SERVER"
+		{
+			if type == "datetime" { return "CONVERT(VARCHAR(19)," + sqlexpr + ",126)" }
+			if type == "date" { return "CONVERT(VARCHAR(10)," + sqlexpr + ",23)" }
+			if type == "time" { return "CONVERT(VARCHAR(8)," + sqlexpr + ",108)" }
+			if type == "bool" { return "CAST(" + sqlexpr + " AS INT)" }
+			return sqlexpr
+		}
+		// FB_SQL: CAST(TIMESTAMP AS VARCHAR(24)) = 'aaaa-mm-dd hh:mm:ss.ffff'
+		if type == "datetime" { return "REPLACE(SUBSTRING(CAST(" + sqlexpr + " AS VARCHAR(24)) FROM 1 FOR 19),' ','T')" }
+		if type == "date" { return "SUBSTRING(CAST(" + sqlexpr + " AS VARCHAR(24)) FROM 1 FOR 10)" }
+		if type == "time" { return "SUBSTRING(CAST(" + sqlexpr + " AS VARCHAR(13)) FROM 1 FOR 8)" }
+		if type == "bool" { return "CAST(" + sqlexpr + " AS INTEGER)" }
+		return sqlexpr
+	}
+
+	// Una expresión SQL como texto (llaves de grupos para comparar)
+	elem.q.text::eng, sqlexpr
+	{
+		if eng == "MY_SQL" { return "CAST(" + sqlexpr + " AS CHAR)" }
+		if eng == "SQL_SERVER" { return "CAST(" + sqlexpr + " AS NVARCHAR(4000))" }
+		if eng == "POSTGRE_SQL" { return "CAST(" + sqlexpr + " AS VARCHAR)" }
+		return "CAST(" + sqlexpr + " AS VARCHAR(255))"
+	}
+
+	// Función de una medida (ESPEC §11.5) con sus argumentos ya traducidos:
+	// if, ifnull, isnull, round, abs, datediff, today, year, month
+	elem.q.fn::eng, name, &args
+	{
+		lv = tolower(name)
+		n = list.count(args)
+		a0 = ""
+		a1 = ""
+		a2 = ""
+		if n > 0 { a0 = list.str(args, 0) }
+		if n > 1 { a1 = list.str(args, 1) }
+		if n > 2 { a2 = list.str(args, 2) }
+		if eng == "MY_SQL"
+		{
+			s = ""
+			for i = 0; i < n
+			{
+				if i > 0 { s = s + "," }
+				s = s + list.str(args, i)
+			}
+			if lv == "today" { return "CURDATE(" + s + ")" }
+			return toupper(lv) + "(" + s + ")"
+		}
+		if lv == "if" { return "(CASE WHEN " + a0 + " THEN " + a1 + " ELSE " + a2 + " END)" }
+		if lv == "ifnull" { return "COALESCE(" + a0 + "," + a1 + ")" }
+		if lv == "isnull" { return "(CASE WHEN " + a0 + " IS NULL THEN 1 ELSE 0 END)" }
+		if lv == "abs" { return "ABS(" + a0 + ")" }
+		if lv == "round"
+		{
+			if n < 2 { a1 = "0" }
+			return "ROUND(" + a0 + "," + a1 + ")"
+		}
+		if eng == "POSTGRE_SQL"
+		{
+			if lv == "today" { return "CURRENT_DATE" }
+			if lv == "datediff" { return "(CAST(" + a0 + " AS DATE) - CAST(" + a1 + " AS DATE))" }
+			if lv == "year" { return "CAST(EXTRACT(YEAR FROM " + a0 + ") AS INTEGER)" }
+			if lv == "month" { return "CAST(EXTRACT(MONTH FROM " + a0 + ") AS INTEGER)" }
+		}
+		if eng == "SQL_SERVER"
+		{
+			if lv == "today" { return "CAST(GETDATE() AS DATE)" }
+			if lv == "datediff" { return "DATEDIFF(DAY," + a1 + "," + a0 + ")" }
+			if lv == "year" { return "YEAR(" + a0 + ")" }
+			if lv == "month" { return "MONTH(" + a0 + ")" }
+		}
+		if eng == "FB_SQL"
+		{
+			if lv == "today" { return "CURRENT_DATE" }
+			if lv == "datediff" { return "DATEDIFF(DAY, CAST(" + a1 + " AS DATE), CAST(" + a0 + " AS DATE))" }
+			if lv == "year" { return "EXTRACT(YEAR FROM " + a0 + ")" }
+			if lv == "month" { return "EXTRACT(MONTH FROM " + a0 + ")" }
+		}
+		do elem.__err(124, "Función '" + name + "' no admitida en una medida")
+		return ""
+	}
+
+	elem.q.expr::eng, &e
+	{
+		if field.exist(e, "col")
+		{
+			s = elem.q.ident(eng, @@(e, "$col"))
+			if @@(e, "$out") != "" { s = elem.q.out(eng, @@(e, "$out"), s) }
+			return s
+		}
+		if field.exist(e, "param")
+		{
+			if field.exist(e, "type") { return elem.q.param(eng, @@(e, "$param"), @@(e, "$type")) }
+			return "@" + @@(e, "$param")
+		}
+		return @@(e, "$raw")
+	}
+
+	// Lado derecho de una comparación con una columna: el parámetro toma el tipo de la columna (no MySQL)
+	elem.q.__rexpr::eng, &l, &r
+	{
+		if eng != "MY_SQL"
+		{
+			if field.exist(r, "param") && not(field.exist(r, "type")) && field.exist(l, "col")
+			{
+				return elem.q.param(eng, @@(r, "$param"), elem.q.__coltype(@@(l, "$col")))
+			}
+		}
+		return elem.q.expr(eng, r)
+	}
+
+	elem.q.cond::eng, &c
+	{
+		// condición ya traducida (where con expresión de un informe; sus valores van como parámetros)
+		if @@(c, "$op") == "raw" { return "(" + @@(c, "$sql") + ")" }
+		if @@(c, "$op") == "or"
+		{
+			ref cs = @@(c, "&conds")
+			s = ""
+			for i = 0; i < list.count(cs)
+			{
+				if i > 0 { s = s + " OR " }
+				s = s + elem.q.cond(eng, list.obj(cs, i))
+			}
+			if s == "" { return "1 = 0" }
+			return "(" + s + ")"
+		}
+		l = elem.q.expr(eng, @@(c, "&left"))
+		op = @@(c, "$op")
+		if isanyword(op, "=,!=,<,<=,>,>=")
+		{
+			if op == "!=" { op = "<>" }
+			return l + " " + op + " " + elem.q.__rexpr(eng, @@(c, "&left"), @@(c, "&right"))
+		}
+		if op == "like" || op == "starts"
+		{
+			ref re = @@(c, "&right")
+			rs = elem.q.expr(eng, re)
+			if field.exist(re, "param") { rs = elem.q.strparam(eng, @@(re, "$param")) }
+			if eng == "MY_SQL"
+			{
+				if op == "like" { return l + " LIKE CONCAT('%'," + rs + ",'%')" }
+				return l + " LIKE CONCAT(" + rs + ",'%')"
+			}
+			if eng == "SQL_SERVER"
+			{
+				if op == "like" { return l + " LIKE '%' + " + rs + " + '%'" }
+				return l + " LIKE " + rs + " + '%'"
+			}
+			// PostgreSQL y Firebird distinguen mayúsculas en LIKE: como en MySQL (colación ci), sin distinguirlas
+			if eng == "POSTGRE_SQL"
+			{
+				if op == "like" { return l + " ILIKE '%' || " + rs + " || '%'" }
+				return l + " ILIKE " + rs + " || '%'"
+			}
+			if op == "like" { return "UPPER(" + l + ") LIKE '%' || UPPER(" + rs + ") || '%'" }
+			return "UPPER(" + l + ") LIKE UPPER(" + rs + ") || '%'"
+		}
+		if op == "null" { return l + " IS NULL" }
+		if op == "notnull" { return l + " IS NOT NULL" }
+		if op == "notdeleted" { return "(" + l + " IS NULL OR " + l + " = 0)" }
+		if op == "in"
+		{
+			ref ps = @@(c, "&params")
+			ty = ""
+			if eng != "MY_SQL"
+			{
+				ref le = @@(c, "&left")
+				if field.exist(le, "col") { ty = elem.q.__coltype(@@(le, "$col")) }
+			}
+			s = ""
+			for i = 0; i < list.count(ps)
+			{
+				if i > 0 { s = s + "," }
+				s = s + elem.q.param(eng, list.str(ps, i), ty)
+			}
+			if s == "" { return "1 = 0" }
+			return l + " IN (" + s + ")"
+		}
+		do elem.__err(302, "Operador de filtro desconocido: '" + op + "'")
+		return ""
+	}
+
+	// hint: sugerencia de bloqueo de SQL Server tras el alias de la tabla principal ("" sin sugerencia)
+	elem.q.__fromh::eng, &q, hint
+	{
+		ref am = record.create()
+		am<@@(q, "$alias")>: @@(q, "$from")
+		ref @elem_q_amap = am
+		s = " FROM " + elem.q.ident(eng, @@(q, "$from")) + " " + elem.q.ident(eng, @@(q, "$alias"))
+		if hint != "" { s = s + " " + hint }
+		ref js = @@(q, "&joins")
+		if not(isnull(js))
+		{
+			for i = 0; i < list.count(js)
+			{
+				ref j = list.obj(js, i)
+				am<@@(j, "$alias")>: @@(j, "$table")
+				s = s + " LEFT JOIN " + elem.q.ident(eng, @@(j, "$table")) + " " + elem.q.ident(eng, @@(j, "$alias")) + " ON " + elem.q.ident(eng, @@(j, "$left")) + " = " + elem.q.ident(eng, @@(j, "$right"))
+			}
+		}
+		ref ws = @@(q, "&where")
+		if not(isnull(ws))
+		{
+			for i = 0; i < list.count(ws)
+			{
+				s = s + ifstr(i == 0, " WHERE ", " AND ") + elem.q.cond(eng, list.obj(ws, i))
+			}
+		}
+		return s
+	}
+
+	elem.q.__from::eng, &q
+	{
+		s = elem.q.__fromh(eng, q, "")
+		return s
+	}
+
+	elem.q.select::eng, &q
+	{
+		do elem.q.__check(eng)
+		s = "SELECT "
+		ref cs = @@(q, "&columns")
+		for i = 0; i < list.count(cs)
+		{
+			ref c = list.obj(cs, i)
+			if i > 0 { s = s + ", " }
+			s = s + elem.q.expr(eng, @@(c, "&expr")) + " AS " + elem.q.as(eng, @@(c, "$as"))
+		}
+		hint = ""
+		if eng == "SQL_SERVER" && @@(q, "#lock") { hint = "WITH (UPDLOCK, ROWLOCK)" }
+		s = s + elem.q.__fromh(eng, q, hint)
+		ref gs = @@(q, "&group")
+		if not(isnull(gs))
+		{
+			for i = 0; i < list.count(gs)
+			{
+				s = s + ifstr(i == 0, " GROUP BY ", ", ") + elem.q.ident(eng, list.str(gs, i))
+			}
+		}
+		// agrupar por expresiones (periodos de una fecha): "groupx": ["DATE_FORMAT(...)"]
+		ref gx = @@(q, "&groupx")
+		if not(isnull(gx))
+		{
+			for i = 0; i < list.count(gx)
+			{
+				s = s + ifstr(i == 0 && isnull(gs), " GROUP BY ", ", ") + list.str(gx, i)
+			}
+		}
+		hay_orden = @false
+		ref os = @@(q, "&order")
+		if not(isnull(os))
+		{
+			for i = 0; i < list.count(os)
+			{
+				ref o = list.obj(os, i)
+				s = s + ifstr(i == 0, " ORDER BY ", ", ") + elem.q.expr(eng, @@(o, "&expr")) + ifstr(tolower(@@(o, "$dir")) == "desc", " DESC", " ASC")
+				// los nulos van primero en ASC y al final en DESC, como en MySQL, SQL Server y Firebird
+				if eng == "POSTGRE_SQL" { s = s + ifstr(tolower(@@(o, "$dir")) == "desc", " NULLS LAST", " NULLS FIRST") }
+				hay_orden = @true
+			}
+		}
+		if @@(q, "#limit") > 0
+		{
+			lim = str(trun(@@(q, "#limit")))
+			ofs = str(trun(@@(q, "#offset")))
+			if eng == "MY_SQL" || eng == "POSTGRE_SQL" { s = s + " LIMIT " + lim + " OFFSET " + ofs }
+			else
+			{
+				// SQL Server exige ORDER BY para OFFSET/FETCH; Firebird 3+ admite la misma sintaxis
+				if eng == "SQL_SERVER" && not(hay_orden) { s = s + " ORDER BY (SELECT NULL)" }
+				s = s + " OFFSET " + ofs + " ROWS FETCH NEXT " + lim + " ROWS ONLY"
+			}
+		}
+		if @@(q, "#lock")
+		{
+			if eng == "MY_SQL" || eng == "POSTGRE_SQL" { s = s + " FOR UPDATE" }
+			if eng == "FB_SQL" { s = s + " WITH LOCK" }
+		}
+		return s
+	}
+
+	// Llave de un periodo de una fecha (texto ordenable): day 2026-12-19, week 2026-12-14 (lunes), month 2026-12, year 2026
+	elem.q.period::eng, period, sqlexpr
+	{
+		do elem.q.__check(eng)
+		if not(isanyword(period, "day,week,month,year"))
+		{
+			do elem.__err(124, "Periodo desconocido: '" + period + "'")
+			return ""
+		}
+		if eng == "MY_SQL"
+		{
+			if period == "day" { return "DATE_FORMAT(" + sqlexpr + ",'%Y-%m-%d')" }
+			if period == "week" { return "DATE_FORMAT(DATE_SUB(DATE(" + sqlexpr + "), INTERVAL WEEKDAY(" + sqlexpr + ") DAY),'%Y-%m-%d')" }
+			if period == "month" { return "DATE_FORMAT(" + sqlexpr + ",'%Y-%m')" }
+			return "DATE_FORMAT(" + sqlexpr + ",'%Y')"
+		}
+		if eng == "POSTGRE_SQL"
+		{
+			if period == "day" { return "to_char(" + sqlexpr + ",'YYYY-MM-DD')" }
+			if period == "week" { return "to_char(date_trunc('week'," + sqlexpr + "),'YYYY-MM-DD')" }
+			if period == "month" { return "to_char(" + sqlexpr + ",'YYYY-MM')" }
+			return "to_char(" + sqlexpr + ",'YYYY')"
+		}
+		if eng == "SQL_SERVER"
+		{
+			// 1900-01-01 fue lunes: no depende de SET DATEFIRST
+			if period == "day" { return "CONVERT(VARCHAR(10)," + sqlexpr + ",23)" }
+			if period == "week" { return "CONVERT(VARCHAR(10),DATEADD(DAY,-(DATEDIFF(DAY,'19000101'," + sqlexpr + ") % 7),CAST(" + sqlexpr + " AS DATE)),23)" }
+			if period == "month" { return "CONVERT(VARCHAR(7)," + sqlexpr + ",23)" }
+			return "CONVERT(VARCHAR(4)," + sqlexpr + ",23)"
+		}
+		// FB_SQL: EXTRACT(WEEKDAY) 0 = domingo
+		d = "CAST(" + sqlexpr + " AS DATE)"
+		if period == "day" { return "CAST(" + d + " AS VARCHAR(10))" }
+		if period == "week" { return "CAST(" + d + " - MOD(EXTRACT(WEEKDAY FROM " + d + ") + 6, 7) AS VARCHAR(10))" }
+		if period == "month" { return "SUBSTRING(CAST(" + d + " AS VARCHAR(10)) FROM 1 FOR 7)" }
+		return "SUBSTRING(CAST(" + d + " AS VARCHAR(10)) FROM 1 FOR 4)"
+	}
+
+	// Fecha a texto aaaa-mm-dd (no MySQL)
+	elem.q.__dtxt::eng, d
+	{
+		if eng == "POSTGRE_SQL" { return "to_char(" + d + ",'YYYY-MM-DD')" }
+		if eng == "SQL_SERVER" { return "CONVERT(VARCHAR(10)," + d + ",23)" }
+		return "CAST(CAST(" + d + " AS DATE) AS VARCHAR(10))"
+	}
+
+	// Rango de un periodo por omisión, con la fecha del servidor de base de datos: SELECT d1, d2 (aaaa-mm-dd)
+	elem.q.period_range::eng, period
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL"
+		{
+			f = "'%Y-%m-%d'"
+			if period == "today" { return "SELECT DATE_FORMAT(CURDATE()," + f + ") AS d1, DATE_FORMAT(CURDATE()," + f + ") AS d2" }
+			if period == "week" { return "SELECT DATE_FORMAT(CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY," + f + ") AS d1, DATE_FORMAT(CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY + INTERVAL 6 DAY," + f + ") AS d2" }
+			if period == "month" { return "SELECT DATE_FORMAT(CURDATE()," + "'%Y-%m-01'" + ") AS d1, DATE_FORMAT(LAST_DAY(CURDATE())," + f + ") AS d2" }
+			if period == "year" { return "SELECT DATE_FORMAT(CURDATE()," + "'%Y-01-01'" + ") AS d1, DATE_FORMAT(CURDATE()," + "'%Y-12-31'" + ") AS d2" }
+			ref pw = split(period, " ")
+			n = val(list.str(pw, 1))
+			return "SELECT DATE_FORMAT(CURDATE() - INTERVAL " + str(trun(n - 1)) + " DAY," + f + ") AS d1, DATE_FORMAT(CURDATE()," + f + ") AS d2"
+		}
+		a = ""
+		b = ""
+		if eng == "POSTGRE_SQL"
+		{
+			hoy = "CURRENT_DATE"
+			if period == "today"
+			{
+				a = hoy
+				b = hoy
+			}
+			if period == "week"
+			{
+				a = "date_trunc('week',LOCALTIMESTAMP)"
+				b = "date_trunc('week',LOCALTIMESTAMP) + INTERVAL '6 days'"
+			}
+			if period == "month"
+			{
+				a = "date_trunc('month',LOCALTIMESTAMP)"
+				b = "date_trunc('month',LOCALTIMESTAMP) + INTERVAL '1 month' - INTERVAL '1 day'"
+			}
+			if period == "year"
+			{
+				a = "date_trunc('year',LOCALTIMESTAMP)"
+				b = "date_trunc('year',LOCALTIMESTAMP) + INTERVAL '1 year' - INTERVAL '1 day'"
+			}
+		}
+		if eng == "SQL_SERVER"
+		{
+			hoy = "CAST(GETDATE() AS DATE)"
+			lunes = "DATEADD(DAY,-(DATEDIFF(DAY,'19000101'," + hoy + ") % 7)," + hoy + ")"
+			if period == "today"
+			{
+				a = hoy
+				b = hoy
+			}
+			if period == "week"
+			{
+				a = lunes
+				b = "DATEADD(DAY,6," + lunes + ")"
+			}
+			if period == "month"
+			{
+				a = "DATEFROMPARTS(YEAR(" + hoy + "),MONTH(" + hoy + "),1)"
+				b = "EOMONTH(" + hoy + ")"
+			}
+			if period == "year"
+			{
+				a = "DATEFROMPARTS(YEAR(" + hoy + "),1,1)"
+				b = "DATEFROMPARTS(YEAR(" + hoy + "),12,31)"
+			}
+		}
+		if eng == "FB_SQL"
+		{
+			hoy = "CURRENT_DATE"
+			lunes = "(" + hoy + " - MOD(EXTRACT(WEEKDAY FROM " + hoy + ") + 6, 7))"
+			uno = "(" + hoy + " - EXTRACT(DAY FROM " + hoy + ") + 1)"
+			ene = "DATEADD(DAY, -EXTRACT(YEARDAY FROM " + hoy + "), " + hoy + ")"
+			if period == "today"
+			{
+				a = hoy
+				b = hoy
+			}
+			if period == "week"
+			{
+				a = lunes
+				b = "(" + lunes + " + 6)"
+			}
+			if period == "month"
+			{
+				a = uno
+				b = "DATEADD(DAY, -1, DATEADD(MONTH, 1, " + uno + "))"
+			}
+			if period == "year"
+			{
+				a = ene
+				b = "DATEADD(DAY, -1, DATEADD(YEAR, 1, " + ene + "))"
+			}
+		}
+		if a == ""
+		{
+			ref pw = split(period, " ")
+			n = val(list.str(pw, 1))
+			k = str(trun(n - 1))
+			if eng == "POSTGRE_SQL"
+			{
+				a = "CURRENT_DATE - " + k
+				b = "CURRENT_DATE"
+			}
+			if eng == "SQL_SERVER"
+			{
+				a = "DATEADD(DAY,-" + k + ",CAST(GETDATE() AS DATE))"
+				b = "CAST(GETDATE() AS DATE)"
+			}
+			if eng == "FB_SQL"
+			{
+				a = "(CURRENT_DATE - " + k + ")"
+				b = "CURRENT_DATE"
+			}
+		}
+		return "SELECT " + elem.q.__dtxt(eng, a) + " AS " + elem.q.alias(eng, "d1") + ", " + elem.q.__dtxt(eng, b) + " AS " + elem.q.alias(eng, "d2") + elem.q.__dual(eng)
+	}
+
+	// Periodo anterior a [@a, @b] (aaaa-mm-dd): mes completo -> mes anterior; año completo -> año anterior;
+	// otro rango -> los mismos días inmediatamente antes
+	elem.q.period_prev::eng
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL"
+		{
+			f = "'%Y-%m-%d'"
+			m = "DAY(@a) = 1 AND DATE(@b) = LAST_DAY(@a)"
+			y = "DAYOFYEAR(@a) = 1 AND DATE(@b) = DATE(CONCAT(YEAR(@a), '-12-31'))"
+			s = "SELECT CASE WHEN " + y + " THEN DATE_FORMAT(DATE(@a) - INTERVAL 1 YEAR," + f + ") WHEN " + m + " THEN DATE_FORMAT(DATE(@a) - INTERVAL 1 MONTH," + f + ") ELSE DATE_FORMAT(DATE(@a) - INTERVAL (DATEDIFF(@b, @a) + 1) DAY," + f + ") END AS d1, "
+			s = s + "CASE WHEN " + y + " THEN DATE_FORMAT(DATE(@b) - INTERVAL 1 YEAR," + f + ") WHEN " + m + " THEN DATE_FORMAT(LAST_DAY(DATE(@a) - INTERVAL 1 MONTH)," + f + ") ELSE DATE_FORMAT(DATE(@a) - INTERVAL 1 DAY," + f + ") END AS d2"
+			return s
+		}
+		a = elem.q.dateparam(eng, "a")
+		b = elem.q.dateparam(eng, "b")
+		// en los tres casos el periodo anterior termina el día antes de @a
+		m = ""
+		y = ""
+		d1y = ""
+		d1m = ""
+		d1o = ""
+		d2 = ""
+		if eng == "POSTGRE_SQL"
+		{
+			m = "EXTRACT(DAY FROM " + a + ") = 1 AND " + b + " = CAST(date_trunc('month'," + a + ") + INTERVAL '1 month' - INTERVAL '1 day' AS DATE)"
+			y = "EXTRACT(DOY FROM " + a + ") = 1 AND " + b + " = CAST(date_trunc('year'," + a + ") + INTERVAL '1 year' - INTERVAL '1 day' AS DATE)"
+			d1y = a + " - INTERVAL '1 year'"
+			d1m = a + " - INTERVAL '1 month'"
+			d1o = a + " - (" + b + " - " + a + " + 1)"
+			d2 = a + " - 1"
+		}
+		if eng == "SQL_SERVER"
+		{
+			m = "DAY(" + a + ") = 1 AND " + b + " = EOMONTH(" + a + ")"
+			y = "DATEPART(DAYOFYEAR," + a + ") = 1 AND " + b + " = DATEFROMPARTS(YEAR(" + a + "),12,31)"
+			d1y = "DATEADD(YEAR,-1," + a + ")"
+			d1m = "DATEADD(MONTH,-1," + a + ")"
+			d1o = "DATEADD(DAY,-(DATEDIFF(DAY," + a + "," + b + ") + 1)," + a + ")"
+			d2 = "DATEADD(DAY,-1," + a + ")"
+		}
+		if eng == "FB_SQL"
+		{
+			// EXTRACT(YEARDAY) empieza en 0
+			m = "EXTRACT(DAY FROM " + a + ") = 1 AND " + b + " = DATEADD(DAY, -1, DATEADD(MONTH, 1, " + a + "))"
+			y = "EXTRACT(YEARDAY FROM " + a + ") = 0 AND " + b + " = DATEADD(DAY, -1, DATEADD(YEAR, 1, " + a + "))"
+			d1y = "DATEADD(YEAR, -1, " + a + ")"
+			d1m = "DATEADD(MONTH, -1, " + a + ")"
+			d1o = "(" + a + " - (" + b + " - " + a + " + 1))"
+			d2 = "(" + a + " - 1)"
+		}
+		s = "SELECT " + elem.q.__dtxt(eng, "CASE WHEN " + y + " THEN " + d1y + " WHEN " + m + " THEN " + d1m + " ELSE " + d1o + " END") + " AS " + elem.q.alias(eng, "d1") + ", "
+		s = s + elem.q.__dtxt(eng, d2) + " AS " + elem.q.alias(eng, "d2") + elem.q.__dual(eng)
+		return s
+	}
+
+	elem.q.count::eng, &q
+	{
+		do elem.q.__check(eng)
+		return "SELECT COUNT(*)" + elem.q.__from(eng, q)
+	}
+
+	// Lista de columnas y valores de un INSERT con parámetros p_<columna>
+	elem.q.__ins::eng, table, &cols, part
+	{
+		a = ""
+		b = ""
+		for i = 0; i < list.count(cols)
+		{
+			c = list.str(cols, i)
+			if i > 0
+			{
+				a = a + ", "
+				b = b + ", "
+			}
+			a = a + elem.q.ident(eng, c)
+			b = b + elem.q.param(eng, "p_" + c, elem.q.__tcoltype(table, c))
+		}
+		if part == "cols" { return a }
+		return b
+	}
+
+	// INSERT con parámetros p_<columna>
+	elem.q.insert::eng, table, &cols
+	{
+		do elem.q.__check(eng)
+		return "INSERT INTO " + elem.q.ident(eng, table) + " (" + elem.q.__ins(eng, table, cols, "cols") + ") VALUES (" + elem.q.__ins(eng, table, cols, "vals") + ")"
+	}
+
+	// 1 si el motor devuelve el autonumérico en el mismo INSERT (elem.q.insert_id); MySQL: 0 (LAST_INSERT_ID aparte)
+	elem.q.insert_returns::eng
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL" { return 0 }
+		return 1
+	}
+
+	// INSERT que devuelve la llave autonumérica (una fila, una columna): leer con dbr.num
+	elem.q.insert_id::eng, table, &cols, pk
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL" { return elem.q.insert(eng, table, cols) }
+		t = elem.q.ident(eng, table)
+		a = elem.q.__ins(eng, table, cols, "cols")
+		b = elem.q.__ins(eng, table, cols, "vals")
+		if eng == "SQL_SERVER" { return "INSERT INTO " + t + " (" + a + ") OUTPUT INSERTED." + elem.q.ident(eng, pk) + " VALUES (" + b + ")" }
+		return "INSERT INTO " + t + " (" + a + ") VALUES (" + b + ") RETURNING " + elem.q.ident(eng, pk)
+	}
+
+	elem.q.__ifnull::eng
+	{
+		if eng == "MY_SQL" { return "IFNULL" }
+		return "COALESCE"
+	}
+
+	// UPDATE por llave primaria (@p__pk); recver: incrementa la versión
+	elem.q.update::eng, table, &cols, pk, recver
+	{
+		do elem.q.__check(eng)
+		s = ""
+		for i = 0; i < list.count(cols)
+		{
+			c = list.str(cols, i)
+			if s != "" { s = s + ", " }
+			s = s + elem.q.ident(eng, c) + " = " + elem.q.param(eng, "p_" + c, elem.q.__tcoltype(table, c))
+		}
+		if recver != ""
+		{
+			if s != "" { s = s + ", " }
+			s = s + elem.q.ident(eng, recver) + " = " + elem.q.__ifnull(eng) + "(" + elem.q.ident(eng, recver) + ",0) + 1"
+		}
+		return "UPDATE " + elem.q.ident(eng, table) + " SET " + s + " WHERE " + elem.q.ident(eng, pk) + " = @p__pk"
+	}
+
+	elem.q.delete::eng, table, pk
+	{
+		do elem.q.__check(eng)
+		return "DELETE FROM " + elem.q.ident(eng, table) + " WHERE " + elem.q.ident(eng, pk) + " = @p__pk"
+	}
+
+	// Autonumérico de la última inserción (MySQL). En los demás motores se usa elem.q.insert_id.
+	elem.q.last_id::eng
+	{
+		do elem.q.__check(eng)
+		if eng == "SQL_SERVER" { return "SELECT CAST(SCOPE_IDENTITY() AS INT)" }
+		if eng == "MY_SQL" { return "SELECT LAST_INSERT_ID()" }
+		do elem.__err(301, "El motor '" + eng + "' devuelve el autonumérico con elem.q.insert_id")
+		return ""
+	}
+
+	elem.q.new_guid::eng
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL" { return "SELECT REPLACE(UUID(),'-','')" }
+		if eng == "POSTGRE_SQL" { return "SELECT REPLACE(CAST(gen_random_uuid() AS VARCHAR),'-','')" }
+		if eng == "SQL_SERVER" { return "SELECT LOWER(REPLACE(CONVERT(VARCHAR(36),NEWID()),'-',''))" }
+		return "SELECT LOWER(REPLACE(UUID_TO_CHAR(GEN_UUID()),'-','')) FROM RDB$DATABASE"
+	}
+
+	elem.q.now::eng
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL" { return "NOW()" }
+		if eng == "SQL_SERVER" { return "GETDATE()" }
+		return "LOCALTIMESTAMP"
+	}
+
+	// Fecha y hora del servidor como texto 'aaaa-mm-dd hh:mm:ss' (consulta completa)
+	elem.q.now_text::eng
+	{
+		do elem.q.__check(eng)
+		if eng == "MY_SQL" { return "SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')" }
+		if eng == "POSTGRE_SQL" { return "SELECT to_char(LOCALTIMESTAMP,'YYYY-MM-DD HH24:MI:SS')" }
+		if eng == "SQL_SERVER" { return "SELECT CONVERT(VARCHAR(19),GETDATE(),120)" }
+		return "SELECT SUBSTRING(CAST(LOCALTIMESTAMP AS VARCHAR(24)) FROM 1 FOR 19) FROM RDB$DATABASE"
+	}
+
+	// Valor actual de una columna numérica de una fila (por llave, @v), con bloqueo de la fila; NULL -> 0
+	elem.q.lock_value::eng, table, col, pk
+	{
+		do elem.q.__check(eng)
+		c = elem.q.ident(eng, col)
+		t = elem.q.ident(eng, table)
+		w = " WHERE " + elem.q.ident(eng, pk) + " = @v"
+		if eng == "MY_SQL" { return "SELECT IFNULL(" + c + ",0) FROM " + t + w + " FOR UPDATE" }
+		if eng == "POSTGRE_SQL" { return "SELECT COALESCE(" + c + ",0) FROM " + t + w + " FOR UPDATE" }
+		if eng == "SQL_SERVER" { return "SELECT COALESCE(" + c + ",0) FROM " + t + " WITH (UPDLOCK, ROWLOCK)" + w }
+		return "SELECT COALESCE(" + c + ",0) FROM " + t + w + " WITH LOCK"
+	}
+
+	// Consecutivo: MAX(campo)+1 con filtros (condiciones abstractas)
+	// Bloqueo: MySQL FOR UPDATE; PostgreSQL bloquea las filas en una subconsulta (FOR UPDATE no admite agregados);
+	// SQL Server UPDLOCK + HOLDLOCK (rango); Firebird no admite WITH LOCK con agregados: sin bloqueo (lo cuida el índice único)
+	elem.q.next::eng, table, column, &where
+	{
+		do elem.q.__check(eng)
+		new q {}
+		q<"from">: table
+		q<"alias">: "t0"
+		q<"where*">: where
+		c = elem.q.ident(eng, "t0." + column)
+		if eng == "MY_SQL" { return "SELECT IFNULL(MAX(" + c + "),0) + 1" + elem.q.__from(eng, q) + " FOR UPDATE" }
+		if eng == "POSTGRE_SQL" { return "SELECT COALESCE(MAX(" + elem.q.as(eng, "v") + "),0) + 1 FROM (SELECT " + c + " AS " + elem.q.as(eng, "v") + elem.q.__from(eng, q) + " FOR UPDATE) " + elem.q.as(eng, "q") }
+		if eng == "SQL_SERVER" { return "SELECT COALESCE(MAX(" + c + "),0) + 1" + elem.q.__fromh(eng, q, "WITH (UPDLOCK, HOLDLOCK)") }
+		return "SELECT COALESCE(MAX(" + c + "),0) + 1" + elem.q.__from(eng, q)
+	}
+
+	// Consecutivo de un folio de texto con prefijo: MAX del número que sigue al prefijo (+1), con bloqueo
+	elem.q.next_prefixed::eng, table, column, prefixlen, &where
+	{
+		do elem.q.__check(eng)
+		new q {}
+		q<"from">: table
+		q<"alias">: "t0"
+		q<"where*">: where
+		c = elem.q.ident(eng, "t0." + column)
+		k = str(prefixlen + 1)
+		if eng == "MY_SQL" { return "SELECT IFNULL(MAX(CAST(SUBSTRING(" + c + "," + k + ") AS UNSIGNED)),0) + 1" + elem.q.__from(eng, q) + " FOR UPDATE" }
+		if eng == "POSTGRE_SQL"
+		{
+			v = elem.q.as(eng, "v")
+			return "SELECT COALESCE(MAX(CAST(NULLIF(regexp_replace(SUBSTRING(" + v + " FROM " + k + "),'[^0-9]','','g'),'') AS BIGINT)),0) + 1 FROM (SELECT " + c + " AS " + v + elem.q.__from(eng, q) + " FOR UPDATE) " + elem.q.as(eng, "q")
+		}
+		if eng == "SQL_SERVER" { return "SELECT COALESCE(MAX(TRY_CAST(SUBSTRING(" + c + "," + k + ",4000) AS BIGINT)),0) + 1" + elem.q.__fromh(eng, q, "WITH (UPDLOCK, HOLDLOCK)") }
+		return "SELECT COALESCE(MAX(CAST(SUBSTRING(" + c + " FROM " + k + ") AS BIGINT)),0) + 1" + elem.q.__from(eng, q)
+	}
+}

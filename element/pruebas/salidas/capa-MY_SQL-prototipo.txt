@@ -1,0 +1,25 @@
+select: SELECT `t0`.`folio` AS `a0`, DATE_FORMAT(`t0`.`fecha`,'%Y-%m-%dT%H:%i:%s') AS `a1`, (`t1`.`activo`+0) AS `a2`, DATE_FORMAT(`t0`.`fecha`,'%Y-%m-%d') AS `a3`, TIME_FORMAT(`t0`.`fecha`,'%H:%i:%s') AS `a4` FROM `venta` `t0` LEFT JOIN `cliente` `t1` ON `t0`.`icliente` = `t1`.`sys_pk` WHERE `t0`.`fecha` >= @w0 AND `t0`.`serie` LIKE CONCAT('%',@w1,'%') AND `t0`.`serie` LIKE CONCAT(@w2,'%') AND `t0`.`folio` IN (@w3,@w4) AND (`t0`.`sys_deleted` IS NULL OR `t0`.`sys_deleted` = 0) AND (`t1`.`codigo` = @w5 OR `t0`.`notas` IS NULL) AND `t0`.`total` <> @w6 ORDER BY `t0`.`sys_pk` ASC LIMIT 20 OFFSET 40
+count: SELECT COUNT(*) FROM `venta` `t0` LEFT JOIN `cliente` `t1` ON `t0`.`icliente` = `t1`.`sys_pk` WHERE `t0`.`fecha` >= @w0 AND `t0`.`serie` LIKE CONCAT('%',@w1,'%') AND `t0`.`serie` LIKE CONCAT(@w2,'%') AND `t0`.`folio` IN (@w3,@w4) AND (`t0`.`sys_deleted` IS NULL OR `t0`.`sys_deleted` = 0) AND (`t1`.`codigo` = @w5 OR `t0`.`notas` IS NULL) AND `t0`.`total` <> @w6
+select2: SELECT SUM(x) AS `s0` FROM `venta` `t0` GROUP BY `t0`.`serie`, G ORDER BY Q DESC LIMIT 5 OFFSET 0 FOR UPDATE
+period day: DATE_FORMAT(`t0`.`fecha`,'%Y-%m-%d')
+period week: DATE_FORMAT(DATE_SUB(DATE(`t0`.`fecha`), INTERVAL WEEKDAY(`t0`.`fecha`) DAY),'%Y-%m-%d')
+period month: DATE_FORMAT(`t0`.`fecha`,'%Y-%m')
+period year: DATE_FORMAT(`t0`.`fecha`,'%Y')
+range today: SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS d1, DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS d2
+range week: SELECT DATE_FORMAT(CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY,'%Y-%m-%d') AS d1, DATE_FORMAT(CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY + INTERVAL 6 DAY,'%Y-%m-%d') AS d2
+range month: SELECT DATE_FORMAT(CURDATE(),'%Y-%m-01') AS d1, DATE_FORMAT(LAST_DAY(CURDATE()),'%Y-%m-%d') AS d2
+range year: SELECT DATE_FORMAT(CURDATE(),'%Y-01-01') AS d1, DATE_FORMAT(CURDATE(),'%Y-12-31') AS d2
+range last 7: SELECT DATE_FORMAT(CURDATE() - INTERVAL 6 DAY,'%Y-%m-%d') AS d1, DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS d2
+prev: SELECT CASE WHEN DAYOFYEAR(@a) = 1 AND DATE(@b) = DATE(CONCAT(YEAR(@a), '-12-31')) THEN DATE_FORMAT(DATE(@a) - INTERVAL 1 YEAR,'%Y-%m-%d') WHEN DAY(@a) = 1 AND DATE(@b) = LAST_DAY(@a) THEN DATE_FORMAT(DATE(@a) - INTERVAL 1 MONTH,'%Y-%m-%d') ELSE DATE_FORMAT(DATE(@a) - INTERVAL (DATEDIFF(@b, @a) + 1) DAY,'%Y-%m-%d') END AS d1, CASE WHEN DAYOFYEAR(@a) = 1 AND DATE(@b) = DATE(CONCAT(YEAR(@a), '-12-31')) THEN DATE_FORMAT(DATE(@b) - INTERVAL 1 YEAR,'%Y-%m-%d') WHEN DAY(@a) = 1 AND DATE(@b) = LAST_DAY(@a) THEN DATE_FORMAT(LAST_DAY(DATE(@a) - INTERVAL 1 MONTH),'%Y-%m-%d') ELSE DATE_FORMAT(DATE(@a) - INTERVAL 1 DAY,'%Y-%m-%d') END AS d2
+insert: INSERT INTO `venta` (`serie`, `folio`, `fecha`, `sys_timestamp`) VALUES (@p_serie, @p_folio, @p_fecha, @p_sys_timestamp)
+update: UPDATE `venta` SET `serie` = @p_serie, `folio` = @p_folio, `fecha` = @p_fecha, `sys_timestamp` = @p_sys_timestamp, `sys_recver` = IFNULL(`sys_recver`,0) + 1 WHERE `sys_pk` = @p__pk
+update2: UPDATE `venta` SET `serie` = @p_serie, `folio` = @p_folio, `fecha` = @p_fecha, `sys_timestamp` = @p_sys_timestamp WHERE `sys_pk` = @p__pk
+delete: DELETE FROM `venta` WHERE `sys_pk` = @p__pk
+last_id: SELECT LAST_INSERT_ID()
+guid: SELECT REPLACE(UUID(),'-','')
+now: NOW()
+next: SELECT IFNULL(MAX(`t0`.`folio`),0) + 1 FROM `venta` `t0` WHERE `t0`.`serie` = @w0 AND `t0`.`folio` LIKE CONCAT(@w1,'%') FOR UPDATE
+next_prefixed: SELECT IFNULL(MAX(CAST(SUBSTRING(`t0`.`folio`,4) AS UNSIGNED)),0) + 1 FROM `venta` `t0` WHERE `t0`.`serie` = @w0 AND `t0`.`folio` LIKE CONCAT(@w1,'%') FOR UPDATE
+out bool: (x+0)
+ident: `t0`.`sys_pk`
+

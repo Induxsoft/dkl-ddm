@@ -1,0 +1,16 @@
+OK     GET lista con f.serie, sort y fields
+OK     GET blank
+OK     GET sample (viewmodel)
+OK     POST crea
+OK     GET por id
+OK     GET por clave
+OK     PUT actualiza
+OK     PUT con versión vieja: 409
+OK     PUT sin id: save por clave
+OK     DELETE
+OK     GET de lo borrado: 404
+OK     POST operación nowrite sin documento
+OK     elemento no expuesto: 404
+OK     JSON mal formado no tumba el endpoint
+Pasan: 14  Fallan: 0
+

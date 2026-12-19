@@ -1,0 +1,47 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "e2"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+	}
+	entity "venta" : "TableModel"
+	{
+		@"folio" int
+		@"icliente" ref:"cliente"
+	}
+	element "A" of "venta"
+	{
+		operation "read"
+		{
+			set "folio" = 1
+		}
+	}
+	element "B" of "venta"
+	{
+		operation "update"
+		{
+			scope partial
+		}
+	}
+	element "C" of "venta"
+	{
+		@"icliente" as "cliente" : "codigo"
+		{
+			compute "codigo" = "1"
+		}
+	}
+	element "D" of "venta"
+	{
+		virtual "sig" int = "next(folio)"
+	}
+	element "E" of "venta"
+	{
+		operation "save"
+		{
+			newer "noexiste"
+		}
+	}
+}

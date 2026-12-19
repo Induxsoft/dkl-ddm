@@ -1,0 +1,285 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_prueba"
+{
+	#include "induxsoft.abstracts.ddm"
+
+	entity "estadodoc" : "EnumModel" {}
+
+	entity "zona" : "TableModel"
+	{
+		@"clave" string(10) unique required
+		@"nombre" string(60)
+	}
+
+	entity "cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(100) required
+		@"izona" ref:"zona"
+		@"limite" decimal(12,2)
+		@"activo" bool
+	}
+
+	entity "producto" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"descripcion" string(100)
+		@"precio" decimal(12,2)
+	}
+
+	entity "domicilio" : "TableModel"
+	{
+		@"calle" string(100)
+		@"ciudad" string(60)
+		@"cp" string(10)
+	}
+
+	entity "venta" : "TableModel"
+	{
+		@"serie" string(10)
+		@"folio" int
+		@"fecha" datetime
+		@"documento" int
+		@"statusadministrativo" ref:"estadodoc"
+		@"icliente" ref:"cliente" required
+		@"idomicilio" ref:"domicilio"
+		@"total" decimal(14,2)
+		@"notas" memo
+		index "ux_venta_folio" unique
+		{
+			field "serie"
+			field "folio"
+		}
+	}
+
+	entity "dventa" : "TableModel"
+	{
+		@"iventa" ref:"venta" required
+		@"iproducto" ref:"producto" required
+		@"cantidad" decimal(12,4)
+		@"precio" decimal(12,2)
+		@"importe" decimal(14,2)
+	}
+
+	entity "cotizacion" : "TableModel"
+	{
+		@"clave" string(20) unique
+		@"serie" string(5)
+		@"icliente" ref:"cliente" required
+		@"importe" decimal(14,2)
+		@"aprobada" bool
+	}
+
+	entity "dcotizacion" : "TableModel"
+	{
+		@"icotizacion" ref:"cotizacion" required
+		@"concepto" string(60)
+		@"precio" decimal(12,2)
+	}
+
+	abstract element "Foliado"
+	{
+		protected "folio"
+		operation "create"
+		{
+			set "folio" = "next(folio, serie)"
+		}
+	}
+
+	element "DocVenta" of "venta" : "Foliado"
+	{
+		key "sys_guid"
+		key "serie, folio"
+		@"statusadministrativo" as "estado"
+		@"icliente" as "cliente" : "codigo, nombre"
+		{
+			key "codigo"
+			@"izona" as "zona" : "clave, nombre"
+		}
+		part @"idomicilio" as "domicilio"
+		{
+			virtual "etiqueta" string = "ciudad"
+		}
+		collection "partidas" : "dventa"
+		{
+			@"iproducto" as "producto" : "codigo, descripcion"
+			{
+				key "codigo"
+			}
+			compute "importe" = "round(cantidad * precio, 2)"
+		}
+		compute "total" = "sum(partidas.importe)"
+		virtual "articulos" int = "count(partidas)"
+		input "aviso" string
+		operation "create"
+		{
+			set "estado" = 1
+			ext do prueba.avisar
+		}
+		operation "cancelar" action "VD14" when "estado" in (1, 2)
+		{
+			set "estado" = 3
+		}
+		operation "calcular" nowrite
+	}
+
+	element "Factura" : "DocVenta"
+	{
+		fixed "documento" = 4
+	}
+
+	document "NotaCredito" : "DocVenta"
+	{
+		fixed "documento" = 5
+		operation "cancelar" none
+	}
+
+	// Interfaz declarativa: default desde una referencia, summary en list y confirm en una operación
+	element "VentaMostrador" of "venta"
+	{
+		fixed "documento" = 7
+		@"icliente" as "cliente" : "codigo"
+		{
+			key "codigo"
+		}
+		collection "partidas" : "dventa"
+		{
+			@"iproducto" as "producto" : "codigo, descripcion, precio"
+			{
+				key "codigo"
+			}
+			default "precio" = "producto.precio"
+			compute "importe" = "round(cantidad * precio, 2)"
+		}
+		compute "total" = "sum(partidas.importe)"
+		default "fecha" = "today()"
+		summary "total" = "sum(total)"
+		summary "documentos" = "count()"
+		summary "mayor" = "max(total)"
+		summary "por_cliente" = "sum(total)" by "cliente"
+		summary "ventas_cliente" = "count()" by "cliente"
+		summary "mostrador" = "count(documento = 7)"
+		virtual "horas" decimal = "hours(now(), fecha)"
+		virtual "dias" int = "days(today(), fecha)"
+		order "-total, sys_pk"
+		operation "calcular" nowrite
+		operation "anular" when "documento" in (7)
+		{
+			confirm "¿Anular la venta?"
+			set "notas" = "'anulada'"
+		}
+	}
+
+	// Renglones como reporte: fecha por ruta de referencia en hours() y summary agrupado por referencia
+	element "PartidaVenta" of "dventa"
+	{
+		@"iventa" as "venta" : "fecha, documento"
+		{
+			@"icliente" as "cliente" : "codigo, nombre"
+			{
+				key "codigo"
+			}
+		}
+		@"iproducto" as "producto" : "codigo, descripcion"
+		{
+			key "codigo"
+		}
+		virtual "horas" decimal = "hours(now(), venta.fecha)"
+		summary "importe" = "sum(importe)" by "venta.cliente"
+		summary "renglones" = "count()" by "venta.cliente"
+		summary "por_producto" = "sum(cantidad)" by "producto.codigo"
+		order "producto.codigo"
+		// informes y tablero (ESPEC §11.6-§11.7)
+		report "por_mes" title "Importe por mes"
+		{
+			group "venta.fecha" by month title "Mes"
+			measure "importe" = "sum(importe)" title "Importe"
+			measure "ultima" = "max(venta.fecha)" title "Última"
+		}
+		report "top" title "Producto que más vende"
+		{
+			group "producto.codigo" title "Producto"
+			where "cantidad > 0 and importe >= 0"
+			measure "importe" = "sum(importe)"
+			order "-importe"
+			limit 1
+		}
+		report "cli_prod" title "Cliente y producto"
+		{
+			group "venta.cliente" title "Cliente"
+			group "producto.codigo" title "Producto"
+			filter "venta.fecha" range default "last 36500 days" title "Fecha"
+			measure "importe" = "sum(importe)"
+			measure "renglones" = "count()"
+		}
+		dashboard "tablero" title "Tablero"
+		{
+			note "Importe de los renglones de venta."
+			kpi "cli_prod" measure "importe" compare title "Importe"
+			chart "por_mes" measure "importe" type "bar"
+			table "top"
+		}
+		operation "create" none
+		operation "update" none
+		operation "delete" none
+		operation "save" none
+	}
+
+	// Elemento solo para probar los ganchos y su orden (lógica de negocio simulada)
+	element "VentaConGanchos" : "Factura"
+	{
+		operation "create"
+		{
+			pre do prueba.validar
+			init do prueba.marcar
+			pos do prueba.registrar
+		}
+		operation "rechazar"
+		{
+			pre do prueba.rechazar
+		}
+	}
+
+	element "Cliente" of "cliente"
+	{
+		key "codigo"
+		@"izona" as "zona" : "clave, nombre"
+		{
+			key "clave"
+		}
+		delete logical
+	}
+
+	// Folio de texto declarado, validaciones declaradas y protected dentro de una colección
+	element "Cotizacion" of "cotizacion"
+	{
+		key "clave"
+		folio "clave" prefix "COT-" digits 5
+		@"icliente" as "cliente" : "codigo"
+		{
+			key "codigo"
+		}
+		collection "lineas" : "dcotizacion"
+		{
+			protected "precio"
+		}
+		operation "create"
+		{
+			require "serie" message "La serie es obligatoria"
+			check "importe > 0" message "El importe debe ser positivo"
+			set "aprobada" = 0
+		}
+		operation "aprobar" when "aprobada" in (0)
+		{
+			require "lineas" message "Una cotización sin líneas no se aprueba"
+			check "importe < 10000 or not(aprobada)" message "Las cotizaciones de 10,000 o más requieren otra autorización"
+			set "aprobada" = 1
+		}
+	}
+
+	element "Producto" of "producto"
+	{
+		key "codigo"
+	}
+}

@@ -1,0 +1,11 @@
+#!
+// ddm-element.dkh — incluye el motor completo (prototipo 2026-12-17).
+// Antes: functions.dkh, serialize.dkh y dbr.dkh. Ver ../README.md.
+#include "element.loader.dkh"
+#include "element.expr.dkh"
+#include "element.query.dkh"
+#include "element.engine.dkh"
+#include "element.sample.dkh"
+#include "element.js.dkh"
+#include "element.client.dkh"
+#include "element.api.dkh"

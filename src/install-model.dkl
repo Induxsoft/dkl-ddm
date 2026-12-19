@@ -31,7 +31,7 @@ program
         }
         other = field.dstr(other_engines,engine,"")
         if other == "" { do rise_error(1,"El motor de base de datos de la conexión no esta soportada.") }
-        do runscript(path.concat(dir.name(_get(@_run_settings,"$SourceCodeFile")),other))
+        do runscript(other,"im_args",args)
         return
     }
 

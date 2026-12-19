@@ -1,0 +1,346 @@
+#!
+/*
+	element.expr.dkh — mini lenguaje de expresiones de compute / virtual / set (prototipo 2026-12-17)
+	La expresión se valida al cargar y se traduce a una expresión DKL que el motor evalúa con eval()
+	sobre la fila de trabajo (@elem__x). Ver ../ESPEC.md §Expresiones.
+	Requiere: functions.dkh, serialize.dkh, element.loader.dkh (elem.__err, elem.__words).
+*/
+module "Expresiones de elementos:"
+{
+	@ELEM_X_FUNCS = "sum,count,min,max,avg,round,abs,if,ifnull,now,today,next,not,hours,days"
+
+	elem.x.__isdigit::c
+	{
+		return containschar(c, "0123456789") && length(c) == 1
+	}
+
+	elem.x.__isidchar::c
+	{
+		return containschar(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")
+	}
+
+	elem.x.__tok::&l, t, v
+	{
+		new k {}
+		k<"t">: t
+		k<"v">: v
+		do list.add(l, k)
+	}
+
+	// Tokens: num, str, id, op, (, ), ,
+	elem.x.tokens::s
+	{
+		ref l = list.create()
+		n = length(s)
+		i = 0
+		while i < n
+		{
+			c = substring(s, i, 1)
+			if c == " " || c == "\t"
+			{
+				i = i + 1
+			}
+			else
+			{
+				if elem.x.__isdigit(c)
+				{
+					j = i
+					seguir = @true
+					while seguir
+					{
+						if j >= n { seguir = @false }
+						else
+						{
+							if containschar(substring(s, j, 1), "0123456789.") { j = j + 1 }
+							else { seguir = @false }
+						}
+					}
+					do elem.x.__tok(l, "num", substring(s, i, j - i))
+					i = j
+				}
+				else
+				{
+					if c == "'"
+					{
+						j = i + 1
+						seguir = @true
+						while seguir
+						{
+							if j >= n { seguir = @false }
+							else
+							{
+								if substring(s, j, 1) != "'" { j = j + 1 }
+								else { seguir = @false }
+							}
+						}
+						if j >= n { do elem.__err(120, "Cadena sin cerrar en la expresión: " + s) }
+						do elem.x.__tok(l, "str", substring(s, i + 1, j - i - 1))
+						i = j + 1
+					}
+					else
+					{
+						if elem.x.__isidchar(c)
+						{
+							j = i
+							seguir = @true
+							while seguir
+							{
+								if j >= n { seguir = @false }
+								else
+								{
+									if elem.x.__isidchar(substring(s, j, 1)) { j = j + 1 }
+									else { seguir = @false }
+								}
+							}
+							do elem.x.__tok(l, "id", substring(s, i, j - i))
+							i = j
+						}
+						else
+						{
+							two = ""
+							if i + 1 < n { two = substring(s, i, 2) }
+							if isanyword(two, "==,!=,<=,>=,<>")
+							{
+								do elem.x.__tok(l, "op", two)
+								i = i + 2
+							}
+							else
+							{
+								if containschar(c, "+-*/<>=")
+								{
+									do elem.x.__tok(l, "op", c)
+								}
+								else
+								{
+									if c == "(" || c == ")" || c == ","
+									{
+										do elem.x.__tok(l, c, c)
+									}
+									else
+									{
+										do elem.__err(120, "Carácter no admitido '" + c + "' en la expresión: " + s)
+									}
+								}
+								i = i + 1
+							}
+						}
+					}
+				}
+			}
+		}
+		return l
+	}
+
+	elem.x.__q::s
+	{
+		return "\"" + replace(s, "\"", "'") + "\""
+	}
+
+	// Comprueba un nombre de campo en la estructura (campos, compute, virtual)
+	elem.x.__field::&st, name, expr
+	{
+		if field.exist(@@(st, "&fields"), name) { return @@(st, "$fields/" + name + "/type") }
+		if field.exist(@@(st, "&virtuals"), name) { return @@(st, "$virtuals/" + name + "/type") }
+		do elem.__err(121, "'" + name + "' no es un campo en la expresión: " + expr)
+		return ""
+	}
+
+	// Argumento de hours()/days(): now(), today() o un campo date/datetime (admite ruta por referencias:
+	// prestamo.fecha_salida). pos.k = índice del token; lo deja después del argumento.
+	elem.x.__datearg::&st, &tk, &pos, expr
+	{
+		k = @@(pos, "#k")
+		n = list.count(tk)
+		if k >= n { do elem.__err(120, "hours()/days() incompleto en: " + expr) }
+		ref t = list.obj(tk, k)
+		if @@(t, "$t") != "id" { do elem.__err(120, "hours()/days() espera now(), today() o un campo de fecha en: " + expr) }
+		lv = tolower(@@(t, "$v"))
+		if k + 1 < n
+		{
+			if @@(list.obj(tk, k + 1), "$t") == "("
+			{
+				if not(isanyword(lv, "now,today")) || k + 2 >= n { do elem.__err(120, "hours()/days() solo admite now() o today() como función en: " + expr) }
+				if @@(list.obj(tk, k + 2), "$t") != ")" { do elem.__err(120, lv + "() no lleva argumentos en: " + expr) }
+				pos<"k">: k + 3
+				if lv == "now" { return "ndatetime.now()" }
+				return "trun(ndatetime.now())"
+			}
+		}
+		path = @@(t, "$v")
+		ref segs = split(path, ".")
+		ref cur = st
+		for j = 0; j < list.count(segs) - 1
+		{
+			sg = list.str(segs, j)
+			if not(field.exist(@@(cur, "&refs"), sg)) { do elem.__err(121, "'" + sg + "' no es una referencia en la expresión: " + expr) }
+			ref cur = @@(cur, "&refs/" + sg)
+		}
+		last = list.str(segs, list.count(segs) - 1)
+		ty = elem.x.__field(cur, last, expr)
+		if not(isanyword(ty, "date,datetime")) { do elem.__err(120, "'" + path + "' no es de tipo date o datetime en: " + expr) }
+		pos<"k">: k + 1
+		return "elem.dt(@elem__x," + elem.x.__q(path) + ")"
+	}
+
+	// Traduce la expresión. Devuelve {kind: "num"|"str"|"strfield", dkl, value, uses_db, aggregates}
+	elem.x.compile::expr, &st
+	{
+		ref tk = elem.x.tokens(expr)
+		new r {}
+		r<"source">: expr
+		r<"kind">: "num"
+		r<"uses_db">: @false
+		r<"aggregates">: @false
+		n = list.count(tk)
+		if n == 0 { do elem.__err(120, "Expresión vacía") }
+		if n == 1
+		{
+			ref t0 = list.obj(tk, 0)
+			if @@(t0, "$t") == "str"
+			{
+				r<"kind">: "str"
+				r<"value">: @@(t0, "$v")
+				r<"dkl">: elem.x.__q(@@(t0, "$v"))
+				return r
+			}
+			if @@(t0, "$t") == "id"
+			{
+				ty = elem.x.__field(st, @@(t0, "$v"), expr)
+				if not(elem.__isnumtype(ty)) && ty != ""
+				{
+					r<"kind">: "strfield"
+					r<"value">: @@(t0, "$v")
+					r<"dkl">: "elem.vs(@elem__x," + elem.x.__q(@@(t0, "$v")) + ")"
+					return r
+				}
+			}
+		}
+		out = ""
+		depth = 0
+		i = 0
+		while i < n
+		{
+			ref t = list.obj(tk, i)
+			tt = @@(t, "$t")
+			tv = @@(t, "$v")
+			nt = ""
+			if i + 1 < n { nt = @@(list.obj(tk, i + 1), "$t") }
+			if tt == "num" { out = out + tv }
+			if tt == "str" { out = out + elem.x.__q(tv) }
+			if tt == "op"
+			{
+				op = tv
+				if op == "=" { op = "==" }
+				if op == "<>" { op = "!=" }
+				out = out + " " + op + " "
+			}
+			if tt == "(" { depth = depth + 1 }
+			if tt == ")" { depth = depth - 1 }
+			if tt == "(" || tt == ")" || tt == "," { out = out + tv }
+			if depth < 0 { do elem.__err(120, "Paréntesis desbalanceados en: " + expr) }
+			if tt == "id"
+			{
+				lv = tolower(tv)
+				if lv == "and" { out = out + " && " }
+				if lv == "or" { out = out + " || " }
+				if not(isanyword(lv, "and,or"))
+				{
+					if nt == "("
+					{
+						if not(isanyword(lv, @ELEM_X_FUNCS)) { do elem.__err(120, "Función desconocida '" + tv + "' en: " + expr) }
+						// funciones con argumentos especiales: se consumen aquí hasta su ')'
+						if isanyword(lv, "sum,min,max,avg,count")
+						{
+							if i + 3 >= n { do elem.__err(120, "Argumentos incompletos en " + tv + "() de: " + expr) }
+							ref a = list.obj(tk, i + 2)
+							if @@(a, "$t") != "id" || @@(list.obj(tk, i + 3), "$t") != ")" { do elem.__err(120, tv + "() espera coleccion.campo (o coleccion en count) en: " + expr) }
+							ref pp = split(@@(a, "$v"), ".")
+							cname = list.str(pp, 0)
+							cf = ""
+							if list.count(pp) > 1 { cf = list.str(pp, 1) }
+							if not(field.exist(@@(st, "&collections"), cname)) { do elem.__err(121, "'" + cname + "' no es una colección en: " + expr) }
+							if lv != "count"
+							{
+								if cf == "" { do elem.__err(120, tv + "() espera coleccion.campo en: " + expr) }
+								do elem.x.__field(@@(st, "&collections/" + cname), cf, expr)
+							}
+							out = out + "elem.agg(@elem__x," + elem.x.__q(cname) + "," + elem.x.__q(cf) + "," + elem.x.__q(lv) + ")"
+							r<"aggregates">: @true
+							i = i + 3
+						}
+						if lv == "next"
+						{
+							if i + 3 >= n { do elem.__err(120, "next() incompleto en: " + expr) }
+							ref a1 = list.obj(tk, i + 2)
+							if @@(a1, "$t") != "id" { do elem.__err(120, "next() espera un campo en: " + expr) }
+							do elem.x.__field(st, @@(a1, "$v"), expr)
+							g = ""
+							k = i + 3
+							if k >= n { do elem.__err(120, "next() incompleto en: " + expr) }
+							if @@(list.obj(tk, k), "$t") == ","
+							{
+								if k + 2 >= n { do elem.__err(120, "next() incompleto en: " + expr) }
+								ref a2 = list.obj(tk, k + 1)
+								if @@(a2, "$t") != "id" { do elem.__err(120, "next() espera un campo de grupo en: " + expr) }
+								g = @@(a2, "$v")
+								do elem.x.__field(st, g, expr)
+								k = k + 2
+							}
+							if k >= n { do elem.__err(120, "next() incompleto en: " + expr) }
+							if @@(list.obj(tk, k), "$t") != ")" { do elem.__err(120, "next() admite uno o dos campos en: " + expr) }
+							out = out + "elem.next(@elem__x," + elem.x.__q(@@(a1, "$v")) + "," + elem.x.__q(g) + ")"
+							r<"uses_db">: @true
+							i = k
+						}
+						if lv == "ifnull"
+						{
+							if i + 3 >= n { do elem.__err(120, "ifnull() incompleto en: " + expr) }
+							ref a1 = list.obj(tk, i + 2)
+							if @@(a1, "$t") != "id" || @@(list.obj(tk, i + 3), "$t") != "," { do elem.__err(120, "ifnull() espera (campo, valor) en: " + expr) }
+							do elem.x.__field(st, @@(a1, "$v"), expr)
+							out = out + "elem.ifnull(@elem__x," + elem.x.__q(@@(a1, "$v")) + ","
+							depth = depth + 1
+							i = i + 3
+						}
+						if lv == "now" || lv == "today"
+						{
+							if i + 2 >= n { do elem.__err(120, tv + "() no lleva argumentos en: " + expr) }
+							if @@(list.obj(tk, i + 2), "$t") != ")" { do elem.__err(120, tv + "() no lleva argumentos en: " + expr) }
+							if lv == "now" { out = out + "ndatetime.now()" }
+							if lv == "today" { out = out + "trun(ndatetime.now())" }
+							i = i + 2
+						}
+						if lv == "hours" || lv == "days"
+						{
+							// hours(a, b) / days(a, b) = a - b (ESPEC §4.4)
+							ref dpos = record.create()
+							dpos<"k">: i + 2
+							da1 = elem.x.__datearg(st, tk, dpos, expr)
+							k = @@(dpos, "#k")
+							if k >= n { do elem.__err(120, tv + "() espera (fecha, fecha) en: " + expr) }
+							if @@(list.obj(tk, k), "$t") != "," { do elem.__err(120, tv + "() espera (fecha, fecha) en: " + expr) }
+							dpos<"k">: k + 1
+							da2 = elem.x.__datearg(st, tk, dpos, expr)
+							k = @@(dpos, "#k")
+							if k >= n { do elem.__err(120, tv + "() espera (fecha, fecha) en: " + expr) }
+							if @@(list.obj(tk, k), "$t") != ")" { do elem.__err(120, tv + "() espera (fecha, fecha) en: " + expr) }
+							out = out + "elem." + lv + "(" + da1 + "," + da2 + ")"
+							i = k
+						}
+						if lv == "round" { out = out + "elem.round" }
+						if isanyword(lv, "abs,if,not") { out = out + lv }
+					}
+					else
+					{
+						do elem.x.__field(st, tv, expr)
+						out = out + "elem.v(@elem__x," + elem.x.__q(tv) + ")"
+					}
+				}
+			}
+			i = i + 1
+		}
+		if depth != 0 { do elem.__err(120, "Paréntesis desbalanceados en: " + expr) }
+		r<"dkl">: out
+		return r
+	}
+}

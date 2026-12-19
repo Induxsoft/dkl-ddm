@@ -1,0 +1,342 @@
+#!
+/*
+	element.sample.dkh — documento de ejemplo de un elemento (prototipo 2026-12-17, ESPEC §13)
+	Misma forma que `read`: campos, referencias anidadas, partes, colecciones (2 filas), virtuales y fixed.
+	Determinista (sin aleatorios): el mismo elemento da el mismo JSON. No toca la base de datos.
+	Los compute y virtual se evalúan con el motor (elem.__compute / elem.__virtuals, sin base: los que usan
+	next() conservan el valor generado).
+	Requiere: functions.dkh, serialize.dkh, element.loader.dkh, element.expr.dkh, element.engine.dkh.
+
+		ref doc = elem.sample(elem.element(S, "Factura"))
+		ref vm = elem.sample_viewmodel(S, "Factura")     // {documento:{output,parameters}, lista:{output:{items,page,size,total,summary},parameters}}
+*/
+module "Documento de ejemplo de elementos:"
+{
+	elem.sample.__has::s, sub
+	{
+		return findstr(s, sub) >= 0
+	}
+
+	elem.sample.__pad3::n
+	{
+		s = str(trun(n))
+		while length(s) < 3
+		{
+			s = "0" + s
+		}
+		return s
+	}
+
+	// Siguiente sys_pk de una entidad (1, 2, 3… por entidad)
+	elem.sample.__nextpk::&ctx, entity
+	{
+		ref pks = @@(ctx, "&pks")
+		n = 1
+		if field.exist(pks, entity) { n = @@(pks, "#" + entity) + 1 }
+		pks<entity>: n
+		return n
+	}
+
+	// Texto ficticio según el nombre del campo y la entidad
+	elem.sample.__text::name, entity, pk, size
+	{
+		n = tolower(name)
+		s = "Texto de ejemplo"
+		hecho = @false
+		if elem.sample.__has(n, "codigo") || elem.sample.__has(n, "clave")
+		{
+			s = toupper(substring(entity, 0, 1)) + elem.sample.__pad3(pk)
+			hecho = @true
+		}
+		if not(hecho)
+		{
+			if elem.sample.__has(n, "email") || elem.sample.__has(n, "correo") { s = "ejemplo@ejemplo.com" }
+			if elem.sample.__has(n, "rfc") { s = "XAXX010101000" }
+			if elem.sample.__has(n, "telefono") { s = "4430000000" }
+			if n == "cp" || elem.sample.__has(n, "postal") { s = "58000" }
+			if elem.sample.__has(n, "calle") { s = "Av. Hidalgo 120" }
+			if elem.sample.__has(n, "ciudad") { s = "Morelia" }
+			if elem.sample.__has(n, "serie") { s = "A" }
+			if elem.sample.__has(n, "descripcion") { s = "Caja de 20 kg" }
+			if elem.sample.__has(n, "razon") { s = "Distribuidora del Sur S.A. de C.V." }
+			if elem.sample.__has(n, "nota") || elem.sample.__has(n, "observ") || elem.sample.__has(n, "comentario") { s = "Entregar por la mañana" }
+			if elem.sample.__has(n, "nombre")
+			{
+				s = "Distribuidora del Sur"
+				if elem.sample.__has(tolower(entity), "zona") { s = "Centro" }
+				if elem.sample.__has(tolower(entity), "producto") { s = "Caja de 20 kg" }
+			}
+		}
+		if size > 0
+		{
+			if length(s) > size { s = substring(s, 0, size) }
+		}
+		return s
+	}
+
+	// Pone en doc[name] un valor ficticio coherente con el tipo y el nombre
+	elem.sample.__value::&doc, &f, entity, pk, &ctx, isroot
+	{
+		name = @@(f, "$name")
+		type = @@(f, "$type")
+		n = tolower(name)
+		if name == "sys_pk"
+		{
+			doc<name>: pk
+			return 1
+		}
+		if name == "sys_guid"
+		{
+			doc<name>: tolower(md5(entity + ":" + str(pk)))
+			return 1
+		}
+		if name == "sys_recver"
+		{
+			doc<name>: 1
+			return 1
+		}
+		// fixed y compuerta when (solo en la raíz)
+		if isroot
+		{
+			if field.exist(@@(ctx, "&fixed"), name)
+			{
+				do elem.__cp(@@(ctx, "&fixed/" + name), "value", doc, name)
+				return 1
+			}
+			if field.exist(@@(ctx, "&when"), name)
+			{
+				do elem.__cp(@@(ctx, "&when"), name, doc, name)
+				return 1
+			}
+		}
+		if isanyword(type, "string,memo")
+		{
+			doc<name>: elem.sample.__text(name, entity, pk, @@(f, "#size"))
+			return 1
+		}
+		if type == "int"
+		{
+			v = pk
+			if elem.sample.__has(n, "folio") { v = 1000 + pk }
+			if elem.sample.__has(n, "estado") || elem.sample.__has(n, "status") { v = 1 }
+			doc<name>: v
+			return 1
+		}
+		if type == "decimal"
+		{
+			d = 100 * pk + 25.50
+			if elem.sample.__has(n, "cantidad") { d = pk + 1 }
+			if elem.sample.__has(n, "precio") { d = 25.50 * pk }
+			doc<name>: d
+			return 1
+		}
+		if type == "bool"
+		{
+			doc<name>: 1
+			return 1
+		}
+		if type == "datetime"
+		{
+			doc<name>: "2026-12-17T10:30:00"
+			return 1
+		}
+		if type == "date"
+		{
+			doc<name>: "2026-12-17"
+			return 1
+		}
+		if type == "time"
+		{
+			doc<name>: "10:30:00"
+			return 1
+		}
+		doc<name>: 1
+		return 1
+	}
+
+	// Arma una estructura (elemento, referencia, parte o fila de colección)
+	elem.sample.__st::&ctx, &st, isroot
+	{
+		entity = @@(st, "$entity")
+		pk = elem.sample.__nextpk(ctx, entity)
+		new doc {}
+		ref fs = @@(st, "&fields")
+		ref fk = list.create_from_fields(fs)
+		for i = 0; i < list.count(fk)
+		{
+			do elem.sample.__value(doc, @@(fs, "&" + list.str(fk, i)), entity, pk, ctx, isroot)
+		}
+		ref rs = @@(st, "&refs")
+		ref rk = list.create_from_fields(rs)
+		for i = 0; i < list.count(rk)
+		{
+			rn = list.str(rk, i)
+			doc<rn + "*">: elem.sample.__st(ctx, @@(rs, "&" + rn), @false)
+		}
+		ref ps = @@(st, "&parts")
+		ref pkk = list.create_from_fields(ps)
+		for i = 0; i < list.count(pkk)
+		{
+			pn = list.str(pkk, i)
+			doc<pn + "*">: elem.sample.__st(ctx, @@(ps, "&" + pn), @false)
+		}
+		ref cs = @@(st, "&collections")
+		ref ck = list.create_from_fields(cs)
+		for i = 0; i < list.count(ck)
+		{
+			cn = list.str(ck, i)
+			ref filas = list.create()
+			for j = 0; j < 2
+			{
+				do list.add(filas, elem.sample.__st(ctx, @@(cs, "&" + cn), @false))
+			}
+			doc<cn + "*">: filas
+		}
+		return doc
+	}
+
+	elem.sample.__ctx::&E
+	{
+		new ctx {}
+		ctx<"pks*">: record.create()
+		ref fx = @@(E, "&fixed")
+		if isnull(fx) { ref fx = record.create() }
+		ctx<"fixed*">: fx
+		// primer valor permitido de cada compuerta when
+		ref wh = record.create()
+		ref ops = @@(E, "&operations")
+		ref ok = list.create_from_fields(ops)
+		for i = 0; i < list.count(ok)
+		{
+			ref op = @@(ops, "&" + list.str(ok, i))
+			if elem.__has(op, "when")
+			{
+				wf = @@(op, "$when/field")
+				ref win = @@(op, "&when/in")
+				if not(field.exist(wh, wf)) && list.count(win) > 0
+				{
+					if list.type(win, 0) == 2 { wh<wf>: list.num(win, 0) }
+					else { wh<wf>: list.str(win, 0) }
+				}
+			}
+		}
+		ctx<"when*">: wh
+		return ctx
+	}
+
+	// Un documento con el contexto dado (sys_pk sigue la secuencia del contexto)
+	elem.sample.__doc::&E, &ctx
+	{
+		ref doc = elem.sample.__st(ctx, E, @true)
+		// folio declarado: prefijo y relleno (V2-000001); numérico: el sys_pk
+		ref fos = @@(E, "&folios")
+		if not(isnull(fos))
+		{
+			ref fk = list.create_from_fields(fos)
+			for i = 0; i < list.count(fk)
+			{
+				ref fo = @@(fos, "&" + list.str(fk, i))
+				n = @@(doc, "#sys_pk")
+				if elem.__isnumtype(@@(fo, "$type")) { doc<list.str(fk, i)>: n }
+				else
+				{
+					s = str(trun(n))
+					while length(s) < @@(fo, "#digits")
+					{
+						s = "0" + s
+					}
+					doc<list.str(fk, i)>: @@(fo, "$prefix") + s
+				}
+			}
+		}
+		// compute y virtual sobre los datos ficticios (sin base de datos)
+		new env {}
+		env<"collections_loaded">: 1
+		do elem.__compute(env, E, E, @@(E, "$entity"), doc, @false)
+		do elem.__virtuals(env, E, doc)
+		return doc
+	}
+
+	elem.sample::&E
+	{
+		ref ctx = elem.sample.__ctx(E)
+		return elem.sample.__doc(E, ctx)
+	}
+
+	// viewmodel por vista con la forma de CRUD-L (lo que recibe la vista en @crud_context):
+	//   documento: {output: <documento>, parameters}
+	//   lista:     {output: {items, page, size, total, summary}, parameters}   (3 documentos sin colecciones)
+	elem.sample_viewmodel::&S, name
+	{
+		ref E = elem.element(S, name)
+		ref ctx = elem.sample.__ctx(E)
+		ref doc = elem.sample.__doc(E, ctx)
+		new vm {}
+		new vd {}
+		vd<"output*">: doc
+		new pd {}
+		pd<"_entities_type">: tolower(name)
+		pd<"_entity_id">: str(@@(doc, "#sys_pk"))
+		pd<"_operation">: "read"
+		vd<"parameters*">: pd
+		vm<"documento*">: vd
+		// lista: 3 documentos (el primero es el del documento), como los devuelve list (sin colecciones)
+		ref items = list.create()
+		ref cs = @@(E, "&collections")
+		ref ck = list.create_from_fields(cs)
+		for i = 0; i < 3
+		{
+			ref it = @null
+			if i == 0 { ref it = elem.__copy(doc) }
+			else { ref it = elem.sample.__doc(E, ctx) }
+			for j = 0; j < list.count(ck)
+			{
+				do field.remove(it, list.str(ck, j))
+			}
+			do list.add(items, it)
+		}
+		new lo {}
+		lo<"items*">: items
+		lo<"page">: 1
+		lo<"size">: 50
+		lo<"total">: 3
+		ref sm = @@(E, "&summaries")
+		if not(isnull(sm))
+		{
+			ref sk = list.create_from_fields(sm)
+			if list.count(sk) > 0
+			{
+				new summary {}
+				for i = 0; i < list.count(sk)
+				{
+					ref s1 = @@(sm, "&" + list.str(sk, i))
+					fn = @@(s1, "$fn")
+					f = @@(s1, "$field")
+					acc = 0
+					for j = 0; j < list.count(items)
+					{
+						x = 0
+						if f != "" { x = @@(list.obj(items, j), "#" + replace(f, ".", "/")) }
+						if j == 0 && isanyword(fn, "min,max") { acc = x }
+						if isanyword(fn, "sum,avg") { acc = acc + x }
+						if fn == "min" && x < acc { acc = x }
+						if fn == "max" && x > acc { acc = x }
+					}
+					if fn == "count" { acc = list.count(items) }
+					if fn == "avg" { acc = acc / list.count(items) }
+					summary<list.str(sk, i)>: acc
+				}
+				lo<"summary*">: summary
+			}
+		}
+		new vl {}
+		vl<"output*">: lo
+		new pl {}
+		pl<"_entities_type">: tolower(name)
+		pl<"_operation">: "list"
+		pl<"page">: "1"
+		vl<"parameters*">: pl
+		vm<"lista*">: vl
+		return vm
+	}
+}

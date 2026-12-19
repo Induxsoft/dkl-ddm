@@ -1,0 +1,1422 @@
+#!
+/*
+	element.loader.dkh — cargador del dialecto element (prototipo 2026-12-17)
+	Lee uno o varios .ddm (entity + element), resuelve herencia, valida contra las entidades
+	y produce la forma canónica (ver ../ESPEC.md y ../notas/contrato.md).
+	Requiere: functions.dkh, serialize.dkh.
+
+	Uso:
+		ref m = elem.load("ruta/a.ddm, ruta/b.ddm", "carpeta/cache")   // cache "" = sin archivo de caché
+		ref e = elem.element(m, "DocVenta")
+*/
+module "Cargador de elementos DDM:"
+{
+	@ELEM_STD_OPS = "create,read,update,delete,list,blank,save"
+	@ELEM_SYS_VISIBLE = "sys_pk,sys_guid,sys_recver"
+	@ELEM_FORMAT_VERSION = 2
+
+	elem.__err::code, msg
+	{
+		do rise_error(code, "[ddm-element " + str(code) + "] " + msg)
+	}
+
+	// Lista de cadenas a partir de "a, b ,c" (sin vacíos)
+	elem.__words::s
+	{
+		ref out = list.create()
+		ref l = split(s, ",")
+		for i = 0; i < list.count(l)
+		{
+			w = trim(list.str(l, i))
+			if w != "" { do list.addstr(out, w) }
+		}
+		return out
+	}
+
+	elem.__starts::s, p
+	{
+		if length(s) < length(p) { return @false }
+		return substring(s, 0, length(p)) == p
+	}
+
+	elem.__inlist::&l, s
+	{
+		for i = 0; i < list.count(l)
+		{
+			if list.str(l, i) == s { return @true }
+		}
+		return @false
+	}
+
+	elem.__isnumtype::t
+	{
+		return isanyword(t, "int,integer,smallint,tinyint,bigint,decimal,float,double,bit,bool,boolean")
+	}
+
+	// ---------------------------------------------------------------- entidades
+	elem.__normtype::t
+	{
+		lt = tolower(t)
+		if isanyword(lt, "str,varchar") { return "string" }
+		if isanyword(lt, "boolean,bit") { return "bool" }
+		if isanyword(lt, "integer") { return "int" }
+		if isanyword(lt, "text") { return "memo" }
+		return lt
+	}
+
+	elem.__column::&node
+	{
+		new c {}
+		c<"name">: @@(node, "$attributes/name")
+		t = elem.__normtype(@@(node, "$attributes/type"))
+		if t == "" && @@(node, "$attributes/enum") != "" { t = "int" }
+		c<"type">: t
+		c<"size">: @@(node, "#attributes/size")
+		c<"precision">: @@(node, "#attributes/precision")
+		c<"scale">: @@(node, "#attributes/scale")
+		q = tolower(@@(node, "$attributes/qualifier1") + "," + @@(node, "$attributes/qualifier2") + "," + @@(node, "$attributes/qualifier3"))
+		c<"isUnique">: isanyword("unique", q)
+		c<"isRequired">: isanyword("required", q) + isanyword("key", q) > 0
+		c<"isKey">: isanyword("key", q) + isanyword("primarykey", q) > 0
+		c<"reference">: @@(node, "$attributes/reference")
+		c<"keyfield">: @@(node, "$attributes/keyfield")
+		c<"enum">: @@(node, "$attributes/enum")
+		return c
+	}
+
+	elem.__merge::&src, &dst
+	{
+		if isnull(src) { return 0 }
+		ref ks = list.create_from_fields(src)
+		for i = 0; i < list.count(ks)
+		{
+			k = list.str(ks, i)
+			dst<k + "*">: @@(src, "&" + k)
+		}
+		return 1
+	}
+
+	elem.__table::&node, &abstracts
+	{
+		new t {}
+		t<"name">: @@(node, "$attributes/name")
+		t<"enum">: @@(node, "$attributes/name") == "EnumModel"
+		ref cols = record.create()
+		ref idx = record.create()
+		pnames = "parent,parent2,parent3,parent4,parent5"
+		ref pl = elem.__words(pnames)
+		for i = 0; i < list.count(pl)
+		{
+			pn = @@(node, "$attributes/" + list.str(pl, i))
+			if pn != ""
+			{
+				if not(field.exist(abstracts, pn)) { do elem.__err(108, "El ascendente '" + pn + "' de la entidad '" + @@(t, "$name") + "' no está definido") }
+				ref pa = @@(abstracts, "&" + pn)
+				if pn == "EnumModel" || @@(pa, "#enum") { t<"enum">: @true }
+				do elem.__merge(@@(pa, "&columns"), cols)
+				do elem.__merge(@@(pa, "&indexes"), idx)
+			}
+		}
+		ref nodes = @@(node, "&nodes")
+		if not(isnull(nodes))
+		{
+			for i = 0; i < list.count(nodes)
+			{
+				ref o = list.obj(nodes, i)
+				if @@(o, "$name") == "field"
+				{
+					cols<@@(o, "$attributes/name") + "*">: elem.__column(o)
+				}
+				if @@(o, "$name") == "index"
+				{
+					new ix {}
+					ix<"name">: @@(o, "$attributes/name")
+					ix<"unique">: tolower(@@(o, "$attributes/type")) == "unique"
+					ref ixc = list.create()
+					ref ixn = @@(o, "&nodes")
+					if not(isnull(ixn))
+					{
+						for j = 0; j < list.count(ixn)
+						{
+							do list.addstr(ixc, @@(list.obj(ixn, j), "$attributes/name"))
+						}
+					}
+					ix<"columns*">: ixc
+					idx<@@(o, "$attributes/name") + "*">: ix
+				}
+			}
+		}
+		t<"columns*">: cols
+		t<"indexes*">: idx
+		return t
+	}
+
+	elem.__pkcol::&t
+	{
+		ref cols = @@(t, "&columns")
+		ref ks = list.create_from_fields(cols)
+		for i = 0; i < list.count(ks)
+		{
+			if @@(cols, "#" + list.str(ks, i) + "/isKey") { return list.str(ks, i) }
+		}
+		return ""
+	}
+
+	elem.__fixrefs::&tables
+	{
+		ref ts = list.create_from_fields(tables)
+		for i = 0; i < list.count(ts)
+		{
+			ref t = @@(tables, "&" + list.str(ts, i))
+			ref cols = @@(t, "&columns")
+			ref cs = list.create_from_fields(cols)
+			for j = 0; j < list.count(cs)
+			{
+				ref c = @@(cols, "&" + list.str(cs, j))
+				rt = @@(c, "$reference")
+				if rt != ""
+				{
+					if not(field.exist(tables, rt)) { do elem.__err(103, "La entidad '" + rt + "' referida desde '" + list.str(ts, i) + "." + list.str(cs, j) + "' no existe") }
+					if @@(c, "$keyfield") == "" { c<"keyfield">: elem.__pkcol(@@(tables, "&" + rt)) }
+					if @@(c, "$type") == "" { c<"type">: @@(tables, "$" + rt + "/columns/" + @@(c, "$keyfield") + "/type") }
+					// P3: una referencia a un catálogo EnumModel viaja como escalar (su id)
+					c<"enumref">: @@(tables, "#" + rt + "/enum")
+				}
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- lectura de archivos
+	elem.__collect::&nodes, &out
+	{
+		if isnull(nodes) { return 0 }
+		for i = 0; i < list.count(nodes)
+		{
+			ref o = list.obj(nodes, i)
+			n = @@(o, "$name")
+			if n == "model" { do elem.__collect(@@(o, "&nodes"), out) }
+			if isanyword(n, "abstract,entity,element")
+			{
+				o<"__file">: @@(out, "$__file")
+				do list.add(@@(out, "&items"), o)
+			}
+		}
+		return 1
+	}
+
+	elem.__mtime::f
+	{
+		ref fi = _new("System.IO.FileInfo", f)
+		ref dt = _get(fi, "&LastWriteTimeUtc")
+		return _get(dt, "#Ticks")
+	}
+
+	elem.__signature::&files
+	{
+		sig = ""
+		for i = 0; i < list.count(files)
+		{
+			f = list.str(files, i)
+			if not(file.exists(f)) { do elem.__err(101, "No existe el archivo de modelo '" + f + "'") }
+			sig = sig + f + "|" + str(file.len(f)) + "|" + str(elem.__mtime(f)) + ";"
+		}
+		return sig
+	}
+
+	// ---------------------------------------------------------------- herencia de elementos
+	elem.__flatten::&raws, name, &visiting, &decls, &info
+	{
+		if not(field.exist(raws, name)) { do elem.__err(108, "El elemento ancestro '" + name + "' no está definido") }
+		if field.exist(visiting, name) { do elem.__err(109, "Ciclo de herencia en el elemento '" + name + "'") }
+		visiting<name>: 1
+		ref node = @@(raws, "&" + name)
+		ref ps = elem.__words(@@(node, "$attributes/parents"))
+		for i = 0; i < list.count(ps)
+		{
+			do elem.__flatten(raws, list.str(ps, i), visiting, decls, info)
+			do list.addstr(@@(info, "&ancestors"), list.str(ps, i))
+		}
+		if @@(node, "$attributes/entity") != "" { info<"entity">: @@(node, "$attributes/entity") }
+		if @@(node, "$attributes/entity") != "" { info<"entity_from">: name }
+		ref nodes = @@(node, "&nodes")
+		if not(isnull(nodes))
+		{
+			for i = 0; i < list.count(nodes)
+			{
+				ref o = list.obj(nodes, i)
+				o<"__from">: name
+				do list.add(decls, o)
+			}
+		}
+		do field.remove(visiting, name)
+		return 1
+	}
+
+	// ---------------------------------------------------------------- estructura (raíz, colección, parte, referencia)
+	elem.__field::&c, exposed, from
+	{
+		new f {}
+		cn = @@(c, "$name")
+		f<"name">: exposed
+		f<"column">: cn
+		f<"type">: @@(c, "$type")
+		f<"size">: @@(c, "#size")
+		f<"precision">: @@(c, "#precision")
+		f<"scale">: @@(c, "#scale")
+		f<"required">: @@(c, "#isRequired")
+		f<"system">: elem.__starts(cn, "sys_")
+		f<"protected">: elem.__starts(cn, "sys_")
+		f<"from">: from
+		return f
+	}
+
+	// only: registro de columnas permitidas (nulo = todas); exclude: columna que no viaja (enlace)
+	elem.__struct::&S, entity, &decls, exclude, &only, kind, from
+	{
+		ref tables = @@(S, "&entities")
+		if not(field.exist(tables, entity)) { do elem.__err(103, "La entidad '" + entity + "' no existe (" + kind + " en '" + from + "')") }
+		ref t = @@(tables, "&" + entity)
+		ref cols = @@(t, "&columns")
+		ref mdecl = record.create()
+		ref pdecl = record.create()
+		ref cdecl = record.create()
+		ref keys = list.create()
+		ref keyseen = record.create()
+		ref xdecl = list.create()
+		ref pdecls = list.create()
+		ref ddecls = list.create()
+
+		for i = 0; i < list.count(decls)
+		{
+			ref d = list.obj(decls, i)
+			dn = @@(d, "$name")
+			if @@(d, "$__from") == "" { d<"__from">: from }
+			dfrom = @@(d, "$__from")
+			if dn == "member" || dn == "part"
+			{
+				col = @@(d, "$attributes/name")
+				if not(field.exist(cols, col)) { do elem.__err(104, "La columna '" + col + "' no existe en '" + entity + "' (" + kind + " en '" + dfrom + "')") }
+				if dn == "part"
+				{
+					if @@(cols, "$" + col + "/reference") == "" { do elem.__err(105, "La parte '" + col + "' de '" + entity + "' no es una referencia") }
+					pdecl<col + "*">: d
+					do field.remove(mdecl, col)
+				}
+				if dn == "member"
+				{
+					mdecl<col + "*">: d
+					do field.remove(pdecl, col)
+				}
+			}
+			if dn == "collection"
+			{
+				cdecl<@@(d, "$attributes/name") + "*">: d
+			}
+			if dn == "compute" || dn == "virtual"
+			{
+				do list.add(xdecl, d)
+			}
+			if dn == "protected"
+			{
+				do list.add(pdecls, d)
+			}
+			if dn == "default"
+			{
+				do list.add(ddecls, d)
+			}
+			if elem.__starts(kind, "referencia") && not(isanyword(dn, "member,key"))
+			{
+				do elem.__err(111, "Construcción '" + dn + "' no admitida dentro de " + kind + " (solo miembros y key; en '" + dfrom + "')")
+			}
+			if kind != "elemento" && not(isanyword(dn, "member,part,collection,key,compute,virtual,protected,default"))
+			{
+				do elem.__err(111, "Construcción '" + dn + "' no admitida dentro de " + kind + " (en '" + dfrom + "')")
+			}
+			if dn == "key"
+			{
+				ref kw = elem.__words(@@(d, "$attributes/fields"))
+				kj = to.json(kw)
+				if not(field.exist(keyseen, kj))
+				{
+					keyseen<kj>: 1
+					do list.add(keys, kw)
+				}
+			}
+		}
+
+		new st {}
+		ref fields = record.create()
+		ref refs = record.create()
+		ref parts = record.create()
+		ref colls = record.create()
+		ref seen = record.create()
+		ref cs = list.create_from_fields(cols)
+		for i = 0; i < list.count(cs)
+		{
+			col = list.str(cs, i)
+			ref c = @@(cols, "&" + col)
+			incluir = col != exclude
+			if elem.__starts(col, "sys_") && not(isanyword(col, @ELEM_SYS_VISIBLE)) { incluir = @false }
+			if incluir && not(isnull(only))
+			{
+				if not(field.exist(only, col)) { incluir = @false }
+			}
+			if incluir
+			{
+				exposed = col
+				dfrom = from
+				if field.exist(mdecl, col)
+				{
+					ref md = @@(mdecl, "&" + col)
+					if @@(md, "$attributes/alias") != "" { exposed = @@(md, "$attributes/alias") }
+					dfrom = @@(md, "$__from")
+				}
+				if field.exist(pdecl, col)
+				{
+					ref pd = @@(pdecl, "&" + col)
+					if @@(pd, "$attributes/alias") != "" { exposed = @@(pd, "$attributes/alias") }
+					dfrom = @@(pd, "$__from")
+				}
+				if field.exist(seen, exposed) { do elem.__err(107, "El nombre expuesto '" + exposed + "' se repite en '" + entity + "' (" + kind + " en '" + from + "')") }
+				seen<exposed>: 1
+				if field.exist(pdecl, col)
+				{
+					parts<exposed + "*">: elem.__part(S, c, @@(pdecl, "&" + col), exposed, dfrom)
+				}
+				else
+				{
+					if @@(c, "$reference") != "" && not(@@(c, "#enumref"))
+					{
+						ref rdecl = @null
+						if field.exist(mdecl, col) { ref rdecl = @@(mdecl, "&" + col) }
+						refs<exposed + "*">: elem.__ref(S, c, rdecl, exposed, dfrom)
+					}
+					else
+					{
+						if field.exist(mdecl, col)
+						{
+							if @@(mdecl, "$" + col + "/attributes/fields") != "" && @@(c, "$reference") == "" { do elem.__err(105, "La columna '" + col + "' de '" + entity + "' no es una referencia y declara campos") }
+						}
+						fields<exposed + "*">: elem.__field(c, exposed, dfrom)
+					}
+				}
+			}
+		}
+
+		ref cn = list.create_from_fields(cdecl)
+		for i = 0; i < list.count(cn)
+		{
+			ref cd = @@(cdecl, "&" + list.str(cn, i))
+			cname = list.str(cn, i)
+			if field.exist(seen, cname) { do elem.__err(107, "El nombre expuesto '" + cname + "' se repite en '" + entity + "'") }
+			seen<cname>: 1
+			colls<cname + "*">: elem.__collection(S, entity, cd, ifstr(@@(cd, "$__from") == "", from, @@(cd, "$__from")))
+		}
+
+		// claves: por omisión sys_guid si la entidad lo tiene
+		if list.count(keys) == 0 && field.exist(cols, "sys_guid")
+		{
+			ref kg = list.create()
+			do list.addstr(kg, "sys_guid")
+			do list.add(keys, kg)
+		}
+		st<"pk">: elem.__pkcol(t)
+		st<"guid">: ifstr(field.exist(cols, "sys_guid"), "sys_guid", "")
+		st<"recver">: ifstr(field.exist(cols, "sys_recver"), "sys_recver", "")
+		st<"deleted">: ifstr(field.exist(cols, "sys_deleted"), "sys_deleted", "")
+		st<"timestamp">: ifstr(field.exist(cols, "sys_timestamp"), "sys_timestamp", "")
+		st<"keys*">: keys
+		st<"fields*">: fields
+		st<"refs*">: refs
+		st<"parts*">: parts
+		st<"collections*">: colls
+		do elem.__checkkeys(S, st, entity, from)
+		// protected dentro de un bloque (colección, parte): se aplica a sus campos y referencias
+		for i = 0; i < list.count(pdecls)
+		{
+			ref pl = elem.__words(@@(list.obj(pdecls, i), "$attributes/fields"))
+			for j = 0; j < list.count(pl)
+			{
+				pn = list.str(pl, j)
+				hay = @false
+				if field.exist(fields, pn)
+				{
+					hay = @true
+					ref pf = @@(fields, "&" + pn)
+					pf<"protected">: @true
+				}
+				if field.exist(refs, pn)
+				{
+					hay = @true
+					ref pr = @@(refs, "&" + pn)
+					pr<"protected">: @true
+				}
+				if not(hay) && kind != "elemento" { do elem.__err(104, "protected '" + pn + "' no es un campo de " + kind + " (en '" + from + "')") }
+			}
+		}
+		// default "campo" = "referencia.campo": valor predeterminado tomado de una referencia (ESPEC §3.15)
+		ref defs = record.create()
+		st<"defaults*">: defs
+		for i = 0; i < list.count(ddecls)
+		{
+			ref d = list.obj(ddecls, i)
+			dn2 = @@(d, "$attributes/name")
+			src = trim(@@(d, "$attributes/source"))
+			dfrom2 = @@(d, "$__from")
+			if not(field.exist(fields, dn2)) { do elem.__err(104, "default '" + dn2 + "' no es un campo de " + kind + " (en '" + dfrom2 + "')") }
+			ref sp = split(src, ".")
+			esref = @false
+			if list.count(sp) == 2 && not(contains(src, "(")) { esref = field.exist(refs, list.str(sp, 0)) }
+			new df {}
+			df<"name">: dn2
+			df<"source">: src
+			df<"from">: dfrom2
+			if esref
+			{
+				// default "campo" = "referencia.campo"
+				rn2 = list.str(sp, 0)
+				rf2 = list.str(sp, 1)
+				if not(field.exist(@@(refs, "&" + rn2 + "/fields"), rf2)) { do elem.__err(123, "default '" + dn2 + "': '" + rf2 + "' no es un campo declarado de la referencia '" + rn2 + "' (agréguelo a su lista de campos)") }
+				df<"kind">: "ref"
+				df<"ref">: rn2
+				df<"field">: rf2
+				df<"column">: @@(refs, "$" + rn2 + "/fields/" + rf2 + "/column")
+			}
+			else
+			{
+				// default "campo" = "expresión" (p. ej. today()): se evalúa si el campo llega vacío y en blank
+				if list.count(sp) == 2 && not(contains(src, "(")) && not(field.exist(fields, list.str(sp, 0))) { do elem.__err(123, "default '" + dn2 + "': '" + list.str(sp, 0) + "' no es una referencia de " + kind + " (en '" + dfrom2 + "')") }
+				df<"kind">: "expr"
+				df<"code*">: elem.x.compile(src, st)
+				if @@(df, "#code/uses_db") { do elem.__err(120, "default '" + dn2 + "' no puede usar next() (use folio o set)") }
+			}
+			defs<dn2 + "*">: df
+		}
+		// cálculos declarados: virtual primero (pueden usarse en compute), luego compute en orden
+		ref virt = record.create()
+		ref comp = record.create()
+		st<"virtuals*">: virt
+		st<"computes*">: comp
+		for i = 0; i < list.count(xdecl)
+		{
+			ref d = list.obj(xdecl, i)
+			if @@(d, "$name") == "virtual"
+			{
+				vn = @@(d, "$attributes/name")
+				if field.exist(seen, vn) { do elem.__err(107, "El campo virtual '" + vn + "' repite un nombre expuesto de '" + entity + "'") }
+				new vf {}
+				vf<"name">: vn
+				vf<"type">: elem.__normtype(@@(d, "$attributes/type"))
+				vf<"expr">: @@(d, "$attributes/expr")
+				vf<"from">: @@(d, "$__from")
+				virt<vn + "*">: vf
+			}
+		}
+		ref vk = list.create_from_fields(virt)
+		for i = 0; i < list.count(vk)
+		{
+			ref vf = @@(virt, "&" + list.str(vk, i))
+			vf<"code*">: elem.x.compile(@@(vf, "$expr"), st)
+			if @@(vf, "#code/uses_db") { do elem.__err(120, "virtual '" + @@(vf, "$name") + "' no puede usar next(): se calcula al leer") }
+		}
+		for i = 0; i < list.count(xdecl)
+		{
+			ref d = list.obj(xdecl, i)
+			if @@(d, "$name") == "compute"
+			{
+				xn = @@(d, "$attributes/name")
+				if not(field.exist(fields, xn)) { do elem.__err(122, "compute '" + xn + "' no es un campo de '" + entity + "' (en '" + @@(d, "$__from") + "')") }
+				if @@(fields, "#" + xn + "/system") { do elem.__err(122, "compute '" + xn + "' es un campo de sistema") }
+				new cf {}
+				cf<"name">: xn
+				cf<"column">: @@(fields, "$" + xn + "/column")
+				cf<"expr">: @@(d, "$attributes/expr")
+				cf<"from">: @@(d, "$__from")
+				cf<"code*">: elem.x.compile(@@(d, "$attributes/expr"), st)
+				comp<xn + "*">: cf
+				ref ff = @@(fields, "&" + xn)
+				ff<"protected">: @true
+				ff<"computed">: @true
+			}
+		}
+		return st
+	}
+
+	// Columna de un nombre expuesto entre los campos (o "" si no existe)
+	elem.__colof::&st, exposed
+	{
+		if field.exist(@@(st, "&fields"), exposed) { return @@(st, "$fields/" + exposed + "/column") }
+		return ""
+	}
+
+	elem.__checkkeys::&S, &st, entity, from
+	{
+		ref keys = @@(st, "&keys")
+		ref t = @@(S, "&entities/" + entity)
+		for i = 0; i < list.count(keys)
+		{
+			ref k = list.obj(keys, i)
+			ref kc = list.create()
+			for j = 0; j < list.count(k)
+			{
+				col = elem.__colof(st, list.str(k, j))
+				if col == "" { do elem.__err(104, "La clave '" + to.json(k) + "' usa '" + list.str(k, j) + "', que no es un campo de '" + entity + "' (en '" + from + "')") }
+				do list.addstr(kc, col)
+			}
+			unica = @false
+			if list.count(kc) == 1
+			{
+				c1 = list.str(kc, 0)
+				if @@(t, "#columns/" + c1 + "/isUnique") || @@(t, "#columns/" + c1 + "/isKey") { unica = @true }
+			}
+			ref ixs = @@(t, "&indexes")
+			ref ixn = list.create_from_fields(ixs)
+			for j = 0; j < list.count(ixn)
+			{
+				ref ix = @@(ixs, "&" + list.str(ixn, j))
+				if @@(ix, "#unique")
+				{
+					ref ixc = @@(ix, "&columns")
+					if list.count(ixc) == list.count(kc)
+					{
+						todas = @true
+						for m = 0; m < list.count(kc)
+						{
+							if not(elem.__inlist(ixc, list.str(kc, m))) { todas = @false }
+						}
+						if todas { unica = @true }
+					}
+				}
+			}
+			if not(unica) { do elem.__err(110, "La clave '" + to.json(k) + "' de '" + entity + "' no tiene índice único (en '" + from + "')") }
+			st<"keycols_" + str(i) + "*">: kc
+		}
+	}
+
+	elem.__ref::&S, &c, &decl, exposed, from
+	{
+		rt = @@(c, "$reference")
+		target = @@(c, "$keyfield")
+		ref only = record.create()
+		only<target>: 1
+		only<"sys_guid">: 1
+		ref sub = list.create()
+		if not(isnull(decl))
+		{
+			ref fl = elem.__words(@@(decl, "$attributes/fields"))
+			for i = 0; i < list.count(fl)
+			{
+				only<list.str(fl, i)>: 1
+			}
+			ref dn = @@(decl, "&nodes")
+			if not(isnull(dn))
+			{
+				for i = 0; i < list.count(dn)
+				{
+					ref o = list.obj(dn, i)
+					if @@(o, "$name") == "member" { only<@@(o, "$attributes/name")>: 1 }
+					if @@(o, "$name") == "key"
+					{
+						ref kf = elem.__words(@@(o, "$attributes/fields"))
+						for j = 0; j < list.count(kf)
+						{
+							only<list.str(kf, j)>: 1
+						}
+					}
+					do list.add(sub, o)
+				}
+			}
+		}
+		ref r = elem.__struct(S, rt, sub, "", only, "referencia '" + exposed + "'", from)
+		r<"name">: exposed
+		r<"column">: @@(c, "$name")
+		r<"entity">: rt
+		r<"target">: target
+		r<"required">: @@(c, "#isRequired")
+		r<"from">: from
+		return r
+	}
+
+	elem.__part::&S, &c, &decl, exposed, from
+	{
+		ref sub = @@(decl, "&nodes")
+		if isnull(sub) { ref sub = list.create() }
+		ref p = elem.__struct(S, @@(c, "$reference"), sub, "", @null, "parte '" + exposed + "'", from)
+		p<"name">: exposed
+		p<"column">: @@(c, "$name")
+		p<"entity">: @@(c, "$reference")
+		p<"target">: @@(c, "$keyfield")
+		p<"from">: from
+		return p
+	}
+
+	elem.__collection::&S, parent, &decl, from
+	{
+		ce = @@(decl, "$attributes/entity")
+		cname = @@(decl, "$attributes/name")
+		ref tables = @@(S, "&entities")
+		if not(field.exist(tables, ce)) { do elem.__err(103, "La entidad '" + ce + "' de la colección '" + cname + "' no existe") }
+		link = @@(decl, "$attributes/link")
+		ref ccols = @@(tables, "&" + ce + "/columns")
+		if link == ""
+		{
+			n = 0
+			ref cs = list.create_from_fields(ccols)
+			for i = 0; i < list.count(cs)
+			{
+				if @@(ccols, "$" + list.str(cs, i) + "/reference") == parent
+				{
+					n = n + 1
+					link = list.str(cs, i)
+				}
+			}
+			if n != 1 { do elem.__err(106, "No se puede inferir el enlace de la colección '" + cname + "' (" + ce + " tiene " + str(n) + " referencias a " + parent + "); use by @\"columna\"") }
+		}
+		else
+		{
+			if not(field.exist(ccols, link)) { do elem.__err(104, "La columna de enlace '" + link + "' no existe en '" + ce + "'") }
+			if @@(ccols, "$" + link + "/reference") != parent { do elem.__err(106, "La columna de enlace '" + link + "' de '" + ce + "' no referencia a '" + parent + "'") }
+		}
+		ref sub = @@(decl, "&nodes")
+		if isnull(sub) { ref sub = list.create() }
+		ref co = elem.__struct(S, ce, sub, link, @null, "colección '" + cname + "'", from)
+		co<"name">: cname
+		co<"entity">: ce
+		co<"link">: link
+		co<"from">: from
+		return co
+	}
+
+	// ---------------------------------------------------------------- operaciones
+	elem.__newop::name, std, from
+	{
+		new o {}
+		o<"name">: name
+		o<"standard">: std
+		o<"write">: isanyword(name, "create,update,delete,save") || not(std)
+		o<"action">: ""
+		o<"when*">: @null
+		o<"scope">: "full"
+		o<"newer">: ""
+		o<"sets*">: list.create()
+		o<"requires*">: list.create()
+		o<"checks*">: list.create()
+		o<"from">: from
+		new h {}
+		h<"pre*">: list.create()
+		h<"init*">: list.create()
+		h<"pos*">: list.create()
+		h<"ext*">: list.create()
+		o<"hooks*">: h
+		return o
+	}
+
+	elem.__states::s
+	{
+		ref out = list.create()
+		ref l = elem.__words(s)
+		for i = 0; i < list.count(l)
+		{
+			w = list.str(l, i)
+			if elem.__starts(w, "\"") || elem.__starts(w, "'")
+			{
+				w = substring(w, 1, length(w) - 2)
+				do list.addstr(out, w)
+			}
+			else
+			{
+				do list.addnum(out, val(w))
+			}
+		}
+		return out
+	}
+
+	elem.__operations::&decls, &E, name
+	{
+		ref ops = record.create()
+		ref sl = elem.__words(@ELEM_STD_OPS)
+		for i = 0; i < list.count(sl)
+		{
+			ops<list.str(sl, i) + "*">: elem.__newop(list.str(sl, i), @true, "")
+		}
+		for i = 0; i < list.count(decls)
+		{
+			ref d = list.obj(decls, i)
+			if @@(d, "$name") == "operation"
+			{
+				on = @@(d, "$attributes/name")
+				mode = tolower(@@(d, "$attributes/mode"))
+				dfrom = @@(d, "$__from")
+				if mode == "none"
+				{
+					do field.remove(ops, on)
+				}
+				else
+				{
+					if not(field.exist(ops, on))
+					{
+						ops<on + "*">: elem.__newop(on, isanyword(on, @ELEM_STD_OPS), dfrom)
+					}
+					ref op = @@(ops, "&" + on)
+					if mode != "" && not(isanyword(mode, "nowrite,replace")) { do elem.__err(111, "Modificador '" + mode + "' desconocido en la operación '" + on + "' de '" + dfrom + "'") }
+					if mode == "nowrite" { op<"write">: @false }
+					if mode == "replace"
+					{
+						new h {}
+						h<"pre*">: list.create()
+						h<"init*">: list.create()
+						h<"pos*">: list.create()
+						h<"ext*">: list.create()
+						op<"hooks*">: h
+						op<"sets*">: list.create()
+						op<"requires*">: list.create()
+						op<"checks*">: list.create()
+					}
+					if @@(d, "$attributes/action") != "" { op<"action">: @@(d, "$attributes/action") }
+					if @@(d, "$attributes/field") != ""
+					{
+						wf = @@(d, "$attributes/field")
+						if not(field.exist(@@(E, "&fields"), wf)) { do elem.__err(104, "La compuerta when de '" + on + "' usa '" + wf + "', que no es un campo de '" + name + "'") }
+						new w {}
+						w<"field">: wf
+						w<"column">: @@(E, "$fields/" + wf + "/column")
+						w<"in*">: elem.__states(@@(d, "$attributes/states"))
+						op<"when*">: w
+					}
+					ref hn = @@(d, "&nodes")
+					if not(isnull(hn))
+					{
+						for j = 0; j < list.count(hn)
+						{
+							ref h1 = list.obj(hn, j)
+							hname = @@(h1, "$name")
+							if isanyword(on, "read,list,blank,delete") && isanyword(hname, "set,require,check") { do elem.__err(111, "'" + hname + "' no se admite en la operación '" + on + "' (" + dfrom + ")") }
+							if on != "save" && isanyword(hname, "scope,newer") { do elem.__err(111, "'" + hname + "' solo se admite en la operación save (está en '" + on + "', " + dfrom + ")") }
+							if hname == "newer"
+							{
+								if not(field.exist(@@(E, "&fields"), @@(h1, "$attributes/field"))) { do elem.__err(104, "newer '" + @@(h1, "$attributes/field") + "' no es un campo de '" + name + "'") }
+							}
+							if hname == "hook"
+							{
+								ph = @@(h1, "$attributes/phase")
+								if isanyword(on, "read,list,blank") && isanyword(ph, "init,ext") { do elem.__err(115, "El gancho '" + ph + "' no se admite en la operación '" + on + "' (" + dfrom + ")") }
+								new hk {}
+								hk<"function">: @@(h1, "$attributes/function")
+								hk<"from">: dfrom
+								do list.add(@@(op, "&hooks/" + ph), hk)
+							}
+							if hname == "set"
+							{
+								sn = @@(h1, "$attributes/name")
+								if not(field.exist(@@(E, "&fields"), sn)) { do elem.__err(122, "set '" + sn + "' no es un campo de '" + name + "' (operación '" + on + "')") }
+								if @@(E, "#fields/" + sn + "/system") { do elem.__err(122, "set '" + sn + "' es un campo de sistema") }
+								new sa {}
+								sa<"name">: sn
+								sa<"column">: @@(E, "$fields/" + sn + "/column")
+								sa<"expr">: @@(h1, "$attributes/expr")
+								sa<"from">: dfrom
+								sa<"code*">: elem.x.compile(@@(h1, "$attributes/expr"), E)
+								do list.add(@@(op, "&sets"), sa)
+							}
+							if hname == "require"
+							{
+								ref rq = elem.__words(@@(h1, "$attributes/fields"))
+								for k = 0; k < list.count(rq)
+								{
+									rqn = list.str(rq, k)
+									if not(field.exist(@@(E, "&fields"), rqn)) && not(field.exist(@@(E, "&refs"), rqn)) && not(field.exist(@@(E, "&parts"), rqn)) && not(field.exist(@@(E, "&collections"), rqn)) && not(field.exist(@@(E, "&inputs"), rqn))
+									{
+										do elem.__err(104, "require '" + rqn + "' no es un miembro de '" + name + "' (operación '" + on + "')")
+									}
+								}
+								new rv {}
+								rv<"fields*">: rq
+								rv<"message">: @@(h1, "$attributes/message")
+								rv<"from">: dfrom
+								do list.add(@@(op, "&requires"), rv)
+							}
+							if hname == "check"
+							{
+								new cv {}
+								cv<"expr">: @@(h1, "$attributes/expr")
+								cv<"message">: @@(h1, "$attributes/message")
+								cv<"from">: dfrom
+								cv<"code*">: elem.x.compile(@@(h1, "$attributes/expr"), E)
+								do list.add(@@(op, "&checks"), cv)
+							}
+							if hname == "confirm" { op<"confirm">: @@(h1, "$attributes/message") }
+							if hname == "scope" { op<"scope">: tolower(@@(h1, "$attributes/value")) }
+							if hname == "newer" { op<"newer">: @@(h1, "$attributes/field") }
+							if not(isanyword(hname, "hook,scope,newer,set,require,check,confirm")) { do elem.__err(111, "Construcción '" + hname + "' no admitida dentro de la operación '" + on + "'") }
+						}
+					}
+				}
+			}
+		}
+		return ops
+	}
+
+	// ---------------------------------------------------------------- elemento completo
+	// Valida una expresión de medida o de where (ESPEC §11.5): funciones admitidas y campos del elemento; junta las rutas
+	elem.__xcheck::&E, name, quien, expr, &paths
+	{
+		ref xt = elem.x.tokens(expr)
+		for k = 0; k < list.count(xt)
+		{
+			ref xk = list.obj(xt, k)
+			if @@(xk, "$t") == "id"
+			{
+				xv = tolower(@@(xk, "$v"))
+				xn = ""
+				if k + 1 < list.count(xt) { xn = @@(list.obj(xt, k + 1), "$t") }
+				if xn == "(" && not(isanyword(xv, "and,or,not"))
+				{
+					if not(isanyword(xv, "if,ifnull,isnull,round,abs,datediff,today,year,month")) { do elem.__err(124, quien + ": función '" + @@(xk, "$v") + "' no admitida en '" + expr + "' (if, ifnull, isnull, round, abs, datediff, today, year, month)") }
+				}
+				if xn != "(" && not(isanyword(xv, "and,or,not"))
+				{
+					if not(contains(xv, ".")) && not(field.exist(@@(E, "&fields"), @@(xk, "$v"))) { do elem.__err(104, quien + ": '" + @@(xk, "$v") + "' no es un campo de '" + name + "'") }
+					do list.addstr(paths, @@(xk, "$v"))
+				}
+			}
+		}
+		return 1
+	}
+
+	// summary/measure "nombre" = "fn(campo)" [by]: forma canónica (ESPEC §11.3); la usan summary y measure del informe
+	elem.__sumdef::&E, name, smn, sx, sby, dfrom
+	{
+		sx = trim(sx)
+		sby = trim(sby)
+		k1 = findstr(sx, "(")
+		sfn = ""
+		spath = ""
+		if k1 > 0 && right(sx, 1) == ")"
+		{
+			sfn = tolower(trim(substring(sx, 0, k1)))
+			spath = trim(substring(sx, k1 + 1, length(sx) - k1 - 2))
+		}
+		if not(isanyword(sfn, "sum,count,min,max,avg")) { do elem.__err(124, "summary '" + smn + "': '" + sx + "' debe ser sum, count, min, max o avg de un campo (en '" + dfrom + "')") }
+		// sum/min/max/avg de una expresión (ESPEC §11.5): campos, números, + - * /, comparaciones, if, ifnull, round, abs
+		sxe = ""
+		ref sxp = list.create()
+		if sfn != "count" && containschar(spath, "+-*/()<>=, ")
+		{
+			sxe = spath
+			do elem.__xcheck(E, name, "summary '" + smn + "'", spath, sxp)
+			spath = ""
+		}
+		if spath == "" && sxe == "" && sfn != "count" { do elem.__err(124, "summary '" + smn + "': falta el campo en '" + sx + "'") }
+		// count(campo = valor): cuenta los renglones con ese valor (ESPEC §11.3)
+		swhen = ""
+		k2 = findstr(spath, "=")
+		if k2 > 0
+		{
+			if sfn != "count" { do elem.__err(124, "summary '" + smn + "': solo count admite 'campo = valor' (en '" + dfrom + "')") }
+			swhen = trim(right(spath, length(spath) - k2 - 1))
+			spath = trim(substring(spath, 0, k2))
+			if length(swhen) > 1 && substring(swhen, 0, 1) == "'" && right(swhen, 1) == "'" { swhen = substring(swhen, 1, length(swhen) - 2) }
+			if swhen == "" || spath == "" { do elem.__err(124, "summary '" + smn + "': 'campo = valor' incompleto en '" + sx + "'") }
+		}
+		if spath != "" && not(contains(spath, "."))
+		{
+			if not(field.exist(@@(E, "&fields"), spath)) { do elem.__err(104, "summary '" + smn + "': '" + spath + "' no es un campo de '" + name + "'") }
+		}
+		if sby != "" && not(contains(sby, "."))
+		{
+			if not(field.exist(@@(E, "&fields"), sby)) && not(field.exist(@@(E, "&refs"), sby)) { do elem.__err(104, "summary '" + smn + "': by '" + sby + "' no es un campo ni una referencia de '" + name + "'") }
+		}
+		new sm {}
+		sm<"name">: smn
+		sm<"fn">: sfn
+		sm<"field">: spath
+		sm<"when">: swhen
+		sm<"xexpr">: sxe
+		sm<"paths*">: sxp
+		sm<"by">: sby
+		sm<"expr">: sx
+		sm<"from">: dfrom
+		return sm
+	}
+
+	// report "nombre" [title]: { group, measure, where, filter, order, limit } (ESPEC §11.5 y §11.6)
+	elem.__reportdef::&E, name, rpn, &d, dfrom
+	{
+		new rp {}
+		rp<"name">: rpn
+		rp<"title">: @@(d, "$attributes/title")
+		if @@(rp, "$title") == "" { rp<"title">: rpn }
+		rp<"by">: ""
+		rp<"bytitle">: ""
+		rp<"from">: dfrom
+		rp<"order">: ""
+		rp<"note">: ""
+		rp<"limit">: 0
+		ref ms = record.create()
+		ref mk = list.create()
+		ref wh = list.create()
+		ref wx = list.create()
+		ref fl = list.create()
+		ref gl = list.create()
+		ref hn = @@(d, "&nodes")
+		if isnull(hn) { ref hn = list.create() }
+		// group primero (en orden: un nivel por cada uno); las medidas usan el primero como by
+		for j = 0; j < list.count(hn)
+		{
+			ref h = list.obj(hn, j)
+			if @@(h, "$name") == "group"
+			{
+				rby = trim(@@(h, "$attributes/by"))
+				gp = tolower(@@(h, "$attributes/period"))
+				if rby != "" && not(contains(rby, "."))
+				{
+					if not(field.exist(@@(E, "&fields"), rby)) && not(field.exist(@@(E, "&refs"), rby)) { do elem.__err(104, "report '" + rpn + "': group '" + rby + "' no es un campo ni una referencia de '" + name + "'") }
+					if gp != ""
+					{
+						gt = @@(E, "$fields/" + rby + "/type")
+						if not(field.exist(@@(E, "&fields"), rby)) || not(isanyword(gt, "date,datetime")) { do elem.__err(124, "report '" + rpn + "': group '" + rby + "' by " + gp + " pide un campo de fecha (" + dfrom + ")") }
+					}
+				}
+				new g {}
+				g<"by">: rby
+				g<"title">: @@(h, "$attributes/title")
+				if @@(g, "$title") == "" { g<"title">: rby }
+				g<"period">: gp
+				do list.add(gl, g)
+				if @@(rp, "$by") == ""
+				{
+					rp<"by">: rby
+					rp<"bytitle">: @@(h, "$attributes/title")
+				}
+			}
+		}
+		for j = 0; j < list.count(hn)
+		{
+			ref h = list.obj(hn, j)
+			hname = @@(h, "$name")
+			if hname == "measure"
+			{
+				mn = @@(h, "$attributes/name")
+				ref m = elem.__sumdef(E, name, mn, @@(h, "$attributes/expr"), @@(rp, "$by"), dfrom)
+				m<"title">: @@(h, "$attributes/title")
+				if @@(m, "$title") == "" { m<"title">: mn }
+				ms<mn + "*">: m
+				do list.addstr(mk, mn)
+			}
+			if hname == "where" && field.exist(@@(h, "&attributes"), "expr")
+			{
+				// condición escrita como expresión (se traduce a SQL como las medidas)
+				new x {}
+				x<"expr">: trim(@@(h, "$attributes/expr"))
+				ref xp = list.create()
+				do elem.__xcheck(E, name, "report '" + rpn + "' where", @@(x, "$expr"), xp)
+				x<"paths*">: xp
+				do list.add(wx, x)
+			}
+			if hname == "where" && not(field.exist(@@(h, "&attributes"), "expr"))
+			{
+				wf = trim(@@(h, "$attributes/field"))
+				if wf != "" && not(contains(wf, "."))
+				{
+					if not(field.exist(@@(E, "&fields"), wf)) { do elem.__err(104, "report '" + rpn + "': where '" + wf + "' no es un campo de '" + name + "'") }
+				}
+				new w {}
+				w<"field">: wf
+				if field.exist(@@(h, "&attributes"), "states")
+				{
+					w<"op">: "in"
+					w<"value*">: elem.__states(@@(h, "$attributes/states"))
+				}
+				else
+				{
+					w<"op">: "="
+					w<"value">: @@(h, "$attributes/value")
+				}
+				do list.add(wh, w)
+			}
+			if hname == "filter"
+			{
+				ff = trim(@@(h, "$attributes/field"))
+				fm = tolower(@@(h, "$attributes/mode"))
+				if ff != "" && not(contains(ff, "."))
+				{
+					if not(field.exist(@@(E, "&fields"), ff)) && not(field.exist(@@(E, "&refs"), ff)) { do elem.__err(104, "report '" + rpn + "': filter '" + ff + "' no es un campo ni una referencia de '" + name + "'") }
+				}
+				new fi {}
+				fi<"field">: ff
+				fi<"mode">: fm
+				fi<"title">: @@(h, "$attributes/title")
+				if @@(fi, "$title") == "" { fi<"title">: ff }
+				fi<"default">: tolower(trim(@@(h, "$attributes/period")))
+				if @@(fi, "$default") != ""
+				{
+					if fm != "range" { do elem.__err(124, "report '" + rpn + "': default solo en un filter range (" + dfrom + ")") }
+					do elem.__period_check(@@(fi, "$default"), "report '" + rpn + "' filter '" + ff + "'")
+				}
+				do list.add(fl, fi)
+			}
+			if hname == "order"
+			{
+				rp<"order">: trim(@@(h, "$attributes/fields"))
+				if @@(rp, "$order") == "" { do elem.__err(124, "report '" + rpn + "': order vacío (" + dfrom + ")") }
+			}
+			if hname == "limit"
+			{
+				rp<"limit">: @@(h, "#attributes/n")
+				if @@(rp, "#limit") < 1 { do elem.__err(124, "report '" + rpn + "': limit debe ser mayor que 0 (" + dfrom + ")") }
+			}
+			if hname == "note" { rp<"note">: trim(@@(h, "$attributes/text")) }
+			if not(isanyword(hname, "group,measure,where,filter,order,limit,note")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
+		}
+		if list.count(mk) == 0 { do elem.__err(124, "report '" + rpn + "': falta al menos un measure (" + dfrom + ")") }
+		if @@(rp, "#limit") > 0 && list.count(gl) > 1 { do elem.__err(111, "report '" + rpn + "': limit solo con un group (" + dfrom + ")") }
+		// order: medidas del informe o rutas de sus group
+		if @@(rp, "$order") != ""
+		{
+			ref ol = split(@@(rp, "$order"), ",")
+			for j = 0; j < list.count(ol)
+			{
+				on = trim(list.str(ol, j))
+				if elem.__starts(on, "-") { on = trim(right(on, length(on) - 1)) }
+				ok = field.exist(ms, on)
+				for k = 0; k < list.count(gl)
+				{
+					if @@(list.obj(gl, k), "$by") == on { ok = 1 }
+				}
+				if not(ok) { do elem.__err(104, "report '" + rpn + "': order '" + on + "' no es una medida ni un group del informe") }
+			}
+		}
+		rp<"measures*">: ms
+		rp<"order_m*">: mk
+		rp<"where*">: wh
+		rp<"wherex*">: wx
+		rp<"filters*">: fl
+		rp<"groups*">: gl
+		return rp
+	}
+
+	// Periodo por omisión de un rango: today, week, month, year o «last N days»
+	elem.__period_check::p, quien
+	{
+		if isanyword(p, "today,week,month,year") { return 1 }
+		ref pw = split(p, " ")
+		if list.count(pw) == 3
+		{
+			if list.str(pw, 0) == "last" && list.str(pw, 2) == "days" && val(list.str(pw, 1)) > 0 { return 1 }
+		}
+		do elem.__err(124, quien + ": periodo por omisión '" + p + "' desconocido (today, week, month, year o 'last N days')")
+		return 0
+	}
+
+	// dashboard "nombre" [title]: { kpi, chart, table, note } sobre los report del elemento (ESPEC §11.7)
+	elem.__dashdef::&E, &reports, name, dbn, &d, dfrom
+	{
+		new db {}
+		db<"name">: dbn
+		db<"title">: @@(d, "$attributes/title")
+		if @@(db, "$title") == "" { db<"title">: dbn }
+		db<"note">: ""
+		ref items = list.create()
+		ref hn = @@(d, "&nodes")
+		if isnull(hn) { ref hn = list.create() }
+		for j = 0; j < list.count(hn)
+		{
+			ref h = list.obj(hn, j)
+			hname = @@(h, "$name")
+			if not(isanyword(hname, "kpi,chart,table,note")) { do elem.__err(111, "'" + hname + "' no se admite en el tablero '" + dbn + "' (kpi, chart, table, note) (" + dfrom + ")") }
+			if hname == "note" { db<"note">: trim(@@(h, "$attributes/text")) }
+			if hname != "note" { do list.add(items, elem.__dashitem(E, reports, name, dbn, h, hname)) }
+		}
+		if list.count(items) == 0 { do elem.__err(124, "dashboard '" + dbn + "': vacío (" + dfrom + ")") }
+		db<"items*">: items
+		return db
+	}
+
+	elem.__dashitem::&E, &reports, name, dbn, &h, hname
+	{
+		rn = @@(h, "$attributes/report")
+		if not(field.exist(reports, rn)) { do elem.__err(104, "dashboard '" + dbn + "': '" + rn + "' no es un report de '" + name + "'") }
+		ref R = @@(reports, "&" + rn)
+		new it {}
+		it<"kind">: hname
+		it<"report">: rn
+		it<"measure">: @@(h, "$attributes/measure")
+		it<"title">: @@(h, "$attributes/title")
+		it<"compare">: @@(h, "$attributes/compare")
+		it<"type">: tolower(@@(h, "$attributes/type"))
+		if @@(it, "$measure") != "" && not(field.exist(@@(R, "&measures"), @@(it, "$measure"))) { do elem.__err(104, "dashboard '" + dbn + "': '" + @@(it, "$measure") + "' no es una medida del report '" + rn + "'") }
+		if hname == "kpi" && @@(it, "$measure") == "" { do elem.__err(124, "dashboard '" + dbn + "': kpi sin measure") }
+		if hname == "chart" && not(isanyword(@@(it, "$type"), "bar,line")) { do elem.__err(124, "dashboard '" + dbn + "': chart type debe ser bar o line") }
+		if @@(it, "$title") == ""
+		{
+			it<"title">: @@(R, "$title")
+			if @@(it, "$measure") != "" { it<"title">: @@(R, "$measures/" + @@(it, "$measure") + "/title") }
+		}
+		if hname == "kpi" && @@(it, "$compare") != ""
+		{
+			// el comparativo necesita un rango de fechas en el informe
+			hr = 0
+			ref rfl = @@(R, "&filters")
+			for k = 0; k < list.count(rfl)
+			{
+				if @@(list.obj(rfl, k), "$mode") == "range" { hr = 1 }
+			}
+			if not(hr) { do elem.__err(124, "dashboard '" + dbn + "': kpi con compare pide un filter range en el report '" + rn + "'") }
+		}
+		return it
+	}
+
+	elem.__resolve::&S, &raws, name
+	{
+		ref decls = list.create()
+		ref visiting = record.create()
+		new info {}
+		info<"entity">: ""
+		info<"entity_from">: ""
+		info<"ancestors*">: list.create()
+		do elem.__flatten(raws, name, visiting, decls, info)
+		ref node = @@(raws, "&" + name)
+		entity = @@(info, "$entity")
+		if entity == "" { do elem.__err(102, "El elemento '" + name + "' no tiene entidad raíz (of \"entidad\")") }
+
+		ref E = elem.__struct(S, entity, decls, "", @null, "elemento", name)
+		E<"name">: name
+		E<"abstract">: @@(node, "#attributes/abstract")
+		E<"entity">: entity
+		E<"parents*">: elem.__words(@@(node, "$attributes/parents"))
+		E<"ancestors*">: @@(info, "&ancestors")
+		E<"file">: @@(node, "$__file")
+		E<"deletion">: "physical"
+		ref inputs = record.create()
+		ref fixed = record.create()
+		ref folios = record.create()
+		ref sums = record.create()
+		ref reports = record.create()
+		ref dashes = list.create()
+		for i = 0; i < list.count(decls)
+		{
+			ref d = list.obj(decls, i)
+			dn = @@(d, "$name")
+			dfrom = @@(d, "$__from")
+			if dn == "input"
+			{
+				new inp {}
+				inp<"name">: @@(d, "$attributes/name")
+				inp<"type">: elem.__normtype(@@(d, "$attributes/type"))
+				inp<"from">: dfrom
+				inputs<@@(d, "$attributes/name") + "*">: inp
+			}
+			if dn == "protected"
+			{
+				ref pl = elem.__words(@@(d, "$attributes/fields"))
+				for j = 0; j < list.count(pl)
+				{
+					pn = list.str(pl, j)
+					hay = @false
+					if field.exist(@@(E, "&fields"), pn)
+					{
+						hay = @true
+						ref pf = @@(E, "&fields/" + pn)
+						pf<"protected">: @true
+					}
+					if field.exist(@@(E, "&refs"), pn)
+					{
+						hay = @true
+						ref pr = @@(E, "&refs/" + pn)
+						pr<"protected">: @true
+					}
+					if not(hay) { do elem.__err(104, "protected '" + pn + "' no es un campo ni una referencia de '" + name + "' (declarado en '" + dfrom + "')") }
+				}
+			}
+			if dn == "fixed"
+			{
+				fn = @@(d, "$attributes/name")
+				if not(field.exist(@@(E, "&fields"), fn)) { do elem.__err(104, "fixed '" + fn + "' no es un campo de '" + name + "'") }
+				new fx {}
+				fx<"name">: fn
+				fx<"column">: @@(E, "$fields/" + fn + "/column")
+				ftype = @@(E, "$fields/" + fn + "/type")
+				fx<"type">: ftype
+				if elem.__isnumtype(ftype) { fx<"value">: val(@@(d, "$attributes/value")) }
+				else { fx<"value">: @@(d, "$attributes/value") }
+				fx<"from">: dfrom
+				fixed<fn + "*">: fx
+				ref ff = @@(E, "&fields/" + fn)
+				ff<"protected">: @true
+			}
+			if dn == "folio"
+			{
+				fon = @@(d, "$attributes/name")
+				if not(field.exist(@@(E, "&fields"), fon)) { do elem.__err(122, "folio '" + fon + "' no es un campo de '" + name + "'") }
+				if @@(E, "#fields/" + fon + "/system") { do elem.__err(122, "folio '" + fon + "' es un campo de sistema") }
+				new fo {}
+				fo<"name">: fon
+				fo<"column">: @@(E, "$fields/" + fon + "/column")
+				fo<"type">: @@(E, "$fields/" + fon + "/type")
+				fo<"prefix">: @@(d, "$attributes/prefix")
+				fo<"digits">: @@(d, "#attributes/digits")
+				fo<"group">: @@(d, "$attributes/group")
+				fo<"groupcolumn">: ""
+				if @@(d, "$attributes/group") != ""
+				{
+					fg = @@(d, "$attributes/group")
+					if not(field.exist(@@(E, "&fields"), fg)) { do elem.__err(104, "folio '" + fon + "' agrupa por '" + fg + "', que no es un campo de '" + name + "'") }
+					fo<"groupcolumn">: @@(E, "$fields/" + fg + "/column")
+				}
+				if elem.__isnumtype(@@(E, "$fields/" + fon + "/type")) && @@(d, "$attributes/prefix") != "" { do elem.__err(122, "folio '" + fon + "' es numérico y no admite prefix") }
+				fo<"from">: dfrom
+				folios<fon + "*">: fo
+				ref ffo = @@(E, "&fields/" + fon)
+				ffo<"protected">: @true
+			}
+			if dn == "deletion"
+			{
+				dm = tolower(@@(d, "$attributes/mode"))
+				if not(isanyword(dm, "logical,physical")) { do elem.__err(111, "delete '" + dm + "' no es logical ni physical") }
+				if dm == "logical" && @@(E, "$deleted") == "" { do elem.__err(104, "delete logical requiere la columna sys_deleted en '" + entity + "'") }
+				E<"deletion">: dm
+			}
+			if dn == "summary"
+			{
+				// summary "nombre" = "fn(campo)": total de list sobre todos los renglones del filtro (ESPEC §11.3)
+				smn = @@(d, "$attributes/name")
+				sums<smn + "*">: elem.__sumdef(E, name, smn, @@(d, "$attributes/expr"), @@(d, "$attributes/by"), dfrom)
+			}
+			if dn == "report"
+			{
+				// informe declarativo (ESPEC §11.5): group, measure, where y filter dentro del bloque
+				rpn = @@(d, "$attributes/name")
+				ref rp = elem.__reportdef(E, name, rpn, d, dfrom)
+				reports<rpn + "*">: rp
+			}
+			if dn == "dashboard" { do list.add(dashes, d) }
+			if dn == "order"
+			{
+				// order "-campo, otro": orden por omisión de list cuando la petición no trae order (ESPEC §11.4)
+				E<"order">: trim(@@(d, "$attributes/fields"))
+				if @@(E, "$order") == "" { do elem.__err(124, "order vacío en '" + dfrom + "'") }
+			}
+			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard"))
+			{
+				do elem.__err(111, "Construcción '" + dn + "' no admitida en el elemento '" + name + "' (declarada en '" + dfrom + "')")
+			}
+		}
+		E<"inputs*">: inputs
+		E<"fixed*">: fixed
+		E<"folios*">: folios
+		E<"summaries*">: sums
+		E<"reports*">: reports
+		// tableros: se validan contra los report ya cargados (pueden declararse en cualquier orden)
+		ref dbs = record.create()
+		for i = 0; i < list.count(dashes)
+		{
+			ref dd = list.obj(dashes, i)
+			dbn = @@(dd, "$attributes/name")
+			dbs<dbn + "*">: elem.__dashdef(E, reports, name, dbn, dd, @@(dd, "$__from"))
+		}
+		E<"dashboards*">: dbs
+		E<"operations*">: elem.__operations(decls, E, name)
+		return E
+	}
+
+	// Carga y resuelve: files = rutas separadas por coma. Devuelve la forma canónica (sin caché)
+	elem.compile::files
+	{
+		ref fl = elem.__words(files)
+		new S {}
+		S<"version">: @ELEM_FORMAT_VERSION
+		S<"signature">: elem.__signature(fl)
+		ref items = list.create()
+		for i = 0; i < list.count(fl)
+		{
+			f = list.str(fl, i)
+			xml = runscript(f)
+			ref x = parse.xmlStr(xml)
+			new col {}
+			col<"__file">: f
+			col<"items*">: items
+			ref top = list.create()
+			do list.add(top, x)
+			do elem.__collect(top, col)
+		}
+		ref abstracts = record.create()
+		ref tables = record.create()
+		ref raws = record.create()
+		ref order = list.create()
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "abstract" { abstracts<@@(o, "$attributes/name") + "*">: elem.__table(o, abstracts) }
+		}
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "entity" { tables<@@(o, "$attributes/name") + "*">: elem.__table(o, abstracts) }
+			if @@(o, "$name") == "element"
+			{
+				en = @@(o, "$attributes/name")
+				if field.exist(raws, en) { do elem.__err(117, "El elemento '" + en + "' está declarado dos veces") }
+				raws<en + "*">: o
+				do list.addstr(order, en)
+			}
+		}
+		do elem.__fixrefs(tables)
+		S<"entities*">: tables
+		ref els = record.create()
+		for i = 0; i < list.count(order)
+		{
+			en = list.str(order, i)
+			ref rn = @@(raws, "&" + en)
+			// Un abstracto sin entidad solo sirve de ancestro: se valida al resolver sus descendientes
+			if not(@@(rn, "#attributes/abstract") && @@(rn, "$attributes/entity") == "" && @@(rn, "$attributes/parents") == "")
+			{
+				els<en + "*">: elem.__resolve(S, raws, en)
+			}
+		}
+		S<"elements*">: els
+		return S
+	}
+
+	// Carga con caché: en memoria (por ejecución) y en archivo JSON (entre ejecuciones)
+	elem.load::files, cachedir
+	{
+		if not(isset("@elem__models")) { ref @elem__models = record.create() }
+		ref fl = elem.__words(files)
+		sig = elem.__signature(fl)
+		sk = "m" + md5(sig)
+		if field.exist(@elem__models, sk) { return @@(@elem__models, "&" + sk) }
+		cfile = ""
+		if cachedir != ""
+		{
+			do dir.ensure(cachedir)
+			cfile = cachedir + "/elements-" + md5(files) + ".json"
+			if file.exists(cfile)
+			{
+				ref C = from.json(file.rtext(cfile))
+				if @@(C, "$signature") == sig && @@(C, "#version") == @ELEM_FORMAT_VERSION
+				{
+					@elem__models<sk + "*">: C
+					return C
+				}
+			}
+		}
+		ref S = elem.compile(files)
+		if cfile != "" { do file.wtext(cfile, to.json(S)) }
+		@elem__models<sk + "*">: S
+		return S
+	}
+
+	// Busca el elemento por nombre (sin distinguir mayúsculas: el enrutador web entrega la ruta en minúsculas)
+	elem.element::&S, name
+	{
+		ref els = @@(S, "&elements")
+		if field.exist(els, name) { return @@(els, "&" + name) }
+		ref ks = list.create_from_fields(els)
+		for i = 0; i < list.count(ks)
+		{
+			if tolower(list.str(ks, i)) == tolower(name) { return @@(els, "&" + list.str(ks, i)) }
+		}
+		do elem.__err(201, "El elemento '" + name + "' no existe")
+		return @null
+	}
+}

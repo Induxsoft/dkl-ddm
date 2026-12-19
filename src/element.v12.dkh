@@ -1,0 +1,46 @@
+#!
+/*
+	element.v12.dkh — adaptador V12 del motor element (prototipo 2026-12-17, sin probar dentro de un sitio V12)
+	Requiere además: dbr.apps.dkl y dbr.security.dkl de la raíz V12 (dbr.apps.action.grant usa dbr.security.isauth);
+	element.v12.entry.dkh ya los incluye. Si la comprobación misma falla (función no registrada), responde 500 con la
+	causa en lugar de 204.
+
+	Uso en un paquete V12 (p. ej. en api.dkl del paquete):
+		ref cfg = elem.v12.config(path.concat(@pack_dir, "_install/ddm/elementos.ddm"), "")
+		do elem.api.handle(cfg)
+*/
+module "Adaptador V12 de elementos:"
+{
+	// Autorización por acción: la acción de la operación (action "ID") es el privilegio de V12
+	elem.v12.authorize::&ctx
+	{
+		a = @@(ctx, "$action")
+		if a == "" { return 1 }
+		do dbr.apps.action.grant(a)
+		return 1
+		exception
+		{
+			msg = last_error()
+			do pop_exception()
+			// sin privilegio → 0 (204); si falló la comprobación misma (p. ej. falta dbr.security.dkl), se informa
+			if contains(msg, "no reconocida") || contains(msg, "no registrada") { do rise_error(500, "No se pudo comprobar el privilegio '" + a + "': " + msg) }
+			return 0
+		}
+	}
+
+	// Configuración con la conexión de la sesión de V12 (no se cierra al terminar)
+	elem.v12.config::models, cachedir
+	{
+		new cfg {}
+		cfg<"qname">: ""
+		cfg<"models">: models
+		cfg<"cache">: cachedir
+		cfg<"engine">: "MY_SQL"
+		cfg<"authorize">: "elem.v12.authorize"
+		cfg<"user">: @@(@http_context, "$session/idp/user")
+		cfg<"elements">: ""
+		cfg<"db*">: @@(@http_context, "&session/idp/database")
+		cfg<"own_db">: @false
+		return cfg
+	}
+}

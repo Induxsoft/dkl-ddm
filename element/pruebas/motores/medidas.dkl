@@ -1,0 +1,29 @@
+#include "dkli.dkh"
+#!
+program "medidas-sql"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../../src/element.loader.dkh"
+	#include "../../../src/element.expr.dkh"
+	#include "../../../src/element.query.dkh"
+	#include "../../../src/element.engine.dkh"
+	// medida de prueba por el traductor de expresiones (sin base)
+	new env {}
+	env<"eng">: "MY_SQL"
+	env<"pc">: 0
+	ref map = from.json('{"cantidad":{"col":"t0.cantidad","type":"decimal"},"importe":{"col":"t0.importe","type":"decimal"},"venta.fecha":{"col":"t1.fecha","type":"datetime"},"estado":{"col":"t0.estado","type":"int"}}')
+	ref qp = record.create()
+	ref xs = split("cantidad > 0 and importe >= 0|round(cantidad * importe, 2)|if(estado == 1, importe, 0)|ifnull(importe, 0) + abs(cantidad)|datediff(today(), venta.fecha)|year(venta.fecha) * 100 + month(venta.fecha)|isnull(venta.fecha)|if(estado == 2, round(ifnull(importe,0),2), abs(round(cantidad)))", "|")
+	ref es = split("MY_SQL,POSTGRE_SQL,SQL_SERVER,FB_SQL", ",")
+	for k = 0; k < list.count(es)
+	{
+		env<"eng">: list.str(es, k)
+		env<"pc">: 0
+		for i = 0; i < list.count(xs)
+		{
+			do print(list.str(es, k) + " | " + list.str(xs, i) + " => " + elem.__sqlx(env, map, qp, list.str(xs, i)))
+		}
+	}
+}

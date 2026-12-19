@@ -1,0 +1,26 @@
+#include "dkli.dkh"
+#!
+/*
+	api.dkl — app DKL independiente que expone elementos por REST (ejemplo, prototipo 2026-12-17)
+	routes.map del sitio:
+		/api/{element}          > /api.dkl
+		/api/{element}/{id}     > /api.dkl
+		/api/{element}/{id}/{op} > /api.dkl
+	El sitio necesita en su carpeta: ddm-element/ (copia de src/), modelo/ (el .ddm con ddm.dkh, element.dkh e
+	induxsoft.abstracts.ddm junto a él) y la conexión "lab@ddmelem" en connections.xml de la raíz de Devkron.
+*/
+program "api-elementos"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "ddm-element/ddm-element.dkh"
+	// los procesos de negocio que nombran los ganchos del modelo se incluyen aquí
+	#include "procesos.dkl"
+
+	raiz = @@(@http_context, "$request/headers/document_root")
+	ref cfg = elem.config("lab@ddmelem", raiz + "/modelo/ventas.ddm", raiz + "/cache")
+	cfg<"elements">: "Factura,NotaCredito,Cliente,Producto"
+	do elem.api.handle(cfg)
+	do elem.close(cfg)
+}

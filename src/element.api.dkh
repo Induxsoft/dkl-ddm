@@ -1,0 +1,198 @@
+#!
+/*
+	element.api.dkh — endpoint REST automático (CRUD-L) para elementos (prototipo 2026-12-17)
+	Requiere: functions.dkh, serialize.dkh, dbr.dkh, element.loader/expr/query/engine.dkh y element.sample.dkh.
+
+	Rutas (con routes.map apuntando las tres formas al mismo programa; ver ../README.md):
+		GET    /<prefijo>/<elemento>                  list   (?filter=<json>&order=<json>&page=&size=&fields=a,b  o  ?f.campo=valor&sort=-campo)
+		GET    /<prefijo>/<elemento>/blank            blank
+		GET    /<prefijo>/<elemento>/sample           viewmodel de ejemplo (Websencia 2, modo diseño)
+		GET    /<prefijo>/<elemento>/key?campo=valor  read por clave declarada
+		GET    /<prefijo>/<elemento>/<id>             read
+		POST   /<prefijo>/<elemento>                  create
+		PUT    /<prefijo>/<elemento>                  save (por clave)
+		PUT    /<prefijo>/<elemento>/<id>             update (requiere sys_recver)
+		DELETE /<prefijo>/<elemento>/<id>             delete
+		POST   /<prefijo>/<elemento>/<id>/<op>        operación propia (id "-" para una operación sin documento, p. ej. nowrite)
+	Parámetros de ruta esperados en request/get: element, id, op.
+	Respuesta: el sobre de elem.run con el código HTTP de elem.http_status.
+*/
+module "Endpoint REST de elementos:"
+{
+	elem.api.__get::name
+	{
+		return @@(@http_context, "$request/get/" + name)
+	}
+
+	elem.api.__json::&o, status
+	{
+		@http_context<"response/headers/content-type">: "application/json;charset=utf-8"
+		@http_context<"response/http_status">: str(status)
+		@http_context<"response/headers/status">: str(status)
+		@http_context<"response/output">: "text"
+		@http_context<"response/text">: to.json(o)
+	}
+
+	elem.api.__error::code, msg
+	{
+		new res {}
+		res<"ok">: 0
+		new er {}
+		er<"code">: code
+		er<"message">: msg
+		res<"error*">: er
+		res<"warnings*">: list.create()
+		return res
+	}
+
+	// Parámetros de list desde la cadena de consulta
+	elem.api.__listparams::&get
+	{
+		new p {}
+		if @@(get, "$filter") != "" { p<"filter*">: from.json(@@(get, "$filter")) }
+		else
+		{
+			ref fl = list.create()
+			ref ks = list.create_from_fields(get)
+			for i = 0; i < list.count(ks)
+			{
+				k = list.str(ks, i)
+				if elem.__starts(k, "f.")
+				{
+					new f {}
+					f<"field">: substring(k, 2, length(k) - 2)
+					f<"op">: "="
+					f<"value">: @@(get, "$" + k)
+					do list.add(fl, f)
+				}
+			}
+			p<"filter*">: fl
+		}
+		if @@(get, "$order") != "" { p<"order*">: from.json(@@(get, "$order")) }
+		else
+		{
+			if @@(get, "$sort") != ""
+			{
+				ref ol = list.create()
+				ref sl = elem.__words(@@(get, "$sort"))
+				for i = 0; i < list.count(sl)
+				{
+					s = list.str(sl, i)
+					new o {}
+					if elem.__starts(s, "-")
+					{
+						o<"field">: substring(s, 1, length(s) - 1)
+						o<"dir">: "desc"
+					}
+					else
+					{
+						o<"field">: s
+						o<"dir">: "asc"
+					}
+					do list.add(ol, o)
+				}
+				p<"order*">: ol
+			}
+		}
+		if @@(get, "$page") != "" { p<"page">: val(@@(get, "$page")) }
+		if @@(get, "$size") != "" { p<"size">: val(@@(get, "$size")) }
+		if @@(get, "$fields") != "" { p<"fields*">: elem.__words(@@(get, "$fields")) }
+		return p
+	}
+
+	// Atiende la petición actual. cfg: el de elem.config, más "elements" (lista permitida, "" = todas)
+	elem.api.handle::&cfg
+	{
+		ref get = @@(@http_context, "&request/get")
+		if isnull(get) { ref get = record.create() }
+		metodo = toupper(@@(@http_context, "$request/headers/REQUEST_METHOD"))
+		ename = elem.api.__get("element")
+		id = elem.api.__get("id")
+		op = elem.api.__get("op")
+		permitidos = @@(cfg, "$elements")
+		if permitidos != "" && not(isanyword(tolower(ename), tolower(permitidos)))
+		{
+			do elem.api.__json(elem.api.__error(201, "El elemento '" + ename + "' no está expuesto"), 404)
+			return 0
+		}
+		body = @@(@http_context, "$request/POST_STRING")
+		ref input = record.create()
+		if trim(body) != "" { ref input = from.json(body) }
+		ref params = record.create()
+		operacion = ""
+		if metodo == "GET"
+		{
+			if id == "" { operacion = "list" }
+			if id == "blank" { operacion = "blank" }
+			if id == "sample"
+			{
+				ref S = elem.model(cfg)
+				new res {}
+				res<"ok">: 1
+				res<"data*">: elem.sample_viewmodel(S, @@(elem.element(S, ename), "$name"))
+				res<"warnings*">: list.create()
+				do elem.api.__json(res, 200)
+				return 1
+			}
+			if id == "key"
+			{
+				operacion = "read"
+				ref key = record.create()
+				ref ks = list.create_from_fields(get)
+				for i = 0; i < list.count(ks)
+				{
+					k = list.str(ks, i)
+					if not(isanyword(k, "element,id,op")) { key<k>: @@(get, "$" + k) }
+				}
+				params<"key*">: key
+			}
+			if operacion == ""
+			{
+				operacion = "read"
+				params<"id">: val(id)
+			}
+			if operacion == "list" { ref params = elem.api.__listparams(get) }
+		}
+		if metodo == "POST"
+		{
+			if id == "" { operacion = "create" }
+			else
+			{
+				operacion = op
+				if id != "-" { params<"id">: val(id) }
+				if op == "" { operacion = "create" }
+			}
+		}
+		if metodo == "PUT"
+		{
+			if id == "" { operacion = "save" }
+			else
+			{
+				operacion = "update"
+				params<"id">: val(id)
+			}
+		}
+		if metodo == "DELETE"
+		{
+			operacion = "delete"
+			params<"id">: val(id)
+		}
+		if operacion == ""
+		{
+			do elem.api.__json(elem.api.__error(202, "Método " + metodo + " no admitido"), 405)
+			return 0
+		}
+		// nombre canónico del elemento (la ruta puede llegar en minúsculas)
+		ename = @@(elem.element(elem.model(cfg), ename), "$name")
+		ref res = elem.run(cfg, ename, operacion, params, input)
+		do elem.api.__json(res, elem.http_status(res))
+		return 1
+		exception
+		{
+			m = last_error()
+			do pop_exception()
+			do elem.api.__json(elem.api.__error(elem.__errcode(m), elem.__errmsg(m)), 500)
+			return 0
+		}
+	}
+}

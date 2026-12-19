@@ -1,0 +1,25 @@
+#include "dkli.dkh"
+#!
+/*
+	concurrencia.dkl — crea N cotizaciones seguidas (para correr varias copias a la vez y revisar folios)
+	/opt/devkron2/dkl <ruta>/pruebas/concurrencia.dkl db=lab@ddmelem model=ventas.ddm n=10 -hide-log
+*/
+program "concurrencia-folio"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/ddm-element.dkh"
+	ref args = commandline("=")
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	n = val(@@(args, "$n"))
+	ok = 0
+	for i = 0; i < n
+	{
+		ref r = elem.run(cfg, "Cotizacion", "create", @null, from.json('{"serie":"K","importe":1,"cliente":{"codigo":"C1"}}'))
+		if @@(r, "#ok") { ok = ok + 1 }
+		else { do print("error: " + to.json(@@(r, "&error"))) }
+	}
+	do elem.close(cfg)
+	do print("creadas " + str(ok) + " de " + str(n))
+}

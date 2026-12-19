@@ -75,11 +75,13 @@ module "Ingeniería inversa de DDM (SQL Server, PostgreSQL, Firebird):"
     // Tipo de Firebird (RDB$FIELD_TYPE, RDB$FIELD_SUB_TYPE) a un nombre de tipo SQL
     dbm.rev.fbtype::ftype, fsub, nscale
     {
-        if ftype == 7 || ftype == 8 || ftype == 16
+        // 26: INT128 (Firebird 4 guarda así NUMERIC/DECIMAL de más de 18 dígitos)
+        if ftype == 7 || ftype == 8 || ftype == 16 || ftype == 26
         {
             if fsub == 1 || fsub == 2 || nscale > 0 { return "decimal" }
             if ftype == 7 { return "smallint" }
             if ftype == 8 { return "integer" }
+            if ftype == 26 { return "int128" }
             return "bigint"
         }
         if ftype == 10 { return "real" }
@@ -351,12 +353,24 @@ module "Ingeniería inversa de DDM (SQL Server, PostgreSQL, Firebird):"
                 if ctype == "decimal" { ctype = ctype + "(" + str(@@(col, "#precision")) + "," + str(@@(col, "#scale")) + ")" }
                 else if @@(col, "#size") > 0 { ctype = ctype + "(" + str(@@(col, "#size")) + ")" }
                 fk = ""
-                if @@(col, "$reference") != "" { fk = ' ref:"' + @@(col, "$reference") + '" ["' + @@(col, "$keyfield") + '"]' }
+                note = ""
+                if @@(col, "$reference") != ""
+                {
+                    // DDM admite «tipo ref:"t" ["k"]» solo con tipos sin tamaño; con tamaño se deja «ref:"t"» (el tipo y
+                    // la llave se deducen de la tabla referida) y lo leído va en un comentario.
+                    if findstr(ctype, "(") < 0 { fk = ' ref:"' + @@(col, "$reference") + '" ["' + @@(col, "$keyfield") + '"]' }
+                    else
+                    {
+                        note = ' // ' + ctype + ' ["' + @@(col, "$keyfield") + '"]'
+                        ctype = ""
+                        fk = 'ref:"' + @@(col, "$reference") + '"'
+                    }
+                }
                 key = ifstr(@@(col, "#isKey"), " key", "")
                 unique = ifstr(@@(col, "#isUnique"), " unique", "")
                 required = ifstr(@@(col, "#isRequired"), " required", "")
                 autoincrement = ifstr(@@(col, "#isAutoIncrement"), " autoincrement", "")
-                column_template = '\t\t@"#<name>" #<ctype>#<fk>#<key>#<unique>#<required>#<autoincrement>'
+                column_template = '\t\t@"#<name>" #<ctype>#<fk>#<key>#<unique>#<required>#<autoincrement>#<note>'
                 do text.say(tbuffer, ftext(column_template))
             }
             ref idxs = @@(table, "&indexes")
@@ -438,16 +452,41 @@ module "Ingeniería inversa de DDM (SQL Server, PostgreSQL, Firebird):"
         do rise_error(1, "dbm: consulta '" + what + "' sin versión para el motor " + eng)
     }
 
+    // SQL Server: todo VARCHAR(n) con n > 8000 (memo, mmemo, string grande) se ejecuta como VARCHAR(MAX).
+    dbm.rev.msvarchar::sql
+    {
+        out = ""
+        rest = sql
+        p = findstr(rest, "VARCHAR(")
+        while p >= 0
+        {
+            out = out + substring(rest, 0, p + 8)
+            rest = substring(rest, p + 8, length(rest) - p - 8)
+            q = findstr(rest, ")")
+            if q > 0
+            {
+                num = substring(rest, 0, q)
+                if tolower(num) != "max"
+                {
+                    if val(num) > 8000 { num = "MAX" }
+                }
+                out = out + num
+                rest = substring(rest, q, length(rest) - q)
+            }
+            p = findstr(rest, "VARCHAR(")
+        }
+        return out + rest
+    }
+
     // Ajuste del DDL generado antes de ejecutarlo (install-model).
-    // SQL_SERVER: ddm.sqlserver.dkl genera memo/mmemo como VARCHAR(65535)/VARCHAR(16777215), que SQL Server rechaza
-    //   (máximo 8000); dbgen no se cambia (su salida es la de referencia) y aquí se ejecutan como VARCHAR(MAX).
+    // SQL_SERVER: ddm.sqlserver.dkl genera memo/mmemo como VARCHAR(65535)/VARCHAR(16777215) y string(n) como VARCHAR(n),
+    //   que SQL Server rechaza si n > 8000; dbgen no se cambia (su salida es la de referencia) y aquí se ejecutan como VARCHAR(MAX).
     // FB_SQL: Firebird no acepta el ';' final en un comando.
     dbm.rev.ddl::eng, sql
     {
         if eng == "SQL_SERVER"
         {
-            sql = replace(sql, "VARCHAR(65535)", "VARCHAR(MAX)")
-            sql = replace(sql, "VARCHAR(16777215)", "VARCHAR(MAX)")
+            sql = dbm.rev.msvarchar(sql)
         }
         if eng == "FB_SQL"
         {

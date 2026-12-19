@@ -1,0 +1,211 @@
+// element.dkh — dialecto DDM extendido (element / document), prototipo 2026-12-17
+// Fuente de verdad de la sintaxis: ../ESPEC.md. Se incluye en un .ddm después de ddm.dkh:
+//   #include "ddm.dkh"
+//   #include "element.dkh"
+// Cada construcción produce un nodo XML que el cargador (elem.loader.dkh) convierte a la forma canónica.
+
+// --- Declaración (element y su sinónimo provisional document) ---
+#def element(name) "element"
+#pattern element "element '@name'"
+#pattern element "element '@name' of '@entity'"
+#pattern element "element '@name' : '@parents'"
+#pattern element "element '@name' of '@entity' : '@parents'"
+#pattern element "document '@name'"
+#pattern element "document '@name' of '@entity'"
+#pattern element "document '@name' : '@parents'"
+#pattern element "document '@name' of '@entity' : '@parents'"
+
+#def abstractElement(name) "element" (abstract="1")
+#pattern abstractElement "abstract element '@name'"
+#pattern abstractElement "abstract element '@name' of '@entity'"
+#pattern abstractElement "abstract element '@name' : '@parents'"
+#pattern abstractElement "abstract element '@name' of '@entity' : '@parents'"
+#pattern abstractElement "abstract document '@name'"
+#pattern abstractElement "abstract document '@name' of '@entity'"
+#pattern abstractElement "abstract document '@name' : '@parents'"
+#pattern abstractElement "abstract document '@name' of '@entity' : '@parents'"
+
+// --- Miembros: alias y referencias como objetos ---
+#def member(name) "member"
+#pattern member "@'@name' as '@alias'"
+#pattern member "@'@name' as '@alias' : '@fields'"
+#pattern member "@'@name' : '@fields'"
+
+// --- Clave declarada (en el elemento, en una colección o en el bloque de una referencia) ---
+#def key(fields) "key"
+#pattern key "key '@fields'"
+
+// --- Partes y colecciones ---
+#def collection(name) "collection"
+#pattern collection "collection '@name' : '@entity'"
+#pattern collection "collection '@name' : '@entity' by @'@link'"
+
+#def part(name) "part"
+#pattern part "part @'@name' as '@alias'"
+#pattern part "part @'@name' as '@alias' : '@fields'"
+#pattern part "part @'@name'"
+
+// --- Otros miembros ---
+#def input(name) "input"
+#pattern input "input '@name' '$type'"
+
+#def protected(fields) "protected"
+#pattern protected "protected '@fields'"
+
+#def fixed(name) "fixed"
+#pattern fixed "fixed '@name' = '#value'"
+#pattern fixed "fixed '@name' = '@value'"
+
+#def deletion(mode) "deletion"
+#pattern deletion "delete '$mode'"
+
+// --- Operaciones ---
+#def operation(name) "operation"
+#pattern operation "operation '@name'"
+#pattern operation "operation '@name' '$mode'"
+#pattern operation "operation '@name' action '@action'"
+#pattern operation "operation '@name' action '@action' '$mode'"
+#pattern operation "operation '@name' when '@field' in ('&states')"
+#pattern operation "operation '@name' when '@field' in ('&states') '$mode'"
+#pattern operation "operation '@name' action '@action' when '@field' in ('&states')"
+#pattern operation "operation '@name' action '@action' when '@field' in ('&states') '$mode'"
+
+#def scope(value) "scope"
+#pattern scope "scope '$value'"
+
+#def newer(field) "newer"
+#pattern newer "newer '@field'"
+
+// --- Ganchos ---
+#def hookPre (function) "hook" (phase="pre")
+#pattern hookPre "pre do '$function'"
+#def hookInit (function) "hook" (phase="init")
+#pattern hookInit "init do '$function'"
+#def hookPos (function) "hook" (phase="pos")
+#pattern hookPos "pos do '$function'"
+#def hookExt (function) "hook" (phase="ext")
+#pattern hookExt "ext do '$function'"
+
+// --- Cálculos declarados (aclaración de Emmanuel, 2026-12-17 03:42) ---
+// La parte derecha es siempre una expresión del mini lenguaje de ESPEC.md §Expresiones (cadenas con comillas simples).
+#def compute(name) "compute"
+#pattern compute "compute '@name' = '@expr'"
+#pattern compute "compute '@name' = '#expr'"
+
+#def virtualField(name) "virtual"
+#pattern virtualField "virtual '@name' '$type' = '@expr'"
+
+// Asignación declarada dentro de una operación (cambio de estado sin ganchos)
+#def assign(name) "set"
+#pattern assign "set '@name' = '@expr'"
+#pattern assign "set '@name' = '#expr'"
+
+// --- Folio declarado (decisión del coordinador, 2026-12-17 04:05) ---
+// Consecutivo asignado en create dentro de la transacción (con bloqueo), con prefijo y relleno opcionales.
+#def folio(name) "folio"
+#pattern folio "folio '@name'"
+#pattern folio "folio '@name' by '@group'"
+#pattern folio "folio '@name' prefix '@prefix' digits '#digits'"
+#pattern folio "folio '@name' prefix '@prefix' digits '#digits' by '@group'"
+
+// --- Validaciones declaradas dentro de una operación ---
+#def require(fields) "require"
+#pattern require "require '@fields'"
+#pattern require "require '@fields' message '@message'"
+
+#def check(expr) "check"
+#pattern check "check '@expr' message '@message'"
+
+// --- Interfaz declarativa (tarea 20261217-0430) ---
+// Valor predeterminado desde una referencia: se aplica en servidor si el campo llega vacío, y en el cliente
+// (element.client.js) al elegir la referencia. La fuente es «referencia.campo» (el campo debe estar declarado).
+#def defaultValue(name) "default"
+#pattern defaultValue "default '@name' = '@source'"
+
+// Total de la lista: el endpoint list lo devuelve en «summary», calculado sobre todo el filtro (no solo la página)
+#def summary(name) "summary"
+#pattern summary "summary '@name' = '@expr'"
+#pattern summary "summary '@name' = '@expr' by '@by'"
+
+// Orden por omisión de list (si la petición no trae order): "-campo" = descendente; varios separados por coma
+#def orderDefault(fields) "order"
+#pattern orderDefault "order '@fields'"
+
+// Confirmación declarada de una operación (la pide el cliente antes de enviarla)
+#def confirm(message) "confirm"
+#pattern confirm "confirm '@message'"
+
+// --- Informe declarativo (aprobado el 2026-12-19 01:11; ESPEC §11.5) ---
+// Dentro del elemento: agrupa y agrega sobre el mismo filtro de list (capa de consultas element.query.dkh).
+// La pantalla (filtros, tabla, totales, impresión y CSV) la da el enlace con ?_view=informe-<nombre>.
+#def report(name) "report"
+#pattern report "report '@name'"
+#pattern report "report '@name' title '@title'"
+
+#def reportGroup(by) "group"
+#pattern reportGroup "group '@by'"
+#pattern reportGroup "group '@by' title '@title'"
+// Agrupar por periodo de una fecha (segunda vuelta, ESPEC §11.6): day, week, month o year, con etiqueta legible
+#def reportGroupDay(by) "group" (period="day")
+#pattern reportGroupDay "group '@by' by day"
+#pattern reportGroupDay "group '@by' by day title '@title'"
+#def reportGroupWeek(by) "group" (period="week")
+#pattern reportGroupWeek "group '@by' by week"
+#pattern reportGroupWeek "group '@by' by week title '@title'"
+#def reportGroupMonth(by) "group" (period="month")
+#pattern reportGroupMonth "group '@by' by month"
+#pattern reportGroupMonth "group '@by' by month title '@title'"
+#def reportGroupYear(by) "group" (period="year")
+#pattern reportGroupYear "group '@by' by year"
+#pattern reportGroupYear "group '@by' by year title '@title'"
+// Orden del informe por medida o por grupo ("-total" = descendente) y límite de renglones («los 10 mejores»)
+#def reportLimit(n) "limit"
+#pattern reportLimit "limit '#n'"
+
+#def measure(name) "measure"
+#pattern measure "measure '@name' = '@expr'"
+#pattern measure "measure '@name' = '@expr' title '@title'"
+
+#def reportWhere(field) "where"
+#pattern reportWhere "where '@field' = '#value'"
+#pattern reportWhere "where '@field' = '@value'"
+#pattern reportWhere "where '@field' in ('&states')"
+// Condición fija escrita como expresión (mismo lenguaje que las medidas): "ifnull(venta.statusfinanciero, 0) != 3"
+#def reportWhereExpr(expr) "where"
+#pattern reportWhereExpr "where '@expr'"
+
+#def reportFilter(field) "filter"
+#pattern reportFilter "filter '@field'"
+#pattern reportFilter "filter '@field' title '@title'"
+#def reportRange(field) "filter" (mode="range")
+#pattern reportRange "filter '@field' range"
+#pattern reportRange "filter '@field' range title '@title'"
+// Periodo por omisión del rango: "today", "week", "month" (mes en curso), "year" (año en curso) o "last 30 days"
+#pattern reportRange "filter '@field' range default '@period'"
+#pattern reportRange "filter '@field' range default '@period' title '@title'"
+
+// --- Tablero declarado (segunda vuelta, ESPEC §11.7): indicadores, gráficas y tablas sobre los report del elemento ---
+// Pantalla: ?_view=tablero-<nombre>; los filtros son los de sus informes (los mismos controles y valores).
+#def dashboard(name) "dashboard"
+#pattern dashboard "dashboard '@name'"
+#pattern dashboard "dashboard '@name' title '@title'"
+// Indicador: una medida de un informe (su total); con compare, contra el periodo anterior del rango
+#def dashKpi(report) "kpi"
+#pattern dashKpi "kpi '@report' measure '@measure'"
+#pattern dashKpi "kpi '@report' measure '@measure' title '@title'"
+#def dashKpiCmp(report) "kpi" (compare="previous")
+#pattern dashKpiCmp "kpi '@report' measure '@measure' compare"
+#pattern dashKpiCmp "kpi '@report' measure '@measure' compare title '@title'"
+// Gráfica de barras (bar) o líneas (line) de un informe: por su group (una serie por medida, o solo measure)
+#def dashChart(report) "chart"
+#pattern dashChart "chart '@report' type '@type'"
+#pattern dashChart "chart '@report' type '@type' title '@title'"
+#pattern dashChart "chart '@report' measure '@measure' type '@type'"
+#pattern dashChart "chart '@report' measure '@measure' type '@type' title '@title'"
+// Nota visible en la pantalla del informe o del tablero («De dónde salen los datos», en lenguaje de negocio)
+#def reportNote(text) "note"
+#pattern reportNote "note '@text'"
+// Tabla de un informe (con su order y limit: «los 10 mejores»)
+#def dashTable(report) "table"
+#pattern dashTable "table '@report'"
+#pattern dashTable "table '@report' title '@title'"

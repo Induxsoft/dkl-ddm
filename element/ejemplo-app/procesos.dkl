@@ -1,0 +1,6 @@
+#!
+// Procesos de negocio que nombran los ganchos del modelo (solo lógica de negocio real).
+prueba.avisar::&ctx
+{
+	return 1
+}

@@ -1,0 +1,29 @@
+#include "dkli.dkh"
+#!
+program "humo"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+
+	prueba.avisar::&ctx
+	{
+		return 1
+	}
+
+	ref args = commandline("=")
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	paso::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		do print(el + "." + op + " -> " + to.json(res))
+		return res
+	}
+	ref r = paso(cfg, "Producto", "create", "{}", '{"codigo":"P1","descripcion":"Caja","precio":10.5}')
+	ref r = paso(cfg, "Producto", "read", '{"key":{"codigo":"P1"}}', "{}")
+	do elem.close(cfg)
+}

@@ -1,0 +1,361 @@
+#!
+/*
+	element.js.dkh — generador de clases JavaScript (módulo ES) a partir de la forma canónica
+	(prototipo 2026-12-17, ESPEC §14).
+	Requiere: functions.dkh, serialize.dkh, element.loader.dkh, element.expr.dkh (elem.x.tokens).
+
+		js = elem.js_class(E)      // una clase: export class Factura { … } (necesita el prólogo de elem.js_runtime)
+		js = elem.js_module(S)     // prólogo + una clase por elemento no abstracto
+
+	La clase trae: static schema (forma resumida), constructor(data), static blank(), static from(json),
+	toJSON() (fechas en ISO, bool 0/1), canDo(op) (compuerta when), protectedFields y recalc()
+	(compute de filas, luego raíz, luego virtuales; mismo orden que el motor).
+	Se traducen las expresiones sin next(), now() ni today(); las demás quedan en schema.untranslated.
+*/
+module "Generador de clases JS de elementos:"
+{
+	elem.js.__q::s
+	{
+		return "'" + replace(replace(s, "\\", "\\\\"), "'", "\\'") + "'"
+	}
+
+	// Traduce el código de una expresión (compute/virtual) a una expresión JS sobre la fila `r`.
+	// Devuelve "" si no se puede traducir.
+	elem.js.__expr::&code
+	{
+		k = @@(code, "$kind")
+		if k == "str" { return elem.js.__q(@@(code, "$value")) }
+		if k == "strfield" { return "r[" + elem.js.__q(@@(code, "$value")) + "]" }
+		if @@(code, "#uses_db") { return "" }
+		ref tk = elem.x.tokens(@@(code, "$source"))
+		n = list.count(tk)
+		out = ""
+		ok = @true
+		i = 0
+		while i < n
+		{
+			ref t = list.obj(tk, i)
+			tt = @@(t, "$t")
+			tv = @@(t, "$v")
+			if tt == "num" { out = out + tv }
+			if tt == "str" { out = out + elem.js.__q(tv) }
+			if tt == "(" || tt == ")" { out = out + tv }
+			if tt == "," { out = out + ", " }
+			if tt == "op"
+			{
+				op = tv
+				if op == "=" { op = "==" }
+				if op == "<>" { op = "!=" }
+				out = out + " " + op + " "
+			}
+			if tt == "id"
+			{
+				lv = tolower(tv)
+				nt = ""
+				if i + 1 < n { nt = @@(list.obj(tk, i + 1), "$t") }
+				if lv == "and" { out = out + " && " }
+				if lv == "or" { out = out + " || " }
+				if not(isanyword(lv, "and,or"))
+				{
+					if nt == "("
+					{
+						if isanyword(lv, "sum,min,max,avg,count")
+						{
+							ref pp = split(@@(list.obj(tk, i + 2), "$v"), ".")
+							cf = ""
+							if list.count(pp) > 1 { cf = list.str(pp, 1) }
+							out = out + "_agg(r[" + elem.js.__q(list.str(pp, 0)) + "], " + elem.js.__q(cf) + ", " + elem.js.__q(lv) + ")"
+							i = i + 3
+						}
+						if lv == "ifnull"
+						{
+							out = out + "_ifnull(r[" + elem.js.__q(@@(list.obj(tk, i + 2), "$v")) + "], "
+							i = i + 3
+						}
+						if isanyword(lv, "next,now,today,hours,days") { ok = @false }
+						if lv == "round" { out = out + "_round" }
+						if lv == "abs" { out = out + "Math.abs" }
+						if lv == "if" { out = out + "_if" }
+						if lv == "not" { out = out + "_not" }
+					}
+					else
+					{
+						out = out + "_v(r[" + elem.js.__q(tv) + "])"
+					}
+				}
+			}
+			i = i + 1
+		}
+		if not(ok) { return "" }
+		return "_n(" + out + ")"
+	}
+
+	// Forma resumida de una estructura (elemento, referencia, parte o colección)
+	elem.js.__schema::&st, &untr, path
+	{
+		new s {}
+		s<"entity">: @@(st, "$entity")
+		ref fields = record.create()
+		ref prot = list.create()
+		ref fs = @@(st, "&fields")
+		ref fk = list.create_from_fields(fs)
+		for i = 0; i < list.count(fk)
+		{
+			fn = list.str(fk, i)
+			ref f = @@(fs, "&" + fn)
+			new d {}
+			d<"type">: @@(f, "$type")
+			if @@(f, "#size") > 0 { d<"size">: @@(f, "#size") }
+			if @@(f, "$type") == "decimal" { d<"scale">: @@(f, "#scale") }
+			d<"required">: @@(f, "#required")
+			d<"protected">: @@(f, "#protected")
+			if elem.__has(f, "computed") { d<"computed">: 1 }
+			fields<fn + "*">: d
+			if @@(f, "#protected") { do list.addstr(prot, fn) }
+		}
+		s<"fields*">: fields
+		s<"protected*">: prot
+		ref ks = @@(st, "&keys")
+		if isnull(ks) { ref ks = list.create() }
+		s<"keys*">: ks
+		ref fx = record.create()
+		if elem.__has(st, "fixed")
+		{
+			ref fxs = @@(st, "&fixed")
+			ref fxk = list.create_from_fields(fxs)
+			for i = 0; i < list.count(fxk)
+			{
+				do elem.__cp(@@(fxs, "&" + list.str(fxk, i)), "value", fx, list.str(fxk, i))
+			}
+		}
+		s<"fixed*">: fx
+		ref vir = record.create()
+		ref vs = @@(st, "&virtuals")
+		ref vk = list.create_from_fields(vs)
+		for i = 0; i < list.count(vk)
+		{
+			ref v = @@(vs, "&" + list.str(vk, i))
+			new vd {}
+			vd<"type">: @@(v, "$type")
+			vd<"expr">: @@(v, "$expr")
+			vir<list.str(vk, i) + "*">: vd
+			if elem.js.__expr(@@(v, "&code")) == "" { do list.addstr(untr, path + list.str(vk, i)) }
+		}
+		s<"virtuals*">: vir
+		ref cmp = record.create()
+		ref co = @@(st, "&computes")
+		ref cok = list.create_from_fields(co)
+		for i = 0; i < list.count(cok)
+		{
+			ref c = @@(co, "&" + list.str(cok, i))
+			cmp<list.str(cok, i)>: @@(c, "$expr")
+			if elem.js.__expr(@@(c, "&code")) == "" { do list.addstr(untr, path + list.str(cok, i)) }
+		}
+		s<"computes*">: cmp
+		ref subs = list.of("refs", "parts", "collections")
+		for j = 0; j < list.count(subs)
+		{
+			sk = list.str(subs, j)
+			ref out = record.create()
+			ref ss = @@(st, "&" + sk)
+			ref sn = list.create_from_fields(ss)
+			for i = 0; i < list.count(sn)
+			{
+				nm = list.str(sn, i)
+				out<nm + "*">: elem.js.__schema(@@(ss, "&" + nm), untr, path + nm + ".")
+			}
+			s<sk + "*">: out
+		}
+		return s
+	}
+
+	// Descriptor de cálculo en JS: {computes:[[campo, r => …]], virtuals:[…], collections:{…}}
+	elem.js.__calc::&st
+	{
+		c = "{computes: ["
+		ref co = @@(st, "&computes")
+		ref cok = list.create_from_fields(co)
+		sep = ""
+		for i = 0; i < list.count(cok)
+		{
+			x = elem.js.__expr(@@(co, "&" + list.str(cok, i) + "/code"))
+			if x != ""
+			{
+				c = c + sep + "[" + elem.js.__q(list.str(cok, i)) + ", (r) => " + x + "]"
+				sep = ", "
+			}
+		}
+		c = c + "], virtuals: ["
+		ref vs = @@(st, "&virtuals")
+		ref vk = list.create_from_fields(vs)
+		sep = ""
+		for i = 0; i < list.count(vk)
+		{
+			x = elem.js.__expr(@@(vs, "&" + list.str(vk, i) + "/code"))
+			if x != ""
+			{
+				c = c + sep + "[" + elem.js.__q(list.str(vk, i)) + ", (r) => " + x + "]"
+				sep = ", "
+			}
+		}
+		c = c + "], collections: {"
+		ref cs = @@(st, "&collections")
+		ref ck = list.create_from_fields(cs)
+		sep = ""
+		for i = 0; i < list.count(ck)
+		{
+			c = c + sep + elem.js.__q(list.str(ck, i)) + ": " + elem.js.__calc(@@(cs, "&" + list.str(ck, i)))
+			sep = ", "
+		}
+		c = c + "}}"
+		return c
+	}
+
+	// Prólogo común del módulo (funciones auxiliares)
+	elem.js_runtime::
+	{
+		ref L = list.create()
+		do list.addstr(L, "// Generado por element.js.dkh (ddm-element) a partir de la forma canónica. No editar a mano.")
+		do list.addstr(L, "const _v = (v) => (v === null || v === undefined || v === '') ? 0 : (typeof v === 'boolean' ? (v ? 1 : 0) : ((typeof v === 'string' && v.trim() !== '' && !isNaN(v)) ? Number(v) : v));")
+		do list.addstr(L, "const _n = (v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v);")
+		do list.addstr(L, "const _fix = (x) => Math.round(x * 1e10) / 1e10;")
+		do list.addstr(L, "const _round = (x, d) => { const f = Math.pow(10, d); const y = _fix(x * f); return x < 0 ? -Math.trunc(-y + 0.5) / f : Math.trunc(y + 0.5) / f; };")
+		do list.addstr(L, "const _agg = (rows, f, fn) => {")
+		do list.addstr(L, "  rows = Array.isArray(rows) ? rows : [];")
+		do list.addstr(L, "  if (fn === 'count') return rows.length;")
+		do list.addstr(L, "  let acc = 0;")
+		do list.addstr(L, "  rows.forEach((r, i) => {")
+		do list.addstr(L, "    const x = _v(r ? r[f] : 0);")
+		do list.addstr(L, "    if (i === 0 && (fn === 'min' || fn === 'max')) acc = x;")
+		do list.addstr(L, "    if (fn === 'sum' || fn === 'avg') acc = _fix(acc + x);")
+		do list.addstr(L, "    if (fn === 'min' && x < acc) acc = x;")
+		do list.addstr(L, "    if (fn === 'max' && x > acc) acc = x;")
+		do list.addstr(L, "  });")
+		do list.addstr(L, "  return (fn === 'avg' && rows.length) ? acc / rows.length : acc;")
+		do list.addstr(L, "};")
+		do list.addstr(L, "const _ifnull = (v, d) => (v === null || v === undefined) ? d : _v(v);")
+		do list.addstr(L, "const _if = (c, a, b) => (c ? a : b);")
+		do list.addstr(L, "const _not = (x) => (x ? 0 : 1);")
+		do list.addstr(L, "const _pad = (n) => String(n).padStart(2, '0');")
+		do list.addstr(L, "const _iso = (d, t) => {")
+		do list.addstr(L, "  const D = d.getFullYear() + '-' + _pad(d.getMonth() + 1) + '-' + _pad(d.getDate());")
+		do list.addstr(L, "  const T = _pad(d.getHours()) + ':' + _pad(d.getMinutes()) + ':' + _pad(d.getSeconds());")
+		do list.addstr(L, "  return t === 'date' ? D : (t === 'time' ? T : D + 'T' + T);")
+		do list.addstr(L, "};")
+		do list.addstr(L, "const _copy = (o) => (o === null || o === undefined) ? o : JSON.parse(JSON.stringify(o));")
+		do list.addstr(L, "function _blank(s) {")
+		do list.addstr(L, "  const o = {};")
+		do list.addstr(L, "  for (const k of Object.keys(s.fields)) o[k] = null;")
+		do list.addstr(L, "  for (const [k, v] of Object.entries(s.fixed || {})) o[k] = v;")
+		do list.addstr(L, "  for (const k of Object.keys(s.refs || {})) o[k] = null;")
+		do list.addstr(L, "  for (const k of Object.keys(s.parts || {})) o[k] = null;")
+		do list.addstr(L, "  for (const k of Object.keys(s.collections || {})) o[k] = [];")
+		do list.addstr(L, "  for (const k of Object.keys(s.virtuals || {})) o[k] = null;")
+		do list.addstr(L, "  return o;")
+		do list.addstr(L, "}")
+		do list.addstr(L, "function _plain(row, s) {")
+		do list.addstr(L, "  if (row === null || row === undefined) return null;")
+		do list.addstr(L, "  const o = {};")
+		do list.addstr(L, "  for (const [k, f] of Object.entries(s.fields)) {")
+		do list.addstr(L, "    if (!(k in row)) continue;")
+		do list.addstr(L, "    let v = row[k];")
+		do list.addstr(L, "    if (f.type === 'bool' && v !== null && v !== undefined) v = v ? 1 : 0;")
+		do list.addstr(L, "    if (v instanceof Date) v = _iso(v, f.type);")
+		do list.addstr(L, "    o[k] = v;")
+		do list.addstr(L, "  }")
+		do list.addstr(L, "  for (const [k, v] of Object.entries(s.fixed || {})) o[k] = v;")
+		do list.addstr(L, "  for (const [k, sub] of Object.entries(s.refs || {})) if (k in row) o[k] = (typeof row[k] === 'object') ? _plain(row[k], sub) : row[k];")
+		do list.addstr(L, "  for (const [k, sub] of Object.entries(s.parts || {})) if (k in row) o[k] = _plain(row[k], sub);")
+		do list.addstr(L, "  for (const [k, sub] of Object.entries(s.collections || {})) if (k in row) o[k] = (row[k] || []).map((r) => _plain(r, sub));")
+		do list.addstr(L, "  for (const k of Object.keys(s.virtuals || {})) if (k in row) o[k] = row[k];")
+		do list.addstr(L, "  return o;")
+		do list.addstr(L, "}")
+		do list.addstr(L, "function _computes(row, c) {")
+		do list.addstr(L, "  if (!row) return;")
+		do list.addstr(L, "  for (const [k, sub] of Object.entries(c.collections)) for (const r of (row[k] || [])) _computes(r, sub);")
+		do list.addstr(L, "  for (const [f, fn] of c.computes) row[f] = fn(row);")
+		do list.addstr(L, "}")
+		do list.addstr(L, "function _virtuals(row, c) {")
+		do list.addstr(L, "  if (!row) return;")
+		do list.addstr(L, "  for (const [k, sub] of Object.entries(c.collections)) for (const r of (row[k] || [])) _virtuals(r, sub);")
+		do list.addstr(L, "  for (const [f, fn] of c.virtuals) row[f] = fn(row);")
+		do list.addstr(L, "}")
+		do list.addstr(L, "")
+		return list.join(L, "\n")
+	}
+
+	// Una clase por elemento (requiere el prólogo de elem.js_runtime en el mismo módulo)
+	elem.js_class::&E
+	{
+		name = @@(E, "$name")
+		ref untr = list.create()
+		ref s = elem.js.__schema(E, untr, "")
+		s<"name">: name
+		ref ops = record.create()
+		ref os = @@(E, "&operations")
+		ref ok = list.create_from_fields(os)
+		for i = 0; i < list.count(ok)
+		{
+			ref o = @@(os, "&" + list.str(ok, i))
+			new d {}
+			d<"standard">: @@(o, "#standard")
+			d<"write">: @@(o, "#write")
+			d<"action">: @@(o, "$action")
+			if elem.__has(o, "when")
+			{
+				new w {}
+				w<"field">: @@(o, "$when/field")
+				w<"in*">: @@(o, "&when/in")
+				d<"when*">: w
+			}
+			else { d<"when*">: @null }
+			ops<list.str(ok, i) + "*">: d
+		}
+		s<"operations*">: ops
+		s<"untranslated*">: untr
+		ref L = list.create()
+		do list.addstr(L, "export class " + name + " {")
+		do list.addstr(L, "  static schema = " + to.json(s) + ";")
+		do list.addstr(L, "  static calc = " + elem.js.__calc(E) + ";")
+		do list.addstr(L, "  constructor(data) {")
+		do list.addstr(L, "    Object.assign(this, _blank(" + name + ".schema), _copy(data || {}));")
+		do list.addstr(L, "  }")
+		do list.addstr(L, "  static blank() { return new " + name + "(); }")
+		do list.addstr(L, "  static from(json) { return new " + name + "(typeof json === 'string' ? JSON.parse(json) : json); }")
+		do list.addstr(L, "  static get protectedFields() { return " + name + ".schema.protected.slice(); }")
+		do list.addstr(L, "  get protectedFields() { return " + name + ".protectedFields; }")
+		do list.addstr(L, "  toJSON() { return _plain(this, " + name + ".schema); }")
+		do list.addstr(L, "  canDo(op) {")
+		do list.addstr(L, "    const o = " + name + ".schema.operations[op];")
+		do list.addstr(L, "    if (!o) return false;")
+		do list.addstr(L, "    if (!o.when) return true;")
+		do list.addstr(L, "    const v = this[o.when.field];")
+		do list.addstr(L, "    return o.when.in.some((x) => x == v);")
+		do list.addstr(L, "  }")
+		do list.addstr(L, "  recalc() {")
+		do list.addstr(L, "    _computes(this, " + name + ".calc);")
+		do list.addstr(L, "    _virtuals(this, " + name + ".calc);")
+		do list.addstr(L, "    return this;")
+		do list.addstr(L, "  }")
+		do list.addstr(L, "}")
+		do list.addstr(L, "")
+		return list.join(L, "\n")
+	}
+
+	// Módulo completo: prólogo + una clase por elemento no abstracto
+	elem.js_module::&S
+	{
+		js = elem.js_runtime()
+		ref els = @@(S, "&elements")
+		ref ek = list.create_from_fields(els)
+		for i = 0; i < list.count(ek)
+		{
+			ref E = @@(els, "&" + list.str(ek, i))
+			if not(@@(E, "#abstract"))
+			{
+				js = js + "\n" + elem.js_class(E)
+			}
+		}
+		return js
+	}
+}

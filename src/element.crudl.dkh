@@ -1,0 +1,1076 @@
+#!
+/*
+	element.crudl.dkh — enlace CRUD-L (V12) del motor element (ESPEC §12.5). Genérico: no sabe nada del paquete.
+	Origen: pruebas/ventas2/src/ventas2/_lib/elem.crudl.dk (clon2), movido al motor el 2026-12-17.
+	Requiere: functions.dkh, serialize.dkh, dbr.dkh, ddm-element.dkh y element.v12.dkh (autorización por acción).
+
+	Uso (lo arma element.v12.entry.dkh):
+		@elem_models = "_install/ddm/paquete.ddm, venta/venta.ddm"   // rutas relativas a la carpeta del paquete
+		controller.dk de la entidad:  do elem.crudl.bind("venta")
+
+	Rutas (las de CRUD-L de V12, /!/<paquete>/<entidad>/…):
+		GET  ./                       list   (f.<campo>[__op]=valor; page, size, order=campo[:desc])
+		GET  ./?_view=buscar-<elem>   arreglo de registros para input-key (data-source)
+		GET  ./?_view=lista-<elem>    list de otro elemento (catálogos)
+		GET  ./?_view=client.js       tiempo de ejecución del cliente declarativo + descripción del elemento
+		GET  ./?_view=meta            descripción del elemento para el cliente (JSON)
+		GET  ./?_view=informe-<nombre>[&formato=csv|json]  informe declarado (report) con filtros, totales, impresión y CSV
+		GET  ./<id>/   read           GET ./_new/  blank
+		POST ./_new/   create         POST ./<id>/  update (CRUD-L lo trata como PATCH)
+		POST ./<id>/<operación>/      operación propia (CRUD-L la entrega en _view)
+		DELETE ./<id>/ delete
+	Formularios HTML planos: nombres con puntos (cliente.codigo, renglones.<fila>.cantidad) → objetos y colecciones.
+	Respuesta JSON: {"ok":1,"data":…}; con Accept text/html solo data, y los errores van por rise_error(<HTTP>, …).
+*/
+module "Enlace CRUD-L de elementos:"
+{
+	// Configuración del motor con la conexión que abre CRUD-L (sesión del usuario de V12).
+	// models: rutas relativas a la carpeta del paquete, separadas por comas.
+	elem.crudl.config::models
+	{
+		base = elem.crudl.pack_dir()
+		ref l = split(models, ",")
+		rutas = ""
+		for i = 0; i < list.count(l)
+		{
+			r = trim(list.str(l, i))
+			if r != ""
+			{
+				if rutas != "" { rutas = rutas + "," }
+				rutas = rutas + path.concat(base, r)
+			}
+		}
+		new cfg {}
+		cfg<"qname">: ""
+		cfg<"models">: rutas
+		cfg<"cache">: ""
+		cfg<"engine">: "MY_SQL"
+		cfg<"authorize">: "elem.v12.authorize"
+		cfg<"user">: @@(@http_context, "$session/user/name")
+		cfg<"db*">: @null
+		cfg<"own_db">: @false
+		return cfg
+	}
+
+	// Carpeta del paquete (la del entry-point que atiende la petición)
+	elem.crudl.pack_dir::
+	{
+		return dir.name(field.dstr(@http_context, "request/headers/PATH_TRANSLATED", ""))
+	}
+
+	// Archivo del motor que se sirve al navegador (element.client.js, chart.umd.min.js). Orden: la copia del paquete
+	// en <paquete>/_elem/ (paquetes que aún la traen), @elem_home si está definida, y la extensión instalada con
+	// dkl-ddm en la raíz de Devkron (se busca subiendo desde la carpeta del paquete).
+	elem.crudl.asset::name
+	{
+		d = elem.crudl.pack_dir()
+		f = path.concat(path.concat(d, "_elem"), name)
+		if file.exists(f) { return f }
+		if isset("@elem_home")
+		{
+			f = path.concat(@elem_home, name)
+			if file.exists(f) { return f }
+		}
+		for i = 0; i < 8
+		{
+			f = path.concat(d, name)
+			if file.exists(f) { return f }
+			p = dir.name(d)
+			if p == "" || p == d { i = 8 }
+			d = p
+		}
+		do elem.__err(305, "No se encontró " + name + " de la extensión element (instale dkl-ddm en la raíz de Devkron)")
+		return ""
+	}
+
+	// Enlaza los punteros de CRUD-L con el elemento: es todo el controller.dk de la entidad.
+	// Vistas por omisión: <elemento>$lista y <elemento>$documento (archivo <elemento>.jsnwm).
+	elem.crudl.bind::name
+	{
+		ref @elem_cfg = elem.crudl.config(@elem_models)
+		@elem_name = name
+		@list_view = name + "$lista"
+		@form_view = name + "$documento"
+		point @list to elem.crudl.list
+		point @read to elem.crudl.read
+		point @blank to elem.crudl.blank
+		point @create to elem.crudl.create
+		point @update to elem.crudl.update
+		point @delete to elem.crudl.delete
+		return 1
+	}
+
+	// Entidad solo de análisis (informes y tableros sobre tablas de otros paquetes): GET sin _view da el índice de sus
+	// report y dashboard. Necesita un <elemento>.jsnwm con las vistas lista y documento (CRUD-L de V12 exige que
+	// existan aunque el índice y los informes respondan su propio HTML).
+	elem.crudl.bind_analisis::name
+	{
+		do elem.crudl.bind(name)
+		@elem_indice = 1
+		return 1
+	}
+
+	elem.crudl.indice::&db
+	{
+		@elem_cfg<"db*">: db
+		ref S = elem.model(@elem_cfg)
+		ref E = elem.element(S, @elem_name)
+		h = elem.crudl.__estilos() + "<div class=\"el-inf-pag\"><div class=\"row g-3\">"
+		ref ds = @@(E, "&dashboards")
+		ref dk = list.create_from_fields(ds)
+		for i = 0; i < list.count(dk)
+		{
+			dn = list.str(dk, i)
+			h = h + "<div class=\"col-sm-6 col-lg-4\"><a class=\"card shadow-sm text-decoration-none h-100\" href=\"?_view=tablero-" + elem.crudl.__h(dn) + "\"><div class=\"card-body\"><div class=\"text-muted small\">Tablero</div><div class=\"h6 m-0\">" + elem.crudl.__h(@@(ds, "$" + dn + "/title")) + "</div></div></a></div>"
+		}
+		ref rs = @@(E, "&reports")
+		ref rk = list.create_from_fields(rs)
+		for i = 0; i < list.count(rk)
+		{
+			rn = list.str(rk, i)
+			h = h + "<div class=\"col-sm-6 col-lg-4\"><a class=\"card shadow-sm text-decoration-none h-100\" href=\"?_view=informe-" + elem.crudl.__h(rn) + "\"><div class=\"card-body\"><div class=\"text-muted small\">Informe</div><div class=\"h6 m-0\">" + elem.crudl.__h(@@(rs, "$" + rn + "/title")) + "</div></div></a></div>"
+		}
+		h = h + "</div></div>"
+		return elem.crudl.__raw(h, "text/html;charset=utf-8")
+	}
+
+	elem.crudl.es_html::
+	{
+		return contains(tolower(@@(@http_context, "$request/headers/HTTP_ACCEPT")), "text/html")
+	}
+
+	// Devuelve lo que CRUD-L debe responder, o lanza el error con su código HTTP
+	elem.crudl.respuesta::&res
+	{
+		if @@(res, "#ok") == 1
+		{
+			if elem.crudl.es_html() { return @@(res, "&data") }
+			return res
+		}
+		code = @@(res, "#error/code")
+		msg = @@(res, "$error/message")
+		st = elem.http_status(res)
+		if not(elem.crudl.es_html())
+		{
+			@http_context<"response/headers/status">: st
+			return res
+		}
+		do rise_error(st, "(" + str(code) + ") " + msg)
+	}
+
+	// Filtros f.<campo>[__op]=valor de la petición a la forma del motor
+	elem.crudl.filtros::&params
+	{
+		ref fl = list.create()
+		ref nombres = list.create_from_fields(params)
+		for i = 0; i < list.count(nombres)
+		{
+			n = list.str(nombres, i)
+			v = ""
+			if field.typeof(params, n) == 1 { v = trim(field.dstr(params, n, "")) }
+			if field.typeof(params, n) == 2 { v = str(@@(params, "#" + n)) }
+			if findstr(n, "f.") == 0 && v != ""
+			{
+				campo = right(n, length(n) - 2)
+				op = "="
+				k = findstr(campo, "__")
+				if k > 0
+				{
+					suf = right(campo, length(campo) - k - 2)
+					campo = substring(campo, 0, k)
+					switch suf
+					{
+						case "gte" { op = ">=" }
+						case "lte" { op = "<=" }
+						case "gt" { op = ">" }
+						case "lt" { op = "<" }
+						case "ne" { op = "!=" }
+						case "like" { op = "like" }
+						case "starts" { op = "starts" }
+					}
+				}
+				new f
+				{
+					@"field": campo
+					@"op": op
+					@"value": v
+				}
+				do list.add(fl, f)
+			}
+		}
+		return fl
+	}
+
+	// --- Formularios HTML planos (sin JS): nombres con puntos a objetos y colecciones -------------------
+	//   cliente.codigo=C001                  -> {"cliente": {"codigo": "C001"}}
+	//   renglones.31.producto.codigo=P007    -> {"renglones": [{"producto": {"codigo": "P007"}, ...}]}
+	//   (segundo segmento numérico o n<número> = fila; el orden de las filas es el de aparición)
+	// Se descarta una fila si alguno de sus objetos (referencias) llega con todos sus valores vacíos:
+	// así una fila en blanco no viaja y vaciar el código de producto quita el renglón.
+	elem.crudl.__esfila::t
+	{
+		if t == "" { return @false }
+		if findstr(t, "n") == 0 { t = right(t, length(t) - 1) }
+		if t == "" { return @false }
+		return containschar(t, "0123456789") && length(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(t, "0", ""), "1", ""), "2", ""), "3", ""), "4", ""), "5", ""), "6", ""), "7", ""), "8", ""), "9", "")) == 0
+	}
+
+	elem.crudl.__ponruta::&r, &partes, desde, valor
+	{
+		ref o = r
+		for k = desde; k < list.count(partes) - 1
+		{
+			seg = list.str(partes, k)
+			if not(field.exist(o, seg)) { o<seg + "*">: record.create() }
+			ref o = @@(o, "&" + seg)
+		}
+		o<list.str(partes, list.count(partes) - 1)>: valor
+	}
+
+	elem.crudl.__vacio::&o
+	{
+		ref ks = list.create_from_fields(o)
+		for i = 0; i < list.count(ks)
+		{
+			if trim(field.dstr(o, list.str(ks, i), "")) != "" { return @false }
+		}
+		return @true
+	}
+
+	elem.crudl.__filaviva::&fila
+	{
+		ref ks = list.create_from_fields(fila)
+		for i = 0; i < list.count(ks)
+		{
+			if field.typeof(fila, list.str(ks, i)) == 3
+			{
+				if elem.crudl.__vacio(@@(fila, "&" + list.str(ks, i))) { return @false }
+			}
+		}
+		return @true
+	}
+
+	elem.crudl.desplegar::&data, crear
+	{
+		if isnull(data) { return 0 }
+		ref nombres = list.create_from_fields(data)
+		ref filas = record.create()
+		ref orden = record.create()
+		for i = 0; i < list.count(nombres)
+		{
+			n = list.str(nombres, i)
+			v = field.dstr(data, n, "")
+			if contains(n, ".")
+			{
+				ref partes = split(n, ".")
+				if list.count(partes) >= 3 && elem.crudl.__esfila(list.str(partes, 1))
+				{
+					col = list.str(partes, 0)
+					if not(field.exist(filas, col))
+					{
+						filas<col + "*">: record.create()
+						orden<col + "*">: list.create()
+					}
+					ref fc = @@(filas, "&" + col)
+					if not(field.exist(fc, list.str(partes, 1)))
+					{
+						fc<list.str(partes, 1) + "*">: record.create()
+						do list.addstr(@@(orden, "&" + col), list.str(partes, 1))
+					}
+					do elem.crudl.__ponruta(@@(fc, "&" + list.str(partes, 1)), partes, 2, v)
+				}
+				else
+				{
+					do elem.crudl.__ponruta(data, partes, 0, v)
+				}
+				do field.remove(data, n)
+			}
+			else
+			{
+				if crear && trim(v) == "" && field.typeof(data, n) == 1 { do field.remove(data, n) }
+			}
+		}
+		ref cols = list.create_from_fields(filas)
+		for i = 0; i < list.count(cols)
+		{
+			col = list.str(cols, i)
+			ref lo = @@(orden, "&" + col)
+			ref arr = list.create()
+			for j = 0; j < list.count(lo)
+			{
+				ref fila = @@(filas, "&" + col + "/" + list.str(lo, j))
+				if elem.crudl.__filaviva(fila) { do list.add(arr, fila) }
+			}
+			data<col + "*">: arr
+		}
+		return 1
+	}
+
+	// Copia a «a» un campo de «de» que «a» no trae (cadena, número u objeto).
+	elem.crudl.__copia::&de, &a, k
+	{
+		if field.exist(a, k) { return 0 }
+		if isnull(@@(de, "&" + k)) { return 0 }
+		t = field.typeof(de, k)
+		if t == 1 { a<k>: @@(de, "$" + k) }
+		if t == 2 { a<k>: @@(de, "#" + k) }
+		if t == 3 { a<k + "*">: @@(de, "&" + k) }
+		return 1
+		exception { return 0 }
+	}
+
+	// Error de escritura con vista HTML: CRUD-L pinta la vista con la captura (input) como raíz del contexto.
+	// Se completa con el documento guardado (read) o en blanco (blank) para que la vista muestre el documento con
+	// lo capturado encima, y se deja el mensaje limpio en _error. (Propuesta de clon2, probada en su laboratorio.)
+	elem.crudl.__rellenar::elemento, &params, &input, &res
+	{
+		input<"_error">: "(" + str(@@(res, "#error/code")) + ") " + @@(res, "$error/message")
+		ref p = record.create()
+		op = "blank"
+		id = trim(field.dstr(params, "_entity_id", ""))
+		if id != "" && id != @entity_id_blank
+		{
+			p<"id">: val(id)
+			op = "read"
+		}
+		ref b = elem.run(@elem_cfg, elemento, op, p, @null)
+		if @@(b, "#ok") != 1 { return 0 }
+		ref d = @@(b, "&data")
+		ref ks = list.create_from_fields(d)
+		for i = 0; i < list.count(ks)
+		{
+			do elem.crudl.__copia(d, input, list.str(ks, i))
+		}
+		return 1
+		exception { return 0 }
+	}
+
+	// Tras borrar desde un formulario HTML, CRUD-L redirigiría al documento ya borrado (404): se manda a la lista
+	// (salvo que la petición traiga su propio destino, ---from_url).
+	elem.crudl.__a_lista::&params
+	{
+		if field.dstr(params, "---from_url", "") != "" || field.dstr(params, "_from_url_e", "") != "" || field.dstr(params, "---from_url_e", "") != "" { return 0 }
+		uri = list.str(split(field.dstr(@http_context, "request/headers/REQUEST_URI", ""), "?"), 0)
+		while length(uri) > 1 && right(uri, 1) == "/"
+		{
+			uri = substring(uri, 0, length(uri) - 1)
+		}
+		id = trim(field.dstr(params, "_entity_id", ""))
+		ref segs = split(uri, "/")
+		n = list.count(segs)
+		// …/<elemento>/<id>/delete o …/<elemento>/<id>
+		if n > 0 && list.str(segs, n - 1) == "delete" { n = n - 1 }
+		if n > 0 && id != "" && list.str(segs, n - 1) == id { n = n - 1 }
+		out = ""
+		for i = 0; i < n
+		{
+			if i > 0 { out = out + "/" }
+			out = out + list.str(segs, i)
+		}
+		@http_context<"response/headers/Location">: out + "/"
+		return 1
+	}
+
+	elem.crudl.run::&db, op, elemento, &params, &input
+	{
+		@elem_cfg<"db*">: db
+		ref p = record.create()
+		id = trim(field.dstr(params, "_entity_id", ""))
+		if id != "" && id != @entity_id_blank { p<"id">: val(id) }
+		if op == "list"
+		{
+			p<"filter*">: elem.crudl.filtros(params)
+			p<"page">: val(field.dstr(params, "page", "1"))
+			p<"size">: val(field.dstr(params, "size", "100"))
+			orden = trim(field.dstr(params, "order", ""))
+			if orden != ""
+			{
+				dir = "asc"
+				if contains(orden, ":desc") { dir = "desc" }
+				new o
+				{
+					@"field": replace(replace(orden, ":desc", ""), ":asc", "")
+					@"dir": dir
+				}
+				ref lo = list.create()
+				do list.add(lo, o)
+				p<"order*">: lo
+			}
+		}
+		ref res = elem.run(@elem_cfg, elemento, op, p, input)
+		if op == "delete" && @@(res, "#ok") == 1 && elem.crudl.es_html() { do elem.crudl.__a_lista(params) }
+		if @@(res, "#ok") != 1 && not(isnull(input))
+		{
+			if elem.crudl.es_html() { do elem.crudl.__rellenar(elemento, params, input, res) }
+		}
+		return elem.crudl.respuesta(res)
+	}
+
+	// --- Cliente declarativo (element.client.js) ------------------------------------------------------
+	// Respuesta de texto propia (JS): reemplaza la vista de éxito de CRUD-L para esta petición
+	elem.crudl.__raw_view::&params, &input_data, &output_data, &error_info
+	{
+		@http_context<"response/headers/content-type">: @elem_raw_type
+		@http_context<"response/headers/Cache-Control">: "no-cache"
+		@http_context<"response/output">: "text"
+		@http_context<"response/text">: @elem_raw_text
+	}
+
+	elem.crudl.__raw::text, ctype
+	{
+		@elem_raw_text = text
+		@elem_raw_type = ctype
+		point @success_view to elem.crudl.__raw_view
+		return record.create()
+	}
+
+
+	// --- Informe declarado (ESPEC §11.5): ?_view=informe-<nombre>[&formato=csv|json] -------------------
+	elem.crudl.__h::v
+	{
+		return replace(replace(replace(replace(v, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;")
+	}
+
+	elem.crudl.__txt::&o, k
+	{
+		if not(field.exist(o, k)) { return "" }
+		if isnull(@@(o, "&" + k)) { return "" }
+		if field.typeof(o, k) == 2 { return str(@@(o, "#" + k)) }
+		return field.dstr(o, k, "")
+	}
+
+	// fecha AAAA-MM-DD de un valor con hora (los filtros «hasta» llevan 23:59:59)
+	elem.crudl.__p10::v
+	{
+		if length(v) > 10
+		{
+			if substring(v, 4, 1) == "-" { return substring(v, 0, 10) }
+		}
+		return v
+	}
+
+	elem.crudl.__cap::v
+	{
+		if v == "" { return v }
+		return toupper(substring(v, 0, 1)) + right(v, length(v) - 1)
+	}
+
+	elem.crudl.__num::v, fn
+	{
+		if fn == "count" { return format(v, "#,0") }
+		return format(v, "#,0.00")
+	}
+
+	elem.crudl.__csv::v
+	{
+		if contains(v, ",") || contains(v, "\"") || contains(v, "\n") { return "\"" + replace(v, "\"", "\"\"") + "\"" }
+		return v
+	}
+
+	// columnas de la llave del grupo: los campos declarados de la referencia sin sys_* (o "" si group es un campo)
+	elem.crudl.__kcols::&meta, by
+	{
+		ref kc = list.create()
+		if by == "" { return kc }
+		if not(field.exist(@@(meta, "&refs"), by)) { return list.of("") }
+		ref rfl = @@(meta, "&refs/" + by + "/fields")
+		for i = 0; i < list.count(rfl)
+		{
+			if not(elem.__starts(list.str(rfl, i), "sys_")) { do list.addstr(kc, list.str(rfl, i)) }
+		}
+		return kc
+	}
+
+	elem.crudl.__kval::&g, kn
+	{
+		if kn == "" { return elem.crudl.__txt(g, "key") }
+		return elem.crudl.__txt(@@(g, "&key"), kn)
+	}
+
+	// valor de una medida para mostrar: número con su formato, fecha (max/min de una fecha) como dd/mm/aaaa
+	elem.crudl.__mval::&o, &m
+	{
+		mn = @@(m, "$name")
+		if @@(m, "$type") != "number"
+		{
+			v = elem.crudl.__txt(o, mn)
+			if length(v) >= 10 { return substring(v, 8, 2) + "/" + substring(v, 5, 2) + "/" + substring(v, 0, 4) }
+			return v
+		}
+		return elem.crudl.__num(@@(o, "#" + mn), @@(m, "$fn"))
+	}
+
+	// columnas de un nivel de agrupación: [{t: título, k: campo de la llave o "" (texto de la etiqueta)}]
+	elem.crudl.__gcols::&gr
+	{
+		ref out = list.create()
+		ref cs = @@(gr, "&cols")
+		ref kn = list.create()
+		for i = 0; i < list.count(cs)
+		{
+			c = list.str(cs, i)
+			if c != "" && not(elem.__starts(c, "sys_")) { do list.addstr(kn, c) }
+		}
+		if list.count(kn) == 0 || @@(gr, "$period") != ""
+		{
+			new o {}
+			o<"t">: @@(gr, "$title")
+			o<"k">: ""
+			do list.add(out, o)
+			return out
+		}
+		for i = 0; i < list.count(kn)
+		{
+			new o {}
+			o<"t">: ifstr(i == 0, @@(gr, "$title"), elem.crudl.__cap(list.str(kn, i)))
+			o<"k">: list.str(kn, i)
+			do list.add(out, o)
+		}
+		return out
+	}
+
+	// texto de la celda de un nivel: la etiqueta (periodo o campo) o el campo de la llave (referencia)
+	elem.crudl.__gval::&row, g, k
+	{
+		if k == ""
+		{
+			ref lb = @@(row, "&labels")
+			if g < list.count(lb) { return list.str(lb, g) }
+			return ""
+		}
+		ref ks = @@(row, "&keys")
+		if g >= list.count(ks) { return "" }
+		if list.type(ks, g) != 3 { return "" }
+		return elem.crudl.__txt(list.obj(ks, g), k)
+	}
+
+	// controles de filtro de una lista de filter (los del informe o, en un tablero, los de todos sus informes)
+	// rng: rango efectivo por campo (el que usó el motor, con su periodo por omisión) para mostrarlo en las fechas
+	elem.crudl.__filtros_html::&meta, &fl, &params, &rng
+	{
+		fh = ""
+		for i = 0; i < list.count(fl)
+		{
+			ref fi = list.obj(fl, i)
+			ff = @@(fi, "$field")
+			ft = elem.crudl.__h(@@(fi, "$title"))
+			if @@(fi, "$mode") == "range"
+			{
+				v1 = elem.crudl.__p10(field.dstr(params, "f." + ff + "__gte", ""))
+				v2 = elem.crudl.__p10(field.dstr(params, "f." + ff + "__lte", ""))
+				if v1 == "" && v2 == "" && field.exist(rng, ff)
+				{
+					v1 = @@(rng, "$" + ff + "/from")
+					v2 = @@(rng, "$" + ff + "/to")
+				}
+				fh = fh + "<div><label>" + ft + " desde</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"f." + ff + "__gte\" value=\"" + elem.crudl.__h(v1) + "\"></div>"
+				fh = fh + "<div><label>hasta</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"f." + ff + "__lte\" value=\"" + elem.crudl.__h(v2) + "\"></div>"
+			}
+			if @@(fi, "$mode") != "range" && field.exist(@@(meta, "&refs"), ff) && @@(meta, "$refs/" + ff + "/lookup") != ""
+			{
+				// catálogo: lista con «(Todos)», texto «código — descripción»; si es muy grande, búsqueda por código o descripción
+				// clave = primer campo declarado de la referencia (no sys_*); texto = el siguiente
+				rk = ""
+				rtx = ""
+				ref rfl = @@(meta, "&refs/" + ff + "/fields")
+				for j = 0; j < list.count(rfl)
+				{
+					rf = list.str(rfl, j)
+					if not(elem.__starts(rf, "sys_"))
+					{
+						if rk != "" && rtx == "" { rtx = rf }
+						if rk == "" { rk = rf }
+					}
+				}
+				new cp {}
+				cp<"size">: 500
+				cp<"page">: 1
+				ref cr = elem.run(@elem_cfg, @@(meta, "$refs/" + ff + "/lookup"), "list", cp, @null)
+				if @@(cr, "#ok") == 1 && @@(cr, "#data/total") <= 500
+				{
+					pk = "f." + ff + "." + rk
+					cur = field.dstr(params, pk, "")
+					fh = fh + "<div><label>" + ft + "</label><select class=\"form-select form-select-sm\" name=\"" + pk + "\"><option value=\"\">(Todos)</option>"
+					ref ci = @@(cr, "&data/items")
+					for j = 0; j < list.count(ci)
+					{
+						ref it = list.obj(ci, j)
+						kv = elem.crudl.__txt(it, rk)
+						fh = fh + "<option value=\"" + elem.crudl.__h(kv) + "\"" + ifstr(kv == cur, " selected", "") + ">" + elem.crudl.__h(kv + ifstr(rtx != "", " — " + elem.crudl.__txt(it, rtx), "")) + "</option>"
+					}
+					fh = fh + "</select></div>"
+				}
+				else
+				{
+					pk = "f." + ff + "." + rk + ifstr(rtx != "", "|" + ff + "." + rtx, "") + "__like"
+					fh = fh + "<div><label>" + ft + " (código o nombre)</label><input class=\"form-control form-control-sm\" name=\"" + pk + "\" value=\"" + elem.crudl.__h(field.dstr(params, pk, "")) + "\"></div>"
+				}
+			}
+			if @@(fi, "$mode") != "range" && not(field.exist(@@(meta, "&refs"), ff))
+			{
+				pk = "f." + ff
+				fh = fh + "<div><label>" + ft + "</label><input class=\"form-control form-control-sm\" name=\"" + pk + "\" value=\"" + elem.crudl.__h(field.dstr(params, pk, "")) + "\"></div>"
+			}
+		}
+		return fh
+	}
+
+	// Filtros de la petición que declara un informe (en un tablero cada informe recibe solo los suyos): la ruta del
+	// filtro es la del filter o empieza con ella («cliente» → «cliente.codigo»; el filtro «o» por su primera ruta)
+	elem.crudl.__filtro_de::&filtro, &rfl
+	{
+		ref out = list.create()
+		for i = 0; i < list.count(filtro)
+		{
+			ref f = list.obj(filtro, i)
+			fp = list.str(split(@@(f, "$field"), "|"), 0)
+			ok = 0
+			for j = 0; j < list.count(rfl)
+			{
+				ff = @@(list.obj(rfl, j), "$field")
+				if fp == ff || elem.__starts(fp, ff + ".") { ok = 1 }
+			}
+			if ok { do list.add(out, f) }
+		}
+		return out
+	}
+
+	// «hasta» incluye todo el día
+	elem.crudl.__hasta::&fl, &params
+	{
+		for i = 0; i < list.count(fl)
+		{
+			ref fi = list.obj(fl, i)
+			kh = "f." + @@(fi, "$field") + "__lte"
+			if @@(fi, "$mode") == "range" && length(field.dstr(params, kh, "")) == 10 { params<kh>: field.dstr(params, kh, "") + " 23:59:59" }
+		}
+		return 1
+	}
+
+	// tabla HTML de un resultado de report (renglones, subtotales y total); csvcls: clase para el CSV del navegador
+	elem.crudl.__tabla::&d, cls
+	{
+		ref ms = @@(d, "&measures")
+		ref rows = @@(d, "&rows")
+		ref gs = @@(d, "&groups")
+		ref gc = list.create()
+		ncol = 0
+		for g = 0; g < list.count(gs)
+		{
+			ref cs = elem.crudl.__gcols(list.obj(gs, g))
+			do list.add(gc, cs)
+			ncol = ncol + list.count(cs)
+		}
+		h = "<table class=\"table table-sm table-hover " + cls + "\"><thead><tr>"
+		for g = 0; g < list.count(gc)
+		{
+			ref cs = list.obj(gc, g)
+			for i = 0; i < list.count(cs)
+			{
+				h = h + "<th>" + elem.crudl.__h(@@(list.obj(cs, i), "$t")) + "</th>"
+			}
+		}
+		for i = 0; i < list.count(ms)
+		{
+			h = h + "<th class=\"n\">" + elem.crudl.__h(@@(list.obj(ms, i), "$title")) + "</th>"
+		}
+		h = h + "</tr></thead><tbody>"
+		n = list.count(gc)
+		for r = 0; r < list.count(rows)
+		{
+			ref row = list.obj(rows, r)
+			lvl = @@(row, "#level")
+			sub = lvl < n
+			h = h + ifstr(sub, "<tr class=\"el-inf-sub\">", "<tr>")
+			for g = 0; g < n
+			{
+				ref cs = list.obj(gc, g)
+				for i = 0; i < list.count(cs)
+				{
+					t = ""
+					if g < lvl { t = elem.crudl.__gval(row, g, @@(list.obj(cs, i), "$k")) }
+					if sub && g == lvl && i == 0 { t = "Subtotal" }
+					h = h + "<td>" + elem.crudl.__h(t) + "</td>"
+				}
+			}
+			for i = 0; i < list.count(ms)
+			{
+				h = h + "<td class=\"n\">" + elem.crudl.__mval(row, list.obj(ms, i)) + "</td>"
+			}
+			h = h + "</tr>"
+		}
+		if list.count(rows) == 0 && n > 0 { h = h + "<tr><td colspan=\"" + str(ncol + list.count(ms)) + "\" class=\"text-muted\">Sin datos con estos filtros.</td></tr>" }
+		h = h + "</tbody><tfoot><tr>"
+		if ncol > 0 { h = h + "<td colspan=\"" + str(ncol) + "\">Total</td>" }
+		for i = 0; i < list.count(ms)
+		{
+			h = h + "<td class=\"n\">" + elem.crudl.__mval(@@(d, "&totals"), list.obj(ms, i)) + "</td>"
+		}
+		h = h + "</tr></tfoot></table>"
+		return h
+	}
+
+	// estilos comunes del informe y del tablero (el sitio V12 pone Bootstrap y su plantilla)
+	elem.crudl.__estilos::
+	{
+		h = "<style>.el-inf-pag{padding:1rem;font-size:.9rem}.el-inf-filtros{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin:.75rem 0}.el-inf-filtros>div{display:flex;flex-direction:column}.el-inf-filtros>div.el-inf-bot{flex-direction:row;gap:.5rem}.el-inf-filtros label{font-size:.8rem;color:#6c757d}"
+		h = h + ".el-inf td.n,.el-inf th.n{text-align:right;font-variant-numeric:tabular-nums}.el-inf thead th{white-space:nowrap;font-weight:500}.el-inf tfoot td{font-weight:600;border-top:2px solid currentColor}.el-inf tr.el-inf-sub td{font-weight:600;background:rgba(0,0,0,.03)}"
+		h = h + ".el-tab .card{min-height:100%}.el-tab .el-kpi-v{font-size:1.6rem;font-weight:600;font-variant-numeric:tabular-nums}.el-tab .el-kpi-d{font-size:.8rem}.el-tab canvas{max-height:320px}"
+		h = h + "@media print{.el-inf-noimp{display:none!important}.el-inf-pag{padding:0}}</style>"
+		return h
+	}
+
+	// script de los filtros: los select y las fechas se envían al cambiar
+	elem.crudl.__js_filtros::
+	{
+		return "document.querySelectorAll('form[data-el-filter] select, form[data-el-filter] input[type=date]').forEach(function(c){c.addEventListener('change',function(){c.form.submit();});});"
+	}
+
+	// aaaa-mm-dd -> dd/mm/aaaa
+	elem.crudl.__dmy::v
+	{
+		if length(v) < 10 { return v }
+		return substring(v, 8, 2) + "/" + substring(v, 5, 2) + "/" + substring(v, 0, 4)
+	}
+
+	// descripción de una medida en un resultado de report
+	elem.crudl.__mdesc::&d, mn
+	{
+		ref ms = @@(d, "&measures")
+		for i = 0; i < list.count(ms)
+		{
+			if @@(list.obj(ms, i), "$name") == mn { return list.obj(ms, i) }
+		}
+		return @null
+	}
+
+	elem.crudl.informe::&db, &params, rn
+	{
+		@elem_cfg<"db*">: db
+		ref S = elem.model(@elem_cfg)
+		ref E = elem.element(S, @elem_name)
+		if not(field.exist(@@(E, "&reports"), rn)) { do rise_error(404, "(202) El informe '" + rn + "' no existe") }
+		ref RP = @@(E, "&reports/" + rn)
+		ref meta = elem.client_meta(S, @elem_name)
+		ref fl = @@(RP, "&filters")
+		do elem.crudl.__hasta(fl, params)
+		ref p = record.create()
+		p<"filter*">: elem.crudl.filtros(params)
+		p<"report">: rn
+		ref res = elem.run(@elem_cfg, @elem_name, "report", p, @null)
+		if @@(res, "#ok") != 1 { return elem.crudl.respuesta(res) }
+		ref d = @@(res, "&data")
+		fmt = tolower(field.dstr(params, "formato", ""))
+		if fmt == "json" { return elem.crudl.__raw(to.json(d), "application/json;charset=utf-8") }
+		ref ms = @@(d, "&measures")
+		ref rows = @@(d, "&rows")
+		ref gs = @@(d, "&groups")
+		if fmt == "csv"
+		{
+			c = ""
+			for g = 0; g < list.count(gs)
+			{
+				ref cs = elem.crudl.__gcols(list.obj(gs, g))
+				for i = 0; i < list.count(cs)
+				{
+					c = c + elem.crudl.__csv(@@(list.obj(cs, i), "$t")) + ","
+				}
+			}
+			for i = 0; i < list.count(ms)
+			{
+				c = c + elem.crudl.__csv(@@(list.obj(ms, i), "$title")) + ifstr(i < list.count(ms) - 1, ",", "")
+			}
+			c = c + "\r\n"
+			for r = 0; r < list.count(rows)
+			{
+				ref row = list.obj(rows, r)
+				for g = 0; g < list.count(gs)
+				{
+					ref cs = elem.crudl.__gcols(list.obj(gs, g))
+					for i = 0; i < list.count(cs)
+					{
+						t = ""
+						if g < @@(row, "#level") { t = elem.crudl.__gval(row, g, @@(list.obj(cs, i), "$k")) }
+						if @@(row, "#level") < list.count(gs) && g == @@(row, "#level") && i == 0 { t = "Subtotal" }
+						c = c + elem.crudl.__csv(t) + ","
+					}
+				}
+				for i = 0; i < list.count(ms)
+				{
+					ref m = list.obj(ms, i)
+					if @@(m, "$type") != "number" { c = c + elem.crudl.__csv(elem.crudl.__txt(row, @@(m, "$name"))) }
+					else { c = c + str(@@(row, "#" + @@(m, "$name"))) }
+					c = c + ifstr(i < list.count(ms) - 1, ",", "")
+				}
+				c = c + "\r\n"
+			}
+			@http_context<"response/headers/Content-Disposition">: "attachment; filename=\"" + rn + ".csv\""
+			return elem.crudl.__raw(c, "text/csv;charset=utf-8")
+		}
+		new rng {}
+		if field.exist(d, "range") { rng<@@(d, "$range/field") + "*">: @@(d, "&range") }
+		fh = elem.crudl.__filtros_html(meta, fl, params, rng)
+		// cuerpo de la página: el sitio V12 lo envuelve con su plantilla (cabecera con los estilos de V12)
+		h = elem.crudl.__estilos() + "<div class=\"el-inf-pag\">"
+		h = h + "<div class=\"d-flex align-items-center gap-2\"><h1 class=\"h5 m-0 me-auto\">" + elem.crudl.__h(@@(d, "$title")) + "</h1>"
+		h = h + "<button type=\"button\" class=\"btn btn-sm btn-outline-secondary el-inf-noimp\" onclick=\"window.print()\">Imprimir</button>"
+		h = h + "<button type=\"button\" class=\"btn btn-sm btn-outline-secondary el-inf-noimp\" data-el-csv=\"" + elem.crudl.__h(rn) + ".csv\">CSV</button></div>"
+		if @@(RP, "$note") != "" { h = h + "<p class=\"text-muted small mt-1 mb-0 el-inf-nota\">" + elem.crudl.__h(@@(RP, "$note")) + "</p>" }
+		h = h + "<form method=\"get\" class=\"el-inf-filtros el-inf-noimp\" data-el-filter><input type=\"hidden\" name=\"_view\" value=\"informe-" + elem.crudl.__h(rn) + "\">" + fh
+		h = h + "<div class=\"el-inf-bot\"><button type=\"submit\" class=\"btn btn-sm btn-dark\">Filtrar</button><a class=\"btn btn-sm btn-outline-secondary\" href=\"?_view=informe-" + elem.crudl.__h(rn) + "\">Quitar filtros</a></div></form>"
+		h = h + elem.crudl.__tabla(d, "el-inf")
+		h = h + "</div><script>(function(){" + elem.crudl.__js_filtros()
+		h = h + "var b=document.querySelector('[data-el-csv]');if(b)b.addEventListener('click',function(){var q=function(t){t=t.replace(/\\s+/g,' ').trim();return /[\",]/.test(t)?'\"'+t.replace(/\"/g,'\"\"')+'\"':t;};"
+		h = h + "var l=[];document.querySelectorAll('table.el-inf tr').forEach(function(tr){var c=[];tr.querySelectorAll('th,td').forEach(function(td){var t=td.textContent;if(td.classList.contains('n')&&td.tagName=='TD')t=t.replace(/,/g,'');c.push(q(t));for(var i=1;i<(td.colSpan||1);i++)c.push('');});l.push(c.join(','));});"
+		h = h + "var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\\ufeff'+l.join('\\r\\n')],{type:'text/csv;charset=utf-8'}));a.download=b.getAttribute('data-el-csv');document.body.appendChild(a);a.click();a.remove();});})();</script>"
+		return elem.crudl.__raw(h, "text/html;charset=utf-8")
+	}
+
+	// Tablero declarado (ESPEC §11.7): indicadores, gráficas (Chart.js, ?_view=chart.js) y tablas de los report del
+	// elemento, con los filtros de esos informes. &formato=json devuelve los resultados de cada informe.
+	elem.crudl.tablero::&db, &params, tn
+	{
+		@elem_cfg<"db*">: db
+		ref S = elem.model(@elem_cfg)
+		ref E = elem.element(S, @elem_name)
+		if not(field.exist(@@(E, "&dashboards"), tn)) { do rise_error(404, "(202) El tablero '" + tn + "' no existe") }
+		ref TB = @@(E, "&dashboards/" + tn)
+		ref meta = elem.client_meta(S, @elem_name)
+		ref items = @@(TB, "&items")
+		// filtros: los de todos sus informes, sin repetir (campo y modo)
+		ref fl = list.create()
+		ref vistos = record.create()
+		for i = 0; i < list.count(items)
+		{
+			ref rfl = @@(E, "&reports/" + @@(list.obj(items, i), "$report") + "/filters")
+			for j = 0; j < list.count(rfl)
+			{
+				ref fi = list.obj(rfl, j)
+				fk = replace(@@(fi, "$field"), ".", "_") + "_" + @@(fi, "$mode")
+				if not(field.exist(vistos, fk))
+				{
+					vistos<fk>: 1
+					do list.add(fl, fi)
+				}
+			}
+		}
+		do elem.crudl.__hasta(fl, params)
+		ref filtro = elem.crudl.filtros(params)
+		// un resultado por informe (con el periodo anterior si algún indicador lo compara)
+		new res {}
+		new rng {}
+		for i = 0; i < list.count(items)
+		{
+			ref it = list.obj(items, i)
+			rn = @@(it, "$report")
+			ck = rn + ifstr(@@(it, "$compare") != "", "__cmp", "")
+			if not(field.exist(res, ck))
+			{
+				new p {}
+				p<"filter*">: elem.crudl.__filtro_de(filtro, @@(E, "&reports/" + rn + "/filters"))
+				p<"report">: rn
+				if @@(it, "$compare") != "" { p<"compare">: "1" }
+				ref rr = elem.run(@elem_cfg, @elem_name, "report", p, @null)
+				if @@(rr, "#ok") != 1 { return elem.crudl.respuesta(rr) }
+				res<ck + "*">: @@(rr, "&data")
+				if field.exist(@@(rr, "&data"), "range")
+				{
+					rf = @@(rr, "$data/range/field")
+					if not(field.exist(rng, rf)) { rng<rf + "*">: @@(rr, "&data/range") }
+				}
+			}
+		}
+		if tolower(field.dstr(params, "formato", "")) == "json" { return elem.crudl.__raw(to.json(res), "application/json;charset=utf-8") }
+		fh = elem.crudl.__filtros_html(meta, fl, params, rng)
+		h = elem.crudl.__estilos() + "<div class=\"el-inf-pag el-tab\">"
+		h = h + "<div class=\"d-flex align-items-center gap-2\"><h1 class=\"h5 m-0 me-auto\">" + elem.crudl.__h(@@(TB, "$title")) + "</h1>"
+		h = h + "<button type=\"button\" class=\"btn btn-sm btn-outline-secondary el-inf-noimp\" onclick=\"window.print()\">Imprimir</button></div>"
+		if @@(TB, "$note") != "" { h = h + "<p class=\"text-muted small mt-1 mb-0 el-inf-nota\">" + elem.crudl.__h(@@(TB, "$note")) + "</p>" }
+		if fh != ""
+		{
+			h = h + "<form method=\"get\" class=\"el-inf-filtros el-inf-noimp\" data-el-filter><input type=\"hidden\" name=\"_view\" value=\"tablero-" + elem.crudl.__h(tn) + "\">" + fh
+			h = h + "<div class=\"el-inf-bot\"><button type=\"submit\" class=\"btn btn-sm btn-dark\">Filtrar</button><a class=\"btn btn-sm btn-outline-secondary\" href=\"?_view=tablero-" + elem.crudl.__h(tn) + "\">Quitar filtros</a></div></form>"
+		}
+		// indicadores en una fila; gráficas y tablas en tarjetas de media página (como ventas/analysis de V12)
+		h = h + "<div class=\"row g-3 mb-3\">"
+		for i = 0; i < list.count(items)
+		{
+			ref it = list.obj(items, i)
+			if @@(it, "$kind") == "kpi"
+			{
+				ref d = @@(res, "&" + @@(it, "$report") + ifstr(@@(it, "$compare") != "", "__cmp", ""))
+				ref m = @@(E, "&reports/" + @@(it, "$report") + "/measures/" + @@(it, "$measure"))
+				mn = @@(it, "$measure")
+				v = @@(d, "#totals/" + mn)
+				dh = ""
+				if field.exist(d, "previous")
+				{
+					pv = @@(d, "#previous/totals/" + mn)
+					pt = elem.crudl.__dmy(@@(d, "$previous/from")) + " a " + elem.crudl.__dmy(@@(d, "$previous/to"))
+					if pv != 0
+					{
+						pc = (v - pv) / abs(pv) * 100
+						dh = "<span class=\"" + ifstr(pc >= 0, "text-success", "text-danger") + "\">" + ifstr(pc >= 0, "▲ ", "▼ ") + format(abs(pc), "#,0.0") + " %</span> contra " + elem.crudl.__num(pv, @@(m, "$fn")) + " (" + elem.crudl.__h(pt) + ")"
+					}
+					else { dh = "Periodo anterior (" + elem.crudl.__h(pt) + "): " + elem.crudl.__num(pv, @@(m, "$fn")) }
+				}
+				h = h + "<div class=\"col-sm-6 col-lg-4\"><div class=\"card shadow-sm\"><div class=\"card-body\"><div class=\"text-muted small\">" + elem.crudl.__h(@@(it, "$title")) + "</div>"
+				h = h + "<div class=\"el-kpi-v\" data-el-kpi=\"" + elem.crudl.__h(mn) + "\">" + elem.crudl.__mval(@@(d, "&totals"), elem.crudl.__mdesc(d, mn)) + "</div><div class=\"el-kpi-d text-muted\">" + dh + "</div></div></div></div>"
+			}
+		}
+		h = h + "</div><div class=\"row g-3\">"
+		for i = 0; i < list.count(items)
+		{
+			ref it = list.obj(items, i)
+			kd = @@(it, "$kind")
+			if kd != "kpi"
+			{
+				ref d = @@(res, "&" + @@(it, "$report"))
+				h = h + "<div class=\"col-lg-6\"><div class=\"card shadow-sm\"><h5 class=\"card-header bg-white h6\">" + elem.crudl.__h(@@(it, "$title")) + "</h5><div class=\"card-body\">"
+				if kd == "table" { h = h + elem.crudl.__tabla(d, "el-inf mb-0") }
+				if kd == "chart"
+				{
+					// datos de la gráfica en un atributo (no en un <script>): etiquetas y una serie por medida
+					new cd {}
+					cd<"type">: @@(it, "$type")
+					ref labels = list.create()
+					ref sets = list.create()
+					ref ms = @@(d, "&measures")
+					ref rows = @@(d, "&rows")
+					if list.count(@@(d, "&groups")) > 0
+					{
+						for r = 0; r < list.count(rows)
+						{
+							ref row = list.obj(rows, r)
+							if not(@@(row, "#level") < list.count(@@(d, "&groups"))) { do list.addstr(labels, @@(row, "$label")) }
+						}
+						for k = 0; k < list.count(ms)
+						{
+							ref m = list.obj(ms, k)
+							if (@@(it, "$measure") == "" || @@(it, "$measure") == @@(m, "$name")) && @@(m, "$type") == "number"
+							{
+								new ds {}
+								ds<"label">: @@(m, "$title")
+								ref vals = list.create()
+								for r = 0; r < list.count(rows)
+								{
+									ref row = list.obj(rows, r)
+									if not(@@(row, "#level") < list.count(@@(d, "&groups"))) { do list.addnum(vals, @@(row, "#" + @@(m, "$name"))) }
+								}
+								ds<"data*">: vals
+								do list.add(sets, ds)
+							}
+						}
+					}
+					else
+					{
+						// sin group: una barra por medida con su total
+						new ds {}
+						ds<"label">: @@(it, "$title")
+						ref vals = list.create()
+						for k = 0; k < list.count(ms)
+						{
+							ref m = list.obj(ms, k)
+							if @@(m, "$type") == "number"
+							{
+								do list.addstr(labels, @@(m, "$title"))
+								do list.addnum(vals, @@(d, "#totals/" + @@(m, "$name")))
+							}
+						}
+						ds<"data*">: vals
+						do list.add(sets, ds)
+					}
+					cd<"labels*">: labels
+					cd<"datasets*">: sets
+					h = h + "<canvas data-el-chart=\"" + elem.crudl.__h(to.json(cd)) + "\"></canvas>"
+				}
+				h = h + "</div></div></div>"
+			}
+		}
+		h = h + "</div></div>"
+		h = h + "<script src=\"?_view=chart.js\"></script><script>(function(){" + elem.crudl.__js_filtros()
+		h = h + "var col=['#2f6fb0','#e08a2e','#3a9a5b','#c0504d','#7f63b8','#5aa5c7'];"
+		h = h + "function go(){if(!window.Chart){return setTimeout(go,100);}document.querySelectorAll('canvas[data-el-chart]').forEach(function(cv){var d=JSON.parse(cv.getAttribute('data-el-chart'));"
+		h = h + "d.datasets.forEach(function(s,i){s.backgroundColor=col[i%col.length];s.borderColor=col[i%col.length];s.borderWidth=d.type=='line'?2:0;s.tension=0.2;});"
+		h = h + "new Chart(cv,{type:d.type,data:{labels:d.labels,datasets:d.datasets},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:d.datasets.length>1}},scales:{y:{beginAtZero:true,ticks:{callback:function(v){return Number(v).toLocaleString('es-MX');}}}}}});});}go();})();</script>"
+		return elem.crudl.__raw(h, "text/html;charset=utf-8")
+	}
+
+	elem.crudl.list::&db, &params
+	{
+		v = field.dstr(params, "_view", "")
+		if v == "meta"
+		{
+			ref S = elem.model(@elem_cfg)
+			return elem.client_meta(S, @elem_name)
+		}
+		if v == "client.js"
+		{
+			ref S = elem.model(@elem_cfg)
+			js = file.rtext(elem.crudl.asset("element.client.js"))
+			js = js + "\nElementClient.register(" + to.json(elem.client_meta(S, @elem_name)) + ");\n"
+			return elem.crudl.__raw(js, "application/javascript;charset=utf-8")
+		}
+		if findstr(v, "buscar-") == 0
+		{
+			// input-key (data-source): espera un arreglo JSON de registros
+			if not(field.exist(params, "size")) { params<"size">: "50" }
+			@elem_cfg<"db*">: db
+			ref p = record.create()
+			p<"filter*">: elem.crudl.filtros(params)
+			p<"size">: val(field.dstr(params, "size", "50"))
+			ref res = elem.run(@elem_cfg, right(v, length(v) - 7), "list", p, @null)
+			if @@(res, "#ok") == 1 { return @@(res, "&data/items") }
+			return elem.crudl.respuesta(res)
+		}
+		if findstr(v, "informe-") == 0 { return elem.crudl.informe(db, params, right(v, length(v) - 8)) }
+		if v == "" && isset("@elem_indice") && elem.crudl.es_html() { return elem.crudl.indice(db) }
+		if findstr(v, "tablero-") == 0 { return elem.crudl.tablero(db, params, right(v, length(v) - 8)) }
+		if v == "chart.js"
+		{
+			// Chart.js 4.4.6 (MIT), la misma biblioteca de las gráficas de V12 (ventas/analysis) y de la suite fiscal
+			@http_context<"response/headers/Cache-Control">: "max-age=86400"
+			return elem.crudl.__raw(file.rtext(elem.crudl.asset("chart.umd.min.js")), "application/javascript;charset=utf-8")
+		}
+		if findstr(v, "lista-") == 0
+		{
+			if not(field.exist(params, "size")) { params<"size">: "500" }
+			return elem.crudl.run(db, "list", right(v, length(v) - 6), params, @null)
+		}
+		return elem.crudl.run(db, "list", @elem_name, params, @null)
+	}
+
+	elem.crudl.read::&db, &params
+	{
+		return elem.crudl.run(db, "read", @elem_name, params, @null)
+	}
+
+	elem.crudl.blank::&db, &params
+	{
+		return elem.crudl.run(db, "blank", @elem_name, params, @null)
+	}
+
+	elem.crudl.create::&db, &params, &data
+	{
+		op = "create"
+		id = trim(field.dstr(params, "_entity_id", ""))
+		if id != "" && id != @entity_id_blank { op = "update" }
+		v = trim(field.dstr(params, "_view", ""))
+		if v != "" { op = v }
+		do elem.crudl.desplegar(data, op == "create")
+		return elem.crudl.run(db, op, @elem_name, params, data)
+	}
+
+	elem.crudl.update::&db, &params, &data
+	{
+		do elem.crudl.desplegar(data, @false)
+		v = trim(field.dstr(params, "_view", ""))
+		if v != "" { return elem.crudl.run(db, v, @elem_name, params, data) }
+		return elem.crudl.run(db, "update", @elem_name, params, data)
+	}
+
+	elem.crudl.delete::&db, &params
+	{
+		return elem.crudl.run(db, "delete", @elem_name, params, @null)
+	}
+}

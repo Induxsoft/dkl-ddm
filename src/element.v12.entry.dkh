@@ -1,0 +1,59 @@
+#!
+/*
+	element.v12.entry.dkh — punto de entrada CRUD-L de V12 para un paquete hecho con elementos (ESPEC §12.5).
+	Es la plomería que antes escribía cada paquete en su entry-point.dkl. El paquete solo declara:
+
+		#include "dkli.dkh"
+		#!
+		module "paquete: punto de entrada"
+		{
+			@base_path = "paquete"
+			@elem_models = "_install/ddm/paquete.ddm, venta/venta.ddm"
+			#include "element.v12.entry.dkh"   // la extensión instalada con dkl-ddm en la raíz de Devkron
+		}
+
+	y en la carpeta de cada entidad (routes.json) un controller.dk con  do elem.crudl.bind("<elemento>").
+	Sesión: sin usuario de V12 se manda a webshell/lost.dk. Conexión: la que abre CRUD-L con la sesión
+	(dbr.alter_id). Privilegios: la acción declarada de cada operación (elem.v12.authorize).
+	Debe ir al final del módulo: incluye crudl/controller.dkl, que atiende la petición al incluirse.
+*/
+#include "functions.dkh"
+#include "serialize.dkh"
+#include "dbr.dkh"
+#include "text.dkh"
+#include "crudl/crudl.dk"
+#include "dbr.apps.dkl"
+#include "dbr.security.dkl"
+#include "ddm-element.dkh"
+#include "element.v12.dkh"
+#include "element.crudl.dkh"
+
+if not(isset("@path_root")) { @path_root = "" }
+
+if @@(@http_context, "$session/user/ids") == ""
+{
+	if file.exists("webshell/lost.dk") { include "webshell/lost.dk" }
+	else { @http_context<"response/headers/location">: "/" }
+	return
+}
+
+do crudl.loadRoutesJSON()
+
+@dbmvc_path = "crudl/"
+@auto_crud = @true
+@db_engine = "MY_SQL"
+@list_view = "list.dk"
+@form_view = "form.dk"
+@error_view = "error.dk"
+@entity_id_blank = "_new"
+@dkl_view_ext = ".dk"
+@websencia_ext = ".jsnwm"
+@crudl.user = ""
+@crudl.pwd = ""
+@crudl.qname = ""
+@crudl.enable_idreplacement = @true
+@path_template_protected = @path_root + "/_protected/default.htt"
+@ws = @@(@http_context, "request/get/ws")
+@crudl.access_privilege = '{ "access":[{"workspace":"' + @ws + '"}] }'
+
+#include "crudl/controller.dkl"

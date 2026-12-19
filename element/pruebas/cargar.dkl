@@ -1,0 +1,13 @@
+#include "dkli.dkh"
+#!
+program "cargar"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	ref args = commandline("=")
+	ref S = elem.compile(@@(args, "$model"))
+	if @@(args, "$element") != "" { do print(to.json(elem.element(S, @@(args, "$element")))) }
+	else { do print(to.json(S)) }
+}

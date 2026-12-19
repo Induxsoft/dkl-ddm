@@ -1,0 +1,213 @@
+motor: FB_SQL
+== datos base
+OK     Cliente C1 con zona por clave
+OK     la zona se lee anidada (Centro)
+OK     bool true se guarda y se lee como 1
+OK     Cliente C2
+OK     Producto P1
+OK     Producto P2
+OK     Producto P3
+OK     alta duplicada por clave [212]
+OK     referencia sin resolver (zona ZZZ) [207]
+OK     falta un campo required (codigo) [210]
+OK     falta un campo required (nombre) [210]
+== create / read (ida y vuelta)
+OK     Factura A con cliente por clave, parte y 2 partidas
+OK     folio asignado por set next() (protegido: se ignora el 77)
+OK     fixed documento = 4 (se ignora el 9)
+OK     set estado = 1 en create
+OK     compute total = sum(partidas.importe) = 24.33 (se ignora el 999)
+OK     virtual articulos = count(partidas)
+OK     la referencia no modifica al cliente
+OK     referencia anidada cliente.zona
+OK     parte domicilio guardada con el documento
+OK     virtual dentro de una parte
+OK     fecha ISO de ida y vuelta
+OK     sys_recver inicial 1
+OK     campo ajeno ignorado
+OK     compute de fila importe = round(cantidad * precio, 2)
+OK     referencia en fila (producto)
+OK     la columna de enlace no viaja en la fila
+OK     gancho ext de negocio ejecutado una vez
+OK     read por sys_pk
+OK     ida y vuelta: read == respuesta de create
+OK     segunda factura serie A
+OK     folio consecutivo 2 en serie A
+OK     factura serie B
+OK     folio 1 en serie B (next agrupado por serie)
+== claves declaradas
+OK     read por clave compuesta serie+folio
+OK     la clave compuesta resuelve al mismo documento
+OK     read por sys_guid
+OK     sys_guid resuelve al mismo documento
+OK     clave y sys_pk que no coinciden [208]
+OK     clave inexistente [205]
+OK     read sin identidad [209]
+OK     cliente inexistente por clave [207]
+OK     falta la referencia required (cliente) [210]
+OK     fila sin su referencia required (producto) [210]
+OK     cliente inexistente por sys_pk [207]
+OK     producto de una fila sin resolver [207]
+OK     los rechazos no dejaron documentos (transacción)
+== update y sys_recver
+OK     update de cabecera y colección
+OK     sys_recver sube a 2
+OK     la colección presente es la verdad completa (2 filas)
+OK     total recalculado (5*10.5 + 7 = 59.5)
+OK     la fila existente se actualiza (conserva sys_pk)
+OK     la parte no enviada se conserva
+OK     la fila quitada se borró de la base
+OK     update con sys_recver viejo [206]
+OK     update sin sys_recver [210]
+OK     update sin la colección
+OK     colección ausente no se toca
+OK     fila ajena al documento [205]
+== fixed y elementos sobre la misma tabla
+OK     una Factura no se lee como NotaCredito [205]
+OK     alta de NotaCredito (document sinónimo)
+OK     NotaCredito documento = 5
+OK     list de Factura
+OK     list de Factura excluye la NotaCredito (3)
+== operaciones propias
+OK     cancelar (estado 1 -> 3) sin ganchos
+OK     set estado = 3
+OK     cancelar de nuevo: compuerta when [203]
+OK     operation cancelar none en NotaCredito [202]
+OK     calcular (nowrite)
+OK     nowrite calcula el total (10)
+OK     nowrite no escribe filas
+OK     nowrite no escribe documentos
+== list
+OK     list por cliente.codigo
+OK     2 facturas de C1
+OK     orden por folio desc
+OK     las colecciones no viajan en list
+OK     list con in y página
+OK     paginación size 1 página 2
+OK     list con like y fields
+OK     fields recorta columnas
+OK     filtro con campo desconocido [303]
+OK     filtro con operador desconocido [302]
+== ganchos (lógica de negocio)
+OK     create con pre, init, pos y ext
+OK     orden de ganchos pre,init,pos,ext (obtuvo pre,init,pos,ext,)
+OK     lo que init y pos (paso 12b) dejan en ctx.doc se guarda
+OK     pre rechaza (sin partidas) [211]
+OK     pos falla [211]
+OK     si pos falla se revierte todo
+OK     falla no de negocio: con el nombre del gancho y 422
+OK     gancho con rise_error(409, texto) [211]
+OK     rise_error(409) del gancho: texto sin prefijo y HTTP 409 (La herramienta H1 ya está prestada)
+OK     el rechazo 409 revierte todo
+OK     ext falla: éxito con advertencia
+OK     advertencia 401
+OK     operación propia rechazada por su gancho [211]
+== folio, require, check y EnumModel
+OK     estado (ref a EnumModel) viaja como escalar
+OK     Cotizacion con folio de texto declarado
+OK     folio prefix COT- digits 5 (obtuvo COT-00001)
+OK     protected dentro de la colección: precio ignorado
+OK     segunda Cotizacion
+OK     folio consecutivo COT-00002
+OK     require serie [210]
+OK     mensaje declarado de require
+OK     check importe > 0 [210]
+OK     mensaje declarado de check
+OK     aprobar sin líneas (require de colección) [210]
+OK     aprobar (sin ganchos)
+OK     set aprobada = 1
+OK     aprobar de nuevo: when aprobada in (0) [203]
+OK     agregar línea a la segunda
+OK     check con expresión (importe >= 10000) [210]
+== default, summary y confirm
+OK     VentaMostrador sin precio en dos renglones
+OK     default precio = producto.precio (10.5) e importe 21
+OK     default no pisa un precio enviado (5)
+OK     default con precio vacío ("") toma el del producto (3.33)
+OK     total con precios predeterminados = 35.99 (obtuvo 35.99)
+OK     calcular (nowrite) aplica default sin guardar
+OK     calcular: total 14 con precio del producto
+OK     segunda VentaMostrador
+OK     list con summary
+OK     list pagina 1 de 2
+OK     summary total = sum(total) de todo el filtro = 105.99 (obtuvo 105.99)
+OK     summary count() = 2
+OK     summary max(total) = 70
+OK     list filtrado con summary
+OK     summary respeta el filtro (35.99, 1)
+OK     list sin summary declarado
+OK     sin summary declarado no hay campo summary
+OK     VentaMostrador con fecha
+OK     default por expresión no pisa la fecha enviada
+OK     calcular sin fecha
+OK     default fecha = today() con fecha vacía (2026-12-19T00:00:00)
+OK     blank aplica default por expresión
+OK     blank: fecha = today() (2026-12-19T00:00:00)
+OK     referencia como cadena = su clave de un campo
+OK     cliente "C2" resuelto por su clave
+OK     producto "P1" con precio predeterminado; producto vacío sin precio (total 10.5)
+== filtro o, summary by, count(campo = valor), hours/days y order por omisión
+OK     filtro o (cliente.codigo|notas like C1)
+OK     filtro o: 2 ventas de C1 (obtuvo 2)
+OK     filtro o con igualdad
+OK     filtro o con =: 1 venta de C2
+OK     filtro o con un campo desconocido [303]
+OK     list con order por omisión y summary by
+OK     order "-total" por omisión: primero el mayor (70)
+OK     order de la petición gana
+OK     order de la petición reemplaza el declarado
+OK     summary by cliente: 2 grupos
+OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"e3283b4945c247d6947a9a491cdf6af8","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
+OK     grupo C2: 70
+OK     summary sin by: total general 105.99 y count(documento = 7) = 3
+OK     virtual hours/days viajan en list
+OK     hours/days con fecha fija
+OK     days(today(), fecha) = 351 (obtuvo 351)
+OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8430.881111111111111111111111)
+OK     list de renglones con summary by ruta de referencia
+OK     summary by venta.cliente: 2 grupos
+OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"e3283b4945c247d6947a9a491cdf6af8","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"cb2c62dc8c054ba5b30c21e259c18ff4","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
+OK     summary by campo escalar (producto.codigo): llave P1
+OK     hours() con ruta venta.fecha en list
+OK     order por omisión producto.codigo
+OK     summary by con fields acotados
+OK     summary by une sus referencias aunque fields no las pida
+== report: periodo, order/limit, niveles con subtotales, periodo por omisión, compare
+OK     report por mes
+OK     por mes: suma de los meses = total = SQL (197.99)
+OK     por mes: llave aaaa-mm y etiqueta «Mes aaaa» (2026-12, Diciembre 2026)
+OK     max de una fecha sale como fecha (2026-12-19T00:00:00)
+OK     report con order -importe y limit 1
+OK     limit 1: el producto que más vende (103.00)
+OK     report de dos niveles
+OK     dos niveles: un subtotal por cliente (2) y subtotales = renglones = total
+OK     periodo por omisión aplicado (1927-01-14)
+OK     report con compare
+OK     compare: totales del periodo anterior (sin datos: 0)
+OK     report inexistente [202]
+OK     dashboard cargado: 3 elementos, kpi con compare y su nota
+OK     dashboard: corren los 3 informes del tablero (3 bien)
+OK     confirm queda en la operación
+== save
+OK     save crea si no existe
+OK     save actualiza si existe (sin sys_recver)
+OK     save conserva lo no enviado
+OK     save sin clave [209]
+== blank
+OK     blank de Factura
+OK     blank con fixed y set sin base
+== delete
+OK     delete físico de Factura
+OK     se borran sus partidas
+OK     se borra su parte (domicilio)
+OK     leer lo borrado [205]
+OK     delete lógico de Cliente por clave
+OK     la fila queda con sys_deleted = 1
+OK     el borrado lógico no se lee [205]
+== errores
+OK     elemento inexistente [201]
+OK     elemento abstracto [201]
+OK     operación inexistente [202]
+
+Pasan: 193  Fallan: 0
+

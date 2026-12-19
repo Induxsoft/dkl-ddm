@@ -1,0 +1,153 @@
+#!
+/*
+	element.client.dkh — descripción de un elemento para el cliente declarativo (element.client.js, ESPEC §14.2).
+	elem.client_meta(S, nombre) devuelve un registro JSON con campos, compute/virtual (expresiones del mini lenguaje,
+	que el cliente evalúa con su propio intérprete), default, referencias (con el elemento de búsqueda), partes,
+	colecciones, operaciones (write, when, confirm) y summary. No incluye ganchos ni nada de la base.
+*/
+module "Descripción de elementos para el cliente:"
+{
+	// Elemento no abstracto cuya entidad es «entity» (para buscar una referencia con _view=buscar-<elemento>)
+	elem.client.__lookup::&S, entity
+	{
+		ref els = @@(S, "&elements")
+		ref ks = list.create_from_fields(els)
+		for i = 0; i < list.count(ks)
+		{
+			ref e = @@(els, "&" + list.str(ks, i))
+			if @@(e, "$entity") == entity && not(@@(e, "#abstract")) && field.exist(@@(e, "&operations"), "list") { return list.str(ks, i) }
+		}
+		return ""
+	}
+
+	elem.client.__struct::&S, &st
+	{
+		new m {}
+		ref fields = record.create()
+		ref fs = @@(st, "&fields")
+		ref fk = list.create_from_fields(fs)
+		for i = 0; i < list.count(fk)
+		{
+			ref f = @@(fs, "&" + list.str(fk, i))
+			new d {}
+			d<"type">: @@(f, "$type")
+			if @@(f, "$type") == "decimal" { d<"scale">: @@(f, "#scale") }
+			d<"protected">: if(@@(f, "#protected"), 1, 0)
+			if elem.__has(f, "computed") { d<"computed">: 1 }
+			fields<list.str(fk, i) + "*">: d
+		}
+		m<"fields*">: fields
+		ref cl = list.create()
+		ref co = @@(st, "&computes")
+		if not(isnull(co))
+		{
+			ref ck = list.create_from_fields(co)
+			for i = 0; i < list.count(ck)
+			{
+				ref par = list.create()
+				do list.addstr(par, list.str(ck, i))
+				do list.addstr(par, @@(co, "$" + list.str(ck, i) + "/expr"))
+				do list.add(cl, par)
+			}
+		}
+		m<"computes*">: cl
+		ref vl = list.create()
+		ref vs = @@(st, "&virtuals")
+		if not(isnull(vs))
+		{
+			ref vk = list.create_from_fields(vs)
+			for i = 0; i < list.count(vk)
+			{
+				ref par2 = list.create()
+				do list.addstr(par2, list.str(vk, i))
+				do list.addstr(par2, @@(vs, "$" + list.str(vk, i) + "/expr"))
+				do list.add(vl, par2)
+			}
+		}
+		m<"virtuals*">: vl
+		ref dl = record.create()
+		ref ds = @@(st, "&defaults")
+		if not(isnull(ds))
+		{
+			ref dk = list.create_from_fields(ds)
+			for i = 0; i < list.count(dk)
+			{
+				new dd {}
+				dd<"ref">: @@(ds, "$" + list.str(dk, i) + "/ref")
+				dd<"field">: @@(ds, "$" + list.str(dk, i) + "/field")
+				dl<list.str(dk, i) + "*">: dd
+			}
+		}
+		m<"defaults*">: dl
+		ref refs = record.create()
+		ref rs = @@(st, "&refs")
+		ref rk = list.create_from_fields(rs)
+		for i = 0; i < list.count(rk)
+		{
+			ref r = @@(rs, "&" + list.str(rk, i))
+			new rd {}
+			rd<"entity">: @@(r, "$entity")
+			rd<"lookup">: elem.client.__lookup(S, @@(r, "$entity"))
+			rd<"keys*">: @@(r, "&keys")
+			rd<"fields*">: list.create_from_fields(@@(r, "&fields"))
+			rd<"protected">: if(@@(r, "#protected"), 1, 0)
+			refs<list.str(rk, i) + "*">: rd
+		}
+		m<"refs*">: refs
+		ref subs = list.of("parts", "collections")
+		for j = 0; j < list.count(subs)
+		{
+			sk = list.str(subs, j)
+			ref out = record.create()
+			ref ss = @@(st, "&" + sk)
+			ref sn = list.create_from_fields(ss)
+			for i = 0; i < list.count(sn)
+			{
+				out<list.str(sn, i) + "*">: elem.client.__struct(S, @@(ss, "&" + list.str(sn, i)))
+			}
+			m<sk + "*">: out
+		}
+		return m
+	}
+
+	elem.client_meta::&S, name
+	{
+		ref E = elem.element(S, name)
+		ref m = elem.client.__struct(S, E)
+		m<"name">: @@(E, "$name")
+		m<"keys*">: @@(E, "&keys")
+		ref ops = record.create()
+		ref os = @@(E, "&operations")
+		ref ok = list.create_from_fields(os)
+		for i = 0; i < list.count(ok)
+		{
+			ref o = @@(os, "&" + list.str(ok, i))
+			new d {}
+			d<"standard">: if(@@(o, "#standard"), 1, 0)
+			d<"write">: if(@@(o, "#write"), 1, 0)
+			d<"action">: @@(o, "$action")
+			d<"confirm">: @@(o, "$confirm")
+			if elem.__has(o, "when")
+			{
+				new w {}
+				w<"field">: @@(o, "$when/field")
+				w<"in*">: @@(o, "&when/in")
+				d<"when*">: w
+			}
+			ops<list.str(ok, i) + "*">: d
+		}
+		m<"operations*">: ops
+		ref sm = record.create()
+		ref ss = @@(E, "&summaries")
+		if not(isnull(ss))
+		{
+			ref sk = list.create_from_fields(ss)
+			for i = 0; i < list.count(sk)
+			{
+				sm<list.str(sk, i)>: @@(ss, "$" + list.str(sk, i) + "/expr")
+			}
+		}
+		m<"summaries*">: sm
+		return m
+	}
+}

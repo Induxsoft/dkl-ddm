@@ -1,0 +1,143 @@
+#include "dkli.dkh"
+#!
+program "generadores"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+	#include "../../src/element.sample.dkh"
+	#include "../../src/element.js.dkh"
+
+	/*
+		Pruebas de los generadores (ESPEC §13 y §14). Ejecutar desde pruebas/modelo:
+			/opt/devkron2/dkl ../generadores.dkl model=ventas.ddm -hide-log
+		Escribe ../salidas/factura.viewmodel.json y ../salidas/modelo.js (para js.test.mjs).
+	*/
+	@ok = 0
+	@fallas = 0
+
+	caso::nombre, cond
+	{
+		if cond
+		{
+			@ok = @ok + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	contiene::s, sub
+	{
+		return findstrex(s, sub, @true) >= 0
+	}
+
+	ref args = commandline("=")
+	modelo = @@(args, "$model")
+	if modelo == "" { modelo = "ventas.ddm" }
+	ref S = elem.compile(modelo)
+	ref E = elem.element(S, "Factura")
+
+	// ------------------------------------------------ viewmodel de ejemplo
+	ref vm = elem.sample_viewmodel(S, "Factura")
+	ref vm2 = elem.sample_viewmodel(S, "Factura")
+	do caso("viewmodel determinista (dos corridas iguales)", to.json(vm) == to.json(vm2))
+	do caso("viewmodel por vista: documento y lista", field.exist(vm, "documento") && field.exist(vm, "lista"))
+	ref d = @@(vm, "&documento/output")
+	do caso("documento.parameters._entity_id = 1", @@(vm, "$documento/parameters/_entity_id") == "1")
+	ref lit = @@(vm, "&lista/output/items")
+	do caso("lista.output: 3 items, page 1, size 50, total 3", list.count(lit) == 3 && @@(vm, "#lista/output/page") == 1 && @@(vm, "#lista/output/size") == 50 && @@(vm, "#lista/output/total") == 3)
+	do caso("lista: items sin colecciones y sys_pk 1, 2, 3", not(field.exist(list.obj(lit, 0), "partidas")) && @@(list.obj(lit, 2), "#sys_pk") == 3)
+	do caso("lista: sys_guid distintos de 32 hex", @@(list.obj(lit, 1), "$sys_guid") != @@(list.obj(lit, 2), "$sys_guid") && length(@@(list.obj(lit, 1), "$sys_guid")) == 32)
+	do caso("renglones con sys_guid de 32 hex", length(@@(list.obj(@@(d, "&partidas"), 0), "$sys_guid")) == 32)
+	ref vmm = elem.sample_viewmodel(S, "VentaMostrador")
+	ref smm = @@(vmm, "&lista/output/summary")
+	tsum = 0
+	for i = 0; i < 3
+	{
+		tsum = tsum + @@(list.obj(@@(vmm, "&lista/output/items"), i), "#total")
+	}
+	do caso("lista.summary: total = suma de los 3 items, documentos = 3", @@(smm, "#total") == tsum && @@(smm, "#documentos") == 3)
+	ref vmq = elem.sample_viewmodel(S, "Cotizacion")
+	do caso("folio declarado aplicado (COT-00001): " + @@(vmq, "$documento/output/clave"), @@(vmq, "$documento/output/clave") == "COT-00001")
+
+	// todos los campos, refs, partes, colecciones y virtuales del elemento están en el documento
+	faltan = ""
+	ref grupos = list.of("fields", "refs", "parts", "collections", "virtuals")
+	for g = 0; g < list.count(grupos)
+	{
+		ref gr = @@(E, "&" + list.str(grupos, g))
+		ref gk = list.create_from_fields(gr)
+		for i = 0; i < list.count(gk)
+		{
+			if not(field.exist(d, list.str(gk, i))) { faltan = faltan + " " + list.str(gk, i) }
+		}
+	}
+	do caso("misma forma que read (faltan:" + faltan + ")", faltan == "")
+	do caso("sys_pk = 1", d.sys_pk == 1)
+	do caso("sys_guid de 32 hex", length(d.sys_guid) == 32 && not(containschar(d.sys_guid, "ghijklmnopqrstuvwxyz-")))
+	do caso("sys_recver = 1", d.sys_recver == 1)
+	do caso("fixed documento = 4", d.documento == 4)
+	do caso("estado = primer valor del when (1)", d.estado == 1)
+	do caso("folio = 1001", d.folio == 1001)
+	do caso("serie = A", d.serie == "A")
+	do caso("fecha ISO", d.fecha == "2026-12-17T10:30:00")
+	do caso("cliente.codigo = C001", d.cliente.codigo == "C001")
+	do caso("cliente.zona.clave = Z001", d.cliente.zona.clave == "Z001")
+	do caso("cliente sin sys_recver (solo campos declarados)", not(field.exist(@@(d, "&cliente"), "sys_recver")))
+	do caso("domicilio.cp = 58000", d.domicilio.cp == "58000")
+	ref partidas = @@(d, "&partidas")
+	do caso("partidas con 2 filas", list.count(partidas) == 2)
+	ref p0 = list.obj(partidas, 0)
+	ref p1 = list.obj(partidas, 1)
+	do caso("partida sin columna de enlace iventa (P15)", not(field.exist(p0, "iventa")))
+	do caso("producto anidado P001 / P002", p0.producto.codigo == "P001" && p1.producto.codigo == "P002")
+	do caso("importe = round(cantidad * precio, 2)", p0.importe == elem.round(p0.cantidad * p0.precio, 2) && p1.importe == elem.round(p1.cantidad * p1.precio, 2))
+	do caso("total = suma de importes (" + str(d.total) + ")", d.total == p0.importe + p1.importe)
+	do caso("virtual articulos = 2", d.articulos == 2)
+	do caso("cadenas respetan size", length(d.serie) <= 10 && length(d.cliente.zona.clave) <= 10)
+
+	// ------------------------------------------------ clase JS
+	ref C = elem.element(S, "Cliente")
+	ref vmc = elem.sample_viewmodel(S, "Cliente")
+	do caso("Cliente: viewmodel con activo bool = 1 y limite decimal", @@(vmc, "#documento/output/activo") == 1 && @@(vmc, "#documento/output/limite") == 125.50)
+
+	js = elem.js_module(S)
+	do caso("modulo: class Factura", contiene(js, "export class Factura {"))
+	do caso("modulo: class NotaCredito", contiene(js, "export class NotaCredito {"))
+	do caso("modulo: class Cliente y Producto", contiene(js, "export class Cliente {") && contiene(js, "export class Producto {"))
+	do caso("modulo: sin la abstracta Foliado", not(contiene(js, "class Foliado")))
+	do caso("modulo: importe traducido", contiene(js, "['importe', (r) => _n(_round(_v(r['cantidad']) * _v(r['precio']), 2))]"))
+	do caso("modulo: total traducido", contiene(js, "['total', (r) => _n(_agg(r['partidas'], 'importe', 'sum'))]"))
+	do caso("modulo: virtual articulos traducido", contiene(js, "['articulos', (r) => _n(_agg(r['partidas'], '', 'count'))]"))
+	do caso("modulo: when de cancelar", contiene(js, "\"cancelar\":{\"standard\":0,\"write\":1,\"action\":\"VD14\",\"when\":{\"field\":\"estado\",\"in\":[1,2]}}"))
+
+	// traducción de expresiones sueltas (mini lenguaje completo)
+	ref st = @@(E, "&collections/partidas")
+	ref c1 = elem.x.compile("if(cantidad > 2 and not(precio < 1), abs(-cantidad), ifnull(precio, 0) / 2)", st)
+	x1 = elem.js.__expr(c1)
+	do caso("expr: if/and/not/abs/ifnull -> " + x1, x1 == "_n(_if(_v(r['cantidad']) > 2 && _not(_v(r['precio']) < 1), Math.abs( - _v(r['cantidad'])), _ifnull(r['precio'], 0) / 2))")
+	ref c2 = elem.x.compile("next(folio, serie)", E)
+	do caso("expr: next() no se traduce", elem.js.__expr(c2) == "")
+	ref c3 = elem.x.compile("max(partidas.importe) - min(partidas.importe) + avg(partidas.cantidad)", E)
+	x3 = elem.js.__expr(c3)
+	do caso("expr: max/min/avg -> " + x3, x3 == "_n(_agg(r['partidas'], 'importe', 'max') - _agg(r['partidas'], 'importe', 'min') + _agg(r['partidas'], 'cantidad', 'avg'))")
+
+	// ------------------------------------------------ salidas
+	do dir.ensure("../salidas")
+	do file.wtext("../salidas/factura.viewmodel.json", to.json(vm))
+	do file.wtext("../salidas/modelo.js", js)
+	do caso("salidas escritas", file.exists("../salidas/factura.viewmodel.json") && file.exists("../salidas/modelo.js"))
+
+	do print("")
+	do print("Resumen: " + str(@ok) + " OK, " + str(@fallas) + " FALLA")
+	if @fallas > 0 { do rise_error(1, "Hubo " + str(@fallas) + " fallas") }
+}

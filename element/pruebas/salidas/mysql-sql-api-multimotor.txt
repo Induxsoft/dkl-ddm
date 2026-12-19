@@ -1,0 +1,26 @@
+SQL| SELECT COUNT(*) FROM `venta` `t0` LEFT JOIN `cliente` `t1` ON `t0`.`icliente` = `t1`.`sys_pk` WHERE `t0`.`documento` = @w0 AND `t0`.`serie` = @w1
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`serie` AS `a3`, `t0`.`folio` AS `a4`, `t1`.`sys_pk` AS `a5`, `t1`.`nombre` AS `a6` FROM `venta` `t0` LEFT JOIN `cliente` `t1` ON `t0`.`icliente` = `t1`.`sys_pk` WHERE `t0`.`documento` = @w0 AND `t0`.`serie` = @w1 ORDER BY `t0`.`folio` DESC LIMIT 10 OFFSET 0
+SQL| SELECT `t0`.`sys_pk` AS `pk` FROM `producto` `t0` WHERE `t0`.`codigo` = @w0
+SQL| SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')
+SQL| SELECT REPLACE(UUID(),'-','')
+SQL| INSERT INTO `producto` (`codigo`, `descripcion`, `precio`, `sys_timestamp`, `sys_guid`, `sys_recver`, `sys_dtcreated`) VALUES (@p_codigo, @p_descripcion, @p_precio, @p_sys_timestamp, @p_sys_guid, @p_sys_recver, @p_sys_dtcreated)
+SQL| SELECT LAST_INSERT_ID()
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w1 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w0 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT `t0`.`sys_pk` AS `pk` FROM `producto` `t0` WHERE `t0`.`codigo` = @w0
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w1 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w0 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT IFNULL(`sys_recver`,0) FROM `producto` WHERE `sys_pk` = @v FOR UPDATE
+SQL| SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')
+SQL| UPDATE `producto` SET `codigo` = @p_codigo, `descripcion` = @p_descripcion, `precio` = @p_precio, `sys_timestamp` = @p_sys_timestamp, `sys_recver` = IFNULL(`sys_recver`,0) + 1 WHERE `sys_pk` = @p__pk
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w1 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w0 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT IFNULL(`sys_recver`,0) FROM `producto` WHERE `sys_pk` = @v FOR UPDATE
+SQL| SELECT `t0`.`sys_pk` AS `pk` FROM `producto` `t0` WHERE `t0`.`codigo` = @w0
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w1 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')
+SQL| UPDATE `producto` SET `codigo` = @p_codigo, `descripcion` = @p_descripcion, `precio` = @p_precio, `sys_timestamp` = @p_sys_timestamp, `sys_recver` = IFNULL(`sys_recver`,0) + 1 WHERE `sys_pk` = @p__pk
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w2 ORDER BY `t0`.`sys_pk` ASC
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w0 ORDER BY `t0`.`sys_pk` ASC
+SQL| DELETE FROM `producto` WHERE `sys_pk` = @p__pk
+SQL| SELECT `t0`.`sys_pk` AS `a0`, `t0`.`sys_guid` AS `a1`, `t0`.`sys_recver` AS `a2`, `t0`.`codigo` AS `a3`, `t0`.`descripcion` AS `a4`, `t0`.`precio` AS `a5` FROM `producto` `t0` WHERE `t0`.`sys_pk` = @w0 ORDER BY `t0`.`sys_pk` ASC

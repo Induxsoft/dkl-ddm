@@ -1,0 +1,34 @@
+== 1. validador: modelo de pruebas (0 errores esperados)
+ventas.ddm:90: W131 [DocVenta] 1 gancho(s) DKL declarados: deben ser solo lógica de negocio (folios, importes, totales y cambios de estado se declaran con set/compute)
+ventas.ddm:230: W131 [VentaConGanchos] 4 gancho(s) DKL declarados: deben ser solo lógica de negocio (folios, importes, totales y cambios de estado se declaran con set/compute)
+10 elemento(s), 0 error(es), 2 aviso(s)
+
+== 2. validador: modelo con errores (10 + 5 errores esperados)
+OK     10 errores reportados
+OK     5 errores de operaciones y bloques
+== 3. motor contra MySQL
+== datos base
+== create / read (ida y vuelta)
+== claves declaradas
+== update y sys_recver
+== fixed y elementos sobre la misma tabla
+== operaciones propias
+== list
+== ganchos (lógica de negocio)
+== folio, require, check y EnumModel
+== default, summary y confirm
+== filtro o, summary by, count(campo = valor), hours/days y order por omisión
+== report: periodo, order/limit, niveles con subtotales, periodo por omisión, compare
+== save
+== blank
+== delete
+== errores
+
+Pasan: 192  Fallan: 0
+== 4. endpoint REST (simulado en consola, sobre los datos del paso 3)
+Pasan: 14  Fallan: 0
+== 5. generadores (viewmodel y JS)
+
+# pass 10
+# fail 0
+== resultado: 0 grupo(s) con fallas

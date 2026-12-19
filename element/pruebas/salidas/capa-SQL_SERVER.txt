@@ -1,0 +1,25 @@
+select: SELECT [t0].[folio] AS [a0], CONVERT(VARCHAR(19),[t0].[fecha],126) AS [a1], CAST([t1].[activo] AS INT) AS [a2], CONVERT(VARCHAR(10),[t0].[fecha],23) AS [a3], CONVERT(VARCHAR(8),[t0].[fecha],108) AS [a4] FROM [venta] [t0] LEFT JOIN [cliente] [t1] ON [t0].[icliente] = [t1].[sys_pk] WHERE [t0].[fecha] >= @w0 AND [t0].[serie] LIKE '%' + @w1 + '%' AND [t0].[serie] LIKE @w2 + '%' AND [t0].[folio] IN (@w3,@w4) AND ([t0].[sys_deleted] IS NULL OR [t0].[sys_deleted] = 0) AND ([t1].[codigo] = @w5 OR [t0].[notas] IS NULL) AND [t0].[total] <> @w6 ORDER BY [t0].[sys_pk] ASC OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY
+count: SELECT COUNT(*) FROM [venta] [t0] LEFT JOIN [cliente] [t1] ON [t0].[icliente] = [t1].[sys_pk] WHERE [t0].[fecha] >= @w0 AND [t0].[serie] LIKE '%' + @w1 + '%' AND [t0].[serie] LIKE @w2 + '%' AND [t0].[folio] IN (@w3,@w4) AND ([t0].[sys_deleted] IS NULL OR [t0].[sys_deleted] = 0) AND ([t1].[codigo] = @w5 OR [t0].[notas] IS NULL) AND [t0].[total] <> @w6
+select2: SELECT SUM(x) AS [s0] FROM [venta] [t0] WITH (UPDLOCK, ROWLOCK) GROUP BY [t0].[serie], G ORDER BY Q DESC OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY
+period day: CONVERT(VARCHAR(10),[t0].[fecha],23)
+period week: CONVERT(VARCHAR(10),DATEADD(DAY,-(DATEDIFF(DAY,'19000101',[t0].[fecha]) % 7),CAST([t0].[fecha] AS DATE)),23)
+period month: CONVERT(VARCHAR(7),[t0].[fecha],23)
+period year: CONVERT(VARCHAR(4),[t0].[fecha],23)
+range today: SELECT CONVERT(VARCHAR(10),CAST(GETDATE() AS DATE),23) AS [d1], CONVERT(VARCHAR(10),CAST(GETDATE() AS DATE),23) AS [d2]
+range week: SELECT CONVERT(VARCHAR(10),DATEADD(DAY,-(DATEDIFF(DAY,'19000101',CAST(GETDATE() AS DATE)) % 7),CAST(GETDATE() AS DATE)),23) AS [d1], CONVERT(VARCHAR(10),DATEADD(DAY,6,DATEADD(DAY,-(DATEDIFF(DAY,'19000101',CAST(GETDATE() AS DATE)) % 7),CAST(GETDATE() AS DATE))),23) AS [d2]
+range month: SELECT CONVERT(VARCHAR(10),DATEFROMPARTS(YEAR(CAST(GETDATE() AS DATE)),MONTH(CAST(GETDATE() AS DATE)),1),23) AS [d1], CONVERT(VARCHAR(10),EOMONTH(CAST(GETDATE() AS DATE)),23) AS [d2]
+range year: SELECT CONVERT(VARCHAR(10),DATEFROMPARTS(YEAR(CAST(GETDATE() AS DATE)),1,1),23) AS [d1], CONVERT(VARCHAR(10),DATEFROMPARTS(YEAR(CAST(GETDATE() AS DATE)),12,31),23) AS [d2]
+range last 7: SELECT CONVERT(VARCHAR(10),DATEADD(DAY,-6,CAST(GETDATE() AS DATE)),23) AS [d1], CONVERT(VARCHAR(10),CAST(GETDATE() AS DATE),23) AS [d2]
+prev: SELECT CONVERT(VARCHAR(10),CASE WHEN DATEPART(DAYOFYEAR,CAST(@a AS DATE)) = 1 AND CAST(@b AS DATE) = DATEFROMPARTS(YEAR(CAST(@a AS DATE)),12,31) THEN DATEADD(YEAR,-1,CAST(@a AS DATE)) WHEN DAY(CAST(@a AS DATE)) = 1 AND CAST(@b AS DATE) = EOMONTH(CAST(@a AS DATE)) THEN DATEADD(MONTH,-1,CAST(@a AS DATE)) ELSE DATEADD(DAY,-(DATEDIFF(DAY,CAST(@a AS DATE),CAST(@b AS DATE)) + 1),CAST(@a AS DATE)) END,23) AS [d1], CONVERT(VARCHAR(10),DATEADD(DAY,-1,CAST(@a AS DATE)),23) AS [d2]
+insert: INSERT INTO [venta] ([serie], [folio], [fecha], [sys_timestamp]) VALUES (@p_serie, @p_folio, @p_fecha, @p_sys_timestamp)
+update: UPDATE [venta] SET [serie] = @p_serie, [folio] = @p_folio, [fecha] = @p_fecha, [sys_timestamp] = @p_sys_timestamp, [sys_recver] = COALESCE([sys_recver],0) + 1 WHERE [sys_pk] = @p__pk
+update2: UPDATE [venta] SET [serie] = @p_serie, [folio] = @p_folio, [fecha] = @p_fecha, [sys_timestamp] = @p_sys_timestamp WHERE [sys_pk] = @p__pk
+delete: DELETE FROM [venta] WHERE [sys_pk] = @p__pk
+last_id: SELECT CAST(SCOPE_IDENTITY() AS INT)
+guid: SELECT LOWER(REPLACE(CONVERT(VARCHAR(36),NEWID()),'-',''))
+now: GETDATE()
+next: SELECT COALESCE(MAX([t0].[folio]),0) + 1 FROM [venta] [t0] WITH (UPDLOCK, HOLDLOCK) WHERE [t0].[serie] = @w0 AND [t0].[folio] LIKE @w1 + '%'
+next_prefixed: SELECT COALESCE(MAX(TRY_CAST(SUBSTRING([t0].[folio],4,4000) AS BIGINT)),0) + 1 FROM [venta] [t0] WITH (UPDLOCK, HOLDLOCK) WHERE [t0].[serie] = @w0 AND [t0].[folio] LIKE @w1 + '%'
+out bool: CAST(x AS INT)
+ident: [t0].[sys_pk]
+

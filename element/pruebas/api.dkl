@@ -1,0 +1,109 @@
+#include "dkli.dkh"
+#!
+/*
+	api.dkl — prueba del endpoint REST simulando @http_context en la consola (prototipo 2026-12-17)
+	Después de pruebas.dkl (usa sus datos). Desde la carpeta del laboratorio:
+		/opt/devkron2/dkl <ruta>/pruebas/api.dkl db=lab@ddmelem model=ventas.ddm -hide-log
+*/
+program "pruebas-api"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+	#include "../../src/element.sample.dkh"
+	#include "../../src/element.api.dkh"
+
+	prueba.avisar::&ctx
+	{
+		return 1
+	}
+
+	@pasan = 0
+	@fallas = 0
+
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	// Simula una petición y devuelve {status, body}
+	pide::&cfg, metodo, el, id, op, get, body
+	{
+		new hc {}
+		new rq {}
+		new hd {}
+		hd<"REQUEST_METHOD">: metodo
+		rq<"headers*">: hd
+		ref g = from.json(get)
+		g<"element">: el
+		if id != "" { g<"id">: id }
+		if op != "" { g<"op">: op }
+		rq<"get*">: g
+		rq<"POST_STRING">: body
+		hc<"request*">: rq
+		new rs {}
+		new rh {}
+		rs<"headers*">: rh
+		hc<"response*">: rs
+		ref @http_context = hc
+		do elem.api.handle(cfg)
+		new r {}
+		r<"status">: val(@@(hc, "$response/http_status"))
+		r<"body*">: from.json(@@(hc, "$response/text"))
+		return r
+	}
+
+	ref args = commandline("=")
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	cfg<"elements">: "Factura,Cliente,Producto"
+	// motor de la conexión (MY_SQL por omisión): engine=SQL_SERVER|POSTGRE_SQL|FB_SQL
+	cfg<"engine">: field.dstr(args, "engine", "MY_SQL")
+
+	ref r = pide(cfg, "GET", "Factura", "", "", '{"f.serie":"A","sort":"-folio","size":"10","fields":"folio,cliente.nombre"}', "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/total") >= 1, "GET lista con f.serie, sort y fields")
+	ref r = pide(cfg, "GET", "Factura", "blank", "", "{}", "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/documento") == 4, "GET blank")
+	ref r = pide(cfg, "GET", "Factura", "sample", "", "{}", "")
+	do verifica(@@(r, "#status") == 200 && field.exist(@@(r, "&body/data"), "documento"), "GET sample (viewmodel)")
+	ref r = pide(cfg, "POST", "Producto", "", "", "{}", '{"codigo":"API1","descripcion":"Por API","precio":5}')
+	do verifica(@@(r, "#status") == 200 && @@(r, "$body/data/codigo") == "API1", "POST crea")
+	pk = @@(r, "#body/data/sys_pk")
+	ref r = pide(cfg, "GET", "Producto", str(pk), "", "{}", "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/precio") == 5, "GET por id")
+	ref r = pide(cfg, "GET", "Producto", "key", "", '{"codigo":"API1"}', "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/sys_pk") == pk, "GET por clave")
+	ref r = pide(cfg, "PUT", "Producto", str(pk), "", "{}", '{"sys_recver":1,"precio":6}')
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/sys_recver") == 2, "PUT actualiza")
+	ref r = pide(cfg, "PUT", "Producto", str(pk), "", "{}", '{"sys_recver":1,"precio":7}')
+	do verifica(@@(r, "#status") == 409 && @@(r, "#body/error/code") == 206, "PUT con versión vieja: 409")
+	ref r = pide(cfg, "PUT", "Producto", "", "", "{}", '{"codigo":"API1","precio":8}')
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/precio") == 8, "PUT sin id: save por clave")
+	ref r = pide(cfg, "DELETE", "Producto", str(pk), "", "{}", "")
+	do verifica(@@(r, "#status") == 200, "DELETE")
+	ref r = pide(cfg, "GET", "Producto", str(pk), "", "{}", "")
+	do verifica(@@(r, "#status") == 404, "GET de lo borrado: 404")
+	ref r = pide(cfg, "POST", "Factura", "-", "calcular", "{}", '{"partidas":[{"cantidad":2,"precio":3}]}')
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/total") == 6, "POST operación nowrite sin documento")
+	ref r = pide(cfg, "GET", "VentaConGanchos", "", "", "{}", "")
+	do verifica(@@(r, "#status") == 404, "elemento no expuesto: 404")
+	ref r = pide(cfg, "POST", "Producto", "", "", "{}", '{"codigo":"API2","descripcion":"x"')
+	do verifica(@@(r, "#status") == 500 || @@(r, "#status") == 400, "JSON mal formado no tumba el endpoint")
+
+	do elem.close(cfg)
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+	if @fallas > 0 { do rise_error(1, "Hay pruebas que fallan") }
+}

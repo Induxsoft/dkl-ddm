@@ -1,0 +1,46 @@
+#include "dkli.dkh"
+#!
+/*
+	ejecutar.dkl — ejecuta una lista JSON de sentencias [{"sql": "...", "ignore": 0|1}] en una conexión.
+	Uso (desde la carpeta del laboratorio, donde están connections.xml y adapters.xml):
+		dkl <ruta>/ejecutar.dkl db=<conexion@grupo> sql=<archivo.json> -hide-log
+	ignore=1: un error de esa sentencia no detiene (DROP TABLE de lo que no existe).
+*/
+program "ejecutar-sql"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+
+	intenta::&db, sql
+	{
+		do dbr.execute(db, sql, @null)
+		return 1
+		exception
+		{
+			do clear_exceptions()
+			return 0
+		}
+	}
+
+	ref args = commandline("=")
+	ref db = dbr.open(@@(args, "$db"))
+	ref l = from.json(file.rtext(@@(args, "$sql")))
+	ok = 0
+	ign = 0
+	for i = 0; i < list.count(l)
+	{
+		ref s = list.obj(l, i)
+		if @@(s, "#ignore")
+		{
+			if not(intenta(db, @@(s, "$sql"))) { ign = ign + 1 }
+		}
+		else
+		{
+			do dbr.execute(db, @@(s, "$sql"), @null)
+			ok = ok + 1
+		}
+	}
+	do dbr.close(db)
+	do print("ejecutadas: " + str(ok) + "  (drop con error ignorado: " + str(ign) + ")")
+}

@@ -18,7 +18,9 @@ program
 
     @dbm_engine = "FB_SQL"
 
-    ref args = commandline("=")
+    // Desde install-model.dkl llegan sus argumentos en @im_args (en un runscript no hay línea de comandos).
+    if isset("@im_args") { ref args = @im_args }
+    else { ref args = commandline("=") }
 
     action = trim(@@(args,"$action"))
     qname = trim(@@(args,"$db"))

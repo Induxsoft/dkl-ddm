@@ -10,7 +10,7 @@ program
     * Decisiones del dialecto (documentadas en README.md, sección "Motores"):
     * - Identificadores entre comillas dobles y en MAYÚSCULAS: equivalen a los nombres sin comillas (Firebird los
     *   guarda en mayúsculas), así que el SQL escrito a mano sin comillas los encuentra, y no chocan con palabras reservadas.
-    * - Los nombres de índice en Firebird son únicos por base: se generan como <tabla>_<índice>.
+    * - Los nombres de índice en Firebird son únicos por base: se generan como <tabla>_<índice> (recortado con md5 si pasa de 63).
     * - bool se guarda como SMALLINT (0/1), igual que el tinyint de MySQL.
     * - string de más de 4096 caracteres y memo: BLOB SUB_TYPE TEXT (VARCHAR tiene límite de 32765 bytes).
     * - Una columna key no lleva además UNIQUE (Firebird no admite dos restricciones sobre la misma columna).
@@ -104,7 +104,16 @@ program
             lista=lista+ifstr(i>0,", ","")+qi(get_name(@@(cols,"&"+list.str(lc,i))))
             if @@(cols,"#"+list.str(lc,i)+"/desc") { desc=" DESCENDING" }
         }
-        return "CREATE"+ifstr(tolower(@@(idx,"$type"))=="unique"," UNIQUE", "")+desc+" INDEX "+qi(table+"_"+get_name(idx))+" ON "+qi(table)+" ("+lista+");"
+        return "CREATE"+ifstr(tolower(@@(idx,"$type"))=="unique"," UNIQUE", "")+desc+" INDEX "+qi(idx_name(table,get_name(idx)))+" ON "+qi(table)+" ("+lista+");"
+    }
+
+    // Nombre de índice único en la base: <tabla>_<índice>; si pasa de 63 caracteres (límite del motor), se recorta
+    // a 54 y se agregan '_' y 8 caracteres del md5 del nombre completo, para que no choquen dos recortes iguales.
+    idx_name::table, name
+    {
+        n = table+"_"+name
+        if length(n) > 63 { n = substring(n,0,54)+"_"+substring(tolower(md5(n)),0,8) }
+        return n
     }
 
     get_name::&obj

@@ -1,0 +1,406 @@
+#include "dkli.dkh"
+#!
+/*
+	element.validar.dkl — validador determinista de modelos DDM con element (prototipo 2026-12-17)
+
+	dkl element.validar.dkl modelo=ruta.ddm[,otra.ddm] [codigo=procesos.dkl,otro.dkh] [formato=json]
+
+	Revisa sintaxis (analizador de Devkron), entidades, referencias, claves, alias, partes, colecciones,
+	operaciones, when, set, compute, virtual, expresiones y (con codigo=) que existan las funciones de los ganchos.
+	Reporta todos los elementos con error (uno por elemento como máximo), con archivo, línea, código y mensaje.
+	Sale con código 1 si hay errores.
+*/
+program "validar-element"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "element.loader.dkh"
+	#include "element.expr.dkh"
+
+	ref @errores = list.create()
+	ref @avisos = list.create()
+
+	anota::&l, file, line, element, code, msg
+	{
+		new e {}
+		e<"file">: file
+		e<"line">: line
+		e<"element">: element
+		e<"code">: code
+		e<"message">: msg
+		do list.add(l, e)
+	}
+
+	codigo_de::msg
+	{
+		p = findstr(msg, "[ddm-element ")
+		if p >= 0 { return val(substring(msg, p + 13, 3)) }
+		if findstr(msg, "{109}") >= 0 || findstr(msg, "{100}") >= 0 || findstr(msg, "Error de sintaxis") >= 0 { return 100 }
+		return 199
+	}
+
+	mensaje_de::msg
+	{
+		m = msg
+		p = findstr(m, "[ddm-element ")
+		if p >= 0 { m = substring(m, p + 18, length(m) - p - 18) }
+		q = findstr(m, "[Ln=")
+		if q > 0 { m = substring(m, 0, q) }
+		return trim(m)
+	}
+
+	linea_de::msg
+	{
+		q = findstr(msg, "[Ln=")
+		if q < 0 { return 0 }
+		r = substring(msg, q + 4, length(msg) - q - 4)
+		e = findstr(r, "]")
+		if e > 0 { r = substring(r, 0, e) }
+		return val(trim(r))
+	}
+
+	// Líneas de un archivo (lista de cadenas)
+	lineas::f
+	{
+		t = replace(file.rtext(f), "\r", "")
+		ref l = list.create()
+		n = length(t)
+		ini = 0
+		for i = 0; i < n
+		{
+			if substring(t, i, 1) == "\n"
+			{
+				do list.addstr(l, substring(t, ini, i - ini))
+				ini = i + 1
+			}
+		}
+		if ini < n { do list.addstr(l, substring(t, ini, n - ini)) }
+		return l
+	}
+
+	// Línea (base 1) de la declaración de un elemento; 0 si no aparece
+	linea_elemento::&ls, nombre
+	{
+		for i = 0; i < list.count(ls)
+		{
+			s = list.str(ls, i)
+			if (findstrex(s, "element \"" + nombre + "\"", @true) >= 0) || (findstrex(s, "document \"" + nombre + "\"", @true) >= 0) { return i + 1 }
+		}
+		return 0
+	}
+
+	es_declaracion::s
+	{
+		return (findstrex(s, "element \"", @true) >= 0) || (findstrex(s, "document \"", @true) >= 0) || (findstrex(s, "entity \"", @true) >= 0)
+	}
+
+	// Primer nombre entre comillas simples del mensaje que no sea el elemento
+	pista::msg, nombre
+	{
+		resto = msg
+		seguir = @true
+		while seguir
+		{
+			a = findstr(resto, "'")
+			if a < 0 { return "" }
+			resto = substring(resto, a + 1, length(resto) - a - 1)
+			b = findstr(resto, "'")
+			if b < 0 { return "" }
+			tok = substring(resto, 0, b)
+			resto = substring(resto, b + 1, length(resto) - b - 1)
+			if tok != nombre && tok != "" { return tok }
+		}
+		return ""
+	}
+
+	// Ubica archivo y línea del error de un elemento
+	ubica::&fuentes, nombre, msg, &out
+	{
+		ref fs = list.create_from_fields(fuentes)
+		out<"file">: ""
+		out<"line">: 0
+		for i = 0; i < list.count(fs)
+		{
+			ref fu = @@(fuentes, "&" + list.str(fs, i))
+			ref ls = @@(fu, "&lines")
+			ln = linea_elemento(ls, nombre)
+			if ln > 0
+			{
+				out<"file">: @@(fu, "$file")
+				out<"line">: ln
+				tok = pista(msg, nombre)
+				if tok != ""
+				{
+					hallado = @false
+					for j = ln; j < list.count(ls)
+					{
+						if not(hallado)
+						{
+							s = list.str(ls, j)
+							if es_declaracion(s) { hallado = @true }
+							else
+							{
+								if findstrex(s, "\"" + tok + "\"", @true) >= 0 || findstrex(s, tok, @true) >= 0
+								{
+									out<"line">: j + 1
+									hallado = @true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		return 1
+	}
+
+	// Funciones declaradas en archivos DKL (nombre::  o  function nombre(
+	funciones_de::archivos
+	{
+		ref fn = record.create()
+		ref fl = elem.__words(archivos)
+		for i = 0; i < list.count(fl)
+		{
+			f = list.str(fl, i)
+			if not(file.exists(f)) { do anota(@errores, f, 0, "", 101, "No existe el archivo de código '" + f + "'") }
+			else
+			{
+				ref ls = lineas(f)
+				for j = 0; j < list.count(ls)
+				{
+					s = trim(replace(list.str(ls, j), "\t", " "))
+					p = findstr(s, "::")
+					if p > 0
+					{
+						nm = trim(substring(s, 0, p))
+						if findstr(nm, " ") < 0 { fn<tolower(nm)>: 1 }
+					}
+					if findstrex(s, "function ", @true) == 0
+					{
+						q = findstr(s, "(")
+						if q > 9 { fn<tolower(trim(substring(s, 9, q - 9)))>: 1 }
+					}
+				}
+			}
+		}
+		return fn
+	}
+
+	// Ejecuta el .ddm; deja el XML en out.xml o el error en out.error
+	intenta_ddm::f, &out
+	{
+		out<"xml">: runscript(f)
+		return 1
+		exception
+		{
+			out<"error">: last_error()
+			do pop_exception()
+			return 0
+		}
+	}
+
+	intenta_elemento::&S, &raws, nombre, &out
+	{
+		out<"E*">: elem.__resolve(S, raws, nombre)
+		return 1
+		exception
+		{
+			out<"error">: last_error()
+			do pop_exception()
+			return 0
+		}
+	}
+
+	intenta_entidades::&items, &abstracts, &tables, &out
+	{
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "abstract" { abstracts<@@(o, "$attributes/name") + "*">: elem.__table(o, abstracts) }
+		}
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "entity" { tables<@@(o, "$attributes/name") + "*">: elem.__table(o, abstracts) }
+		}
+		do elem.__fixrefs(tables)
+		return 1
+		exception
+		{
+			out<"error">: last_error()
+			do pop_exception()
+			return 0
+		}
+	}
+
+	revisa_ganchos::&E, en, &fuentes, &fnset, codigo
+	{
+		ref ops = @@(E, "&operations")
+		ref ok = list.create_from_fields(ops)
+		ref fases = elem.__words("pre,init,pos,ext")
+		nh = 0
+		for j = 0; j < list.count(ok)
+		{
+			ref op = @@(ops, "&" + list.str(ok, j))
+			for k = 0; k < 4
+			{
+				ref hs = @@(op, "&hooks/" + list.str(fases, k))
+				for m2 = 0; m2 < list.count(hs)
+				{
+					ref h = list.obj(hs, m2)
+					fnh = @@(h, "$function")
+					if @@(h, "$from") == en { nh = nh + 1 }
+					if codigo != ""
+					{
+						if not(field.exist(fnset, tolower(fnh)))
+						{
+							new u2 {}
+							do ubica(fuentes, @@(h, "$from"), "'" + fnh + "'", u2)
+							do anota(@errores, @@(u2, "$file"), @@(u2, "#line"), en, 130, "La función del gancho " + list.str(fases, k) + " '" + fnh + "' (operación '" + list.str(ok, j) + "') no está declarada en " + codigo)
+						}
+					}
+				}
+			}
+		}
+		if nh > 0
+		{
+			new u3 {}
+			do ubica(fuentes, en, "", u3)
+			do anota(@avisos, @@(u3, "$file"), @@(u3, "#line"), en, 131, str(nh) + " gancho(s) DKL declarados: deben ser solo lógica de negocio (folios, importes, totales y cambios de estado se declaran con set/compute)")
+		}
+		return nh
+	}
+
+	ref args = commandline("=")
+	modelos = @@(args, "$modelo")
+	if modelos == "" { modelos = @@(args, "$model") }
+	codigo = @@(args, "$codigo")
+	formato = @@(args, "$formato")
+	if modelos == "" { do rise_error(1, "Uso: dkl element.validar.dkl modelo=ruta.ddm[,otra.ddm] [codigo=procesos.dkl] [formato=json]") }
+
+	ref fuentes = record.create()
+	ref fl = elem.__words(modelos)
+	ref items = list.create()
+	sintaxis_ok = @true
+	for i = 0; i < list.count(fl)
+	{
+		f = list.str(fl, i)
+		if not(file.exists(f))
+		{
+			do anota(@errores, f, 0, "", 101, "No existe el archivo de modelo")
+			sintaxis_ok = @false
+		}
+		else
+		{
+			new fu {}
+			fu<"file">: f
+			fu<"lines*">: lineas(f)
+			fuentes<"f" + str(i) + "*">: fu
+			new rr {}
+			if intenta_ddm(f, rr)
+			{
+				ref x = parse.xmlStr(@@(rr, "$xml"))
+				new col {}
+				col<"__file">: f
+				col<"items*">: items
+				ref top = list.create()
+				do list.add(top, x)
+				do elem.__collect(top, col)
+			}
+			else
+			{
+				m = @@(rr, "$error")
+				do anota(@errores, f, linea_de(m), "", 100, "Sintaxis: " + mensaje_de(m))
+				sintaxis_ok = @false
+			}
+		}
+	}
+
+	ref fnset = record.create()
+	if codigo != "" { ref fnset = funciones_de(codigo) }
+	nelem = 0
+	if sintaxis_ok
+	{
+		new S {}
+		ref abstracts = record.create()
+		ref tables = record.create()
+		ref raws = record.create()
+		ref order = list.create()
+		new re {}
+		modelo_ok = intenta_entidades(items, abstracts, tables, re)
+		if not(modelo_ok)
+		{
+			m = @@(re, "$error")
+			do anota(@errores, list.str(fl, 0), 0, "", codigo_de(m), "Entidades: " + mensaje_de(m))
+		}
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "element"
+			{
+				en = @@(o, "$attributes/name")
+				if field.exist(raws, en)
+				{
+					new u {}
+					do ubica(fuentes, en, "", u)
+					do anota(@errores, @@(u, "$file"), @@(u, "#line"), en, 117, "El elemento '" + en + "' está declarado dos veces")
+				}
+				else
+				{
+					raws<en + "*">: o
+					do list.addstr(order, en)
+				}
+			}
+		}
+		if modelo_ok
+		{
+			S<"entities*">: tables
+			for i = 0; i < list.count(order)
+			{
+				en = list.str(order, i)
+				ref rn = @@(raws, "&" + en)
+				nelem = nelem + 1
+				if not(@@(rn, "#attributes/abstract") && @@(rn, "$attributes/entity") == "" && @@(rn, "$attributes/parents") == "")
+				{
+					new ro {}
+					if intenta_elemento(S, raws, en, ro)
+					{
+						do revisa_ganchos(@@(ro, "&E"), en, fuentes, fnset, codigo)
+					}
+					else
+					{
+						m = @@(ro, "$error")
+						new u {}
+						do ubica(fuentes, en, mensaje_de(m), u)
+						do anota(@errores, @@(u, "$file"), @@(u, "#line"), en, codigo_de(m), mensaje_de(m))
+					}
+				}
+			}
+		}
+	}
+
+	if formato == "json"
+	{
+		new res {}
+		res<"ok">: list.count(@errores) == 0
+		res<"elements">: nelem
+		res<"errors*">: @errores
+		res<"warnings*">: @avisos
+		do print(to.json(res))
+	}
+	else
+	{
+		for i = 0; i < list.count(@errores)
+		{
+			ref e = list.obj(@errores, i)
+			do print(@@(e, "$file") + ":" + str(@@(e, "#line")) + ": E" + str(@@(e, "#code")) + ifstr(@@(e, "$element") != "", " [" + @@(e, "$element") + "]", "") + " " + @@(e, "$message"))
+		}
+		for i = 0; i < list.count(@avisos)
+		{
+			ref e = list.obj(@avisos, i)
+			do print(@@(e, "$file") + ":" + str(@@(e, "#line")) + ": W" + str(@@(e, "#code")) + " [" + @@(e, "$element") + "] " + @@(e, "$message"))
+		}
+		do print(str(nelem) + " elemento(s), " + str(list.count(@errores)) + " error(es), " + str(list.count(@avisos)) + " aviso(s)")
+	}
+	if list.count(@errores) > 0 { do rise_error(1, "El modelo tiene errores") }
+}

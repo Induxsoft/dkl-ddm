@@ -1,0 +1,9 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "sintaxis"
+{
+	element "X" of "venta"
+	{
+		operation "cancelar" cuando "estado"
+	}
+}

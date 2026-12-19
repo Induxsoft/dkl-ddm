@@ -1,0 +1,85 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "errores"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(100)
+	}
+	entity "venta" : "TableModel"
+	{
+		@"folio" int
+		@"icliente" ref:"cliente"
+		@"icliente2" ref:"cliente"
+		@"total" decimal(14,2)
+	}
+	entity "dventa" : "TableModel"
+	{
+		@"iventa" ref:"venta"
+		@"iventa2" ref:"venta"
+		@"importe" decimal(14,2)
+	}
+
+	element "ColumnaMala" of "venta"
+	{
+		@"noexiste" as "x"
+	}
+
+	element "AliasRepetido" of "venta"
+	{
+		@"folio" as "total"
+	}
+
+	element "EnlaceAmbiguo" of "venta"
+	{
+		collection "partidas" : "dventa"
+	}
+
+	element "ClaveNoUnica" of "venta"
+	{
+		key "folio"
+	}
+
+	element "WhenMalo" of "venta"
+	{
+		operation "cancelar" when "estado" in (1, 2)
+	}
+
+	element "ExpresionMala" of "venta"
+	{
+		compute "total" = "sum(partidas.importe) + "
+	}
+
+	element "NombreMalo" of "venta"
+	{
+		compute "total" = "precio * 2"
+	}
+
+	element "AncestroFalta" : "NoDefinido"
+	{
+	}
+
+	element "GanchoSinFuncion" of "venta"
+	{
+		operation "create"
+		{
+			pre do ventas.noexiste
+		}
+	}
+
+	element "BloqueMalo" of "venta"
+	{
+		collection "partidas" : "dventa" by @"iventa"
+		{
+			input "x" string
+		}
+	}
+
+	element "Correcto" of "venta"
+	{
+		collection "partidas" : "dventa" by @"iventa"
+		compute "total" = "sum(partidas.importe)"
+	}
+}

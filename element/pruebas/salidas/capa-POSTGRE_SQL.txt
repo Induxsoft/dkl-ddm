@@ -1,0 +1,24 @@
+select: SELECT "t0"."folio" AS "a0", to_char("t0"."fecha",'YYYY-MM-DD"T"HH24:MI:SS') AS "a1", CAST("t1"."activo" AS INTEGER) AS "a2", to_char("t0"."fecha",'YYYY-MM-DD') AS "a3", to_char("t0"."fecha",'HH24:MI:SS') AS "a4" FROM "venta" "t0" LEFT JOIN "cliente" "t1" ON "t0"."icliente" = "t1"."sys_pk" WHERE "t0"."fecha" >= @w0 AND "t0"."serie" ILIKE '%' || CAST(@w1 AS VARCHAR) || '%' AND "t0"."serie" ILIKE CAST(@w2 AS VARCHAR) || '%' AND "t0"."folio" IN (@w3,@w4) AND ("t0"."sys_deleted" IS NULL OR "t0"."sys_deleted" = 0) AND ("t1"."codigo" = @w5 OR "t0"."notas" IS NULL) AND "t0"."total" <> @w6 ORDER BY "t0"."sys_pk" ASC NULLS FIRST LIMIT 20 OFFSET 40
+count: SELECT COUNT(*) FROM "venta" "t0" LEFT JOIN "cliente" "t1" ON "t0"."icliente" = "t1"."sys_pk" WHERE "t0"."fecha" >= @w0 AND "t0"."serie" ILIKE '%' || CAST(@w1 AS VARCHAR) || '%' AND "t0"."serie" ILIKE CAST(@w2 AS VARCHAR) || '%' AND "t0"."folio" IN (@w3,@w4) AND ("t0"."sys_deleted" IS NULL OR "t0"."sys_deleted" = 0) AND ("t1"."codigo" = @w5 OR "t0"."notas" IS NULL) AND "t0"."total" <> @w6
+select2: SELECT SUM(x) AS "s0" FROM "venta" "t0" GROUP BY "t0"."serie", G ORDER BY Q DESC NULLS LAST LIMIT 5 OFFSET 0 FOR UPDATE
+period day: to_char("t0"."fecha",'YYYY-MM-DD')
+period week: to_char(date_trunc('week',"t0"."fecha"),'YYYY-MM-DD')
+period month: to_char("t0"."fecha",'YYYY-MM')
+period year: to_char("t0"."fecha",'YYYY')
+range today: SELECT to_char(CURRENT_DATE,'YYYY-MM-DD') AS "d1", to_char(CURRENT_DATE,'YYYY-MM-DD') AS "d2"
+range week: SELECT to_char(date_trunc('week',LOCALTIMESTAMP),'YYYY-MM-DD') AS "d1", to_char(date_trunc('week',LOCALTIMESTAMP) + INTERVAL '6 days','YYYY-MM-DD') AS "d2"
+range month: SELECT to_char(date_trunc('month',LOCALTIMESTAMP),'YYYY-MM-DD') AS "d1", to_char(date_trunc('month',LOCALTIMESTAMP) + INTERVAL '1 month' - INTERVAL '1 day','YYYY-MM-DD') AS "d2"
+range year: SELECT to_char(date_trunc('year',LOCALTIMESTAMP),'YYYY-MM-DD') AS "d1", to_char(date_trunc('year',LOCALTIMESTAMP) + INTERVAL '1 year' - INTERVAL '1 day','YYYY-MM-DD') AS "d2"
+range last 7: SELECT to_char(CURRENT_DATE - 6,'YYYY-MM-DD') AS "d1", to_char(CURRENT_DATE,'YYYY-MM-DD') AS "d2"
+prev: SELECT to_char(CASE WHEN EXTRACT(DOY FROM CAST(@a AS DATE)) = 1 AND CAST(@b AS DATE) = CAST(date_trunc('year',CAST(@a AS DATE)) + INTERVAL '1 year' - INTERVAL '1 day' AS DATE) THEN CAST(@a AS DATE) - INTERVAL '1 year' WHEN EXTRACT(DAY FROM CAST(@a AS DATE)) = 1 AND CAST(@b AS DATE) = CAST(date_trunc('month',CAST(@a AS DATE)) + INTERVAL '1 month' - INTERVAL '1 day' AS DATE) THEN CAST(@a AS DATE) - INTERVAL '1 month' ELSE CAST(@a AS DATE) - (CAST(@b AS DATE) - CAST(@a AS DATE) + 1) END,'YYYY-MM-DD') AS "d1", to_char(CAST(@a AS DATE) - 1,'YYYY-MM-DD') AS "d2"
+insert: INSERT INTO "venta" ("serie", "folio", "fecha", "sys_timestamp") VALUES (@p_serie, @p_folio, @p_fecha, @p_sys_timestamp)
+update: UPDATE "venta" SET "serie" = @p_serie, "folio" = @p_folio, "fecha" = @p_fecha, "sys_timestamp" = @p_sys_timestamp, "sys_recver" = COALESCE("sys_recver",0) + 1 WHERE "sys_pk" = @p__pk
+update2: UPDATE "venta" SET "serie" = @p_serie, "folio" = @p_folio, "fecha" = @p_fecha, "sys_timestamp" = @p_sys_timestamp WHERE "sys_pk" = @p__pk
+delete: DELETE FROM "venta" WHERE "sys_pk" = @p__pk
+guid: SELECT REPLACE(CAST(gen_random_uuid() AS VARCHAR),'-','')
+now: LOCALTIMESTAMP
+next: SELECT COALESCE(MAX("v"),0) + 1 FROM (SELECT "t0"."folio" AS "v" FROM "venta" "t0" WHERE "t0"."serie" = @w0 AND "t0"."folio" ILIKE CAST(@w1 AS VARCHAR) || '%' FOR UPDATE) "q"
+next_prefixed: SELECT COALESCE(MAX(CAST(NULLIF(regexp_replace(SUBSTRING("v" FROM 4),'[^0-9]','','g'),'') AS BIGINT)),0) + 1 FROM (SELECT "t0"."folio" AS "v" FROM "venta" "t0" WHERE "t0"."serie" = @w0 AND "t0"."folio" ILIKE CAST(@w1 AS VARCHAR) || '%' FOR UPDATE) "q"
+out bool: CAST(x AS INTEGER)
+ident: "t0"."sys_pk"
+

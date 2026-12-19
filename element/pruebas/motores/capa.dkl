@@ -1,0 +1,51 @@
+#include "dkli.dkh"
+#!
+/*
+	capa.dkl — imprime el SQL que genera la capa de consultas para un conjunto fijo de consultas abstractas.
+	Uso: dkl capa.dkl src=<carpeta src> eng=MY_SQL|SQL_SERVER|POSTGRE_SQL|FB_SQL
+	Sirve para comparar lo que se genera para MySQL antes y después de un cambio (diff de la salida).
+	No toca ninguna base de datos.
+*/
+program "capa-sql"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "../../../src/element.loader.dkh"
+	#include "../../../src/element.query.dkh"
+
+	ref args = commandline("=")
+	eng = field.dstr(args, "eng", "MY_SQL")
+
+	// registro de tipos (lo ignora la capa del prototipo)
+	ref tabs = from.json('{"venta":{"columns":{"fecha":{"type":"datetime"},"folio":{"type":"int"},"serie":{"type":"string"},"total":{"type":"decimal"},"sys_recver":{"type":"int"},"sys_timestamp":{"type":"datetime"}}},"cliente":{"columns":{"codigo":{"type":"string"},"activo":{"type":"bool"}}}}')
+	q1 = '{"from":"venta","alias":"t0","columns":[{"expr":{"col":"t0.folio"},"as":"a0"},{"expr":{"col":"t0.fecha","out":"datetime"},"as":"a1"},{"expr":{"col":"t1.activo","out":"bool"},"as":"a2"},{"expr":{"col":"t0.fecha","out":"date"},"as":"a3"},{"expr":{"col":"t0.fecha","out":"time"},"as":"a4"}],"joins":[{"table":"cliente","alias":"t1","left":"t0.icliente","right":"t1.sys_pk"}],"where":[{"left":{"col":"t0.fecha"},"op":">=","right":{"param":"w0"}},{"left":{"col":"t0.serie"},"op":"like","right":{"param":"w1"}},{"left":{"col":"t0.serie"},"op":"starts","right":{"param":"w2"}},{"left":{"col":"t0.folio"},"op":"in","params":["w3","w4"]},{"left":{"col":"t0.sys_deleted"},"op":"notdeleted"},{"op":"or","conds":[{"left":{"col":"t1.codigo"},"op":"=","right":{"param":"w5"}},{"left":{"col":"t0.notas"},"op":"null"}]},{"left":{"col":"t0.total"},"op":"!=","right":{"param":"w6"}}],"order":[{"expr":{"col":"t0.sys_pk"},"dir":"asc"}],"limit":20,"offset":40}'
+	ref q = from.json(q1)
+	do print("select: " + elem.q.select(eng, q))
+	do print("count: " + elem.q.count(eng, q))
+	q2 = '{"from":"venta","alias":"t0","columns":[{"expr":{"raw":"SUM(x)"},"as":"s0"}],"group":["t0.serie"],"groupx":["G"],"where":[],"order":[{"expr":{"raw":"Q"},"dir":"desc"}],"limit":5,"lock":1}'
+	do print("select2: " + elem.q.select(eng, from.json(q2)))
+	for k = 0; k < 4
+	{
+		ps = list.str(split("day,week,month,year", ","), k)
+		do print("period " + ps + ": " + elem.q.period(eng, ps, elem.q.ident(eng, "t0.fecha")))
+	}
+	for k = 0; k < 5
+	{
+		ps = list.str(split("today|week|month|year|last 7", "|"), k)
+		do print("range " + ps + ": " + elem.q.period_range(eng, ps))
+	}
+	do print("prev: " + elem.q.period_prev(eng))
+	ref cols = split("serie,folio,fecha,sys_timestamp", ",")
+	do print("insert: " + elem.q.insert(eng, "venta", cols))
+	do print("update: " + elem.q.update(eng, "venta", cols, "sys_pk", "sys_recver"))
+	do print("update2: " + elem.q.update(eng, "venta", cols, "sys_pk", ""))
+	do print("delete: " + elem.q.delete(eng, "venta", "sys_pk"))
+	if eng == "MY_SQL" || eng == "SQL_SERVER" { do print("last_id: " + elem.q.last_id(eng)) }
+	do print("guid: " + elem.q.new_guid(eng))
+	do print("now: " + elem.q.now(eng))
+	ref w = from.json('[{"left":{"col":"t0.serie"},"op":"=","right":{"param":"w0"}},{"left":{"col":"t0.folio"},"op":"starts","right":{"param":"w1"}}]')
+	do print("next: " + elem.q.next(eng, "venta", "folio", w))
+	do print("next_prefixed: " + elem.q.next_prefixed(eng, "venta", "folio", 3, w))
+	do print("out bool: " + elem.q.out(eng, "bool", "x"))
+	do print("ident: " + elem.q.ident(eng, "t0.sys_pk"))
+}

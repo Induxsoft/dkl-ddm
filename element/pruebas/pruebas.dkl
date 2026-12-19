@@ -1,0 +1,450 @@
+#include "dkli.dkh"
+#!
+/*
+	pruebas.dkl — pruebas del motor element contra MySQL local (prototipo 2026-12-17)
+	Antes: pruebas/preparar.sh <carpeta-lab> ddmelem   (base vacía con el modelo instalado)
+	Ejecutar desde la carpeta del laboratorio (connections.xml, adapters.xml y ventas.ddm enlazado):
+		/opt/devkron2/dkl <ruta>/pruebas/pruebas.dkl db=lab@ddmelem model=ventas.ddm -hide-log
+	Imprime OK/FALLA por caso y termina con error si alguna falla.
+*/
+program "pruebas-element"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+
+	@pasan = 0
+	@fallas = 0
+	@orden = ""
+	@avisos = 0
+
+	// ------------------------------------------------ ganchos de negocio simulados
+	prueba.avisar::&ctx
+	{
+		@avisos = @avisos + 1
+		@orden = @orden + "ext,"
+		if @@(ctx, "$eventdata/input/aviso") == "falla" { do rise_error(77, "el servicio de avisos no responde") }
+		return 1
+	}
+
+	prueba.validar::&ctx
+	{
+		@orden = "pre,"
+		ref d = @@(ctx, "&doc")
+		if not(field.exist(d, "partidas")) { return 0 }
+		if list.count(@@(d, "&partidas")) == 0 { return 0 }
+		return 1
+	}
+
+	prueba.marcar::&ctx
+	{
+		@orden = @orden + "init,"
+		ctx<"doc/notas">: "marcado en init"
+		return 1
+	}
+
+	prueba.registrar::&ctx
+	{
+		@orden = @orden + "pos,"
+		if @@(ctx, "$eventdata/input/aviso") == "rompe_pos" { do rise_error(78, "falla a propósito en pos") }
+		if @@(ctx, "$eventdata/input/aviso") == "conflicto" { do rise_error(409, "La herramienta H1 ya está prestada") }
+		ctx<"doc/notas">: @@(ctx, "$doc/notas") + " y pos"
+		return 1
+	}
+
+	prueba.rechazar::&ctx
+	{
+		return 0
+	}
+
+	// ------------------------------------------------ utilidades
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	run::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		return res
+	}
+
+	// verifica que la operación falle con el código esperado
+	falla_con::&cfg, el, op, p, i, codigo, nombre
+	{
+		ref res = run(cfg, el, op, p, i)
+		c = 0
+		if not(@@(res, "#ok")) { c = @@(res, "#error/code") }
+		if not(verifica(c == codigo, nombre + " [" + str(codigo) + "]")) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	exito::&cfg, el, op, p, i, nombre
+	{
+		ref res = run(cfg, el, op, p, i)
+		if not(verifica(@@(res, "#ok"), nombre)) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	cuenta::&cfg, sql
+	{
+		ref db = @@(cfg, "&db")
+		return dbr.num(db, sql, @null)
+	}
+
+	ref args = commandline("=")
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	// motor de la conexión (MY_SQL por omisión): engine=SQL_SERVER|POSTGRE_SQL|FB_SQL
+	eng = field.dstr(args, "engine", "MY_SQL")
+	cfg<"engine">: eng
+	ref db = @@(cfg, "&db")
+	do print("motor: " + eng)
+
+	// ------------------------------------------------ datos base
+	do print("== datos base")
+	if eng == "MY_SQL"
+	{
+		do dbr.execute(db, "INSERT INTO estadodoc (id, const) VALUES (1, 'EMITIDA'), (2, 'PAGADA'), (3, 'CANCELADA')", @null)
+		do dbr.execute(db, "INSERT INTO zona (sys_guid, sys_timestamp, clave, nombre) VALUES (REPLACE(UUID(),'-',''), NOW(), 'CEN', 'Centro'), (REPLACE(UUID(),'-',''), NOW(), 'NOR', 'Norte')", @null)
+	}
+	else
+	{
+		// una fila por sentencia (Firebird no admite VALUES de varias filas); const entre comillas del motor
+		cst = elem.q.ident(eng, "const")
+		do dbr.execute(db, "INSERT INTO estadodoc (id, " + cst + ") VALUES (1, 'EMITIDA')", @null)
+		do dbr.execute(db, "INSERT INTO estadodoc (id, " + cst + ") VALUES (2, 'PAGADA')", @null)
+		do dbr.execute(db, "INSERT INTO estadodoc (id, " + cst + ") VALUES (3, 'CANCELADA')", @null)
+		do dbr.execute(db, "INSERT INTO zona (sys_guid, sys_timestamp, clave, nombre) VALUES ('00000000000000000000000000000cen', " + elem.q.now(eng) + ", 'CEN', 'Centro')", @null)
+		do dbr.execute(db, "INSERT INTO zona (sys_guid, sys_timestamp, clave, nombre) VALUES ('00000000000000000000000000000nor', " + elem.q.now(eng) + ", 'NOR', 'Norte')", @null)
+	}
+	ref r = exito(cfg, "Cliente", "create", "{}", '{"codigo":"C1","nombre":"Distribuidora del Sur","zona":{"clave":"CEN"},"limite":5000,"activo":true}', "Cliente C1 con zona por clave")
+	do verifica(@@(r, "$data/zona/nombre") == "Centro", "la zona se lee anidada (Centro)")
+	do verifica(@@(r, "#data/activo") == 1, "bool true se guarda y se lee como 1")
+	ref r = exito(cfg, "Cliente", "create", "{}", '{"codigo":"C2","nombre":"Abarrotes Norte","zona":{"clave":"NOR"}}', "Cliente C2")
+	ref r = exito(cfg, "Producto", "create", "{}", '{"codigo":"P1","descripcion":"Caja de 20 kg","precio":10.5}', "Producto P1")
+	ref r = exito(cfg, "Producto", "create", "{}", '{"codigo":"P2","descripcion":"Bolsa","precio":3.333}', "Producto P2")
+	ref r = exito(cfg, "Producto", "create", "{}", '{"codigo":"P3","descripcion":"Saco","precio":7}', "Producto P3")
+	ref r = falla_con(cfg, "Producto", "create", "{}", '{"codigo":"P1","descripcion":"otra"}', 212, "alta duplicada por clave")
+	ref r = falla_con(cfg, "Cliente", "create", "{}", '{"codigo":"C9","nombre":"X","zona":{"clave":"ZZZ"}}', 207, "referencia sin resolver (zona ZZZ)")
+	ref r = falla_con(cfg, "Producto", "create", "{}", '{"descripcion":"sin código"}', 210, "falta un campo required (codigo)")
+	ref r = falla_con(cfg, "Cliente", "create", "{}", '{"codigo":"C8"}', 210, "falta un campo required (nombre)")
+
+	// ------------------------------------------------ alta de un documento completo
+	do print("== create / read (ida y vuelta)")
+	entrada = '{"serie":"A","folio":77,"documento":9,"total":999,"fecha":"2026-12-17T10:30:00","cliente":{"codigo":"C1","nombre":"se ignora"},"domicilio":{"calle":"Av. Central 1","ciudad":"Tuxtla","cp":"29000"},"partidas":[{"producto":{"codigo":"P1"},"cantidad":2,"precio":10.5},{"producto":{"codigo":"P2"},"cantidad":1,"precio":3.333}],"campo_ajeno":1,"aviso":"hola"}'
+	ref r = exito(cfg, "Factura", "create", "{}", entrada, "Factura A con cliente por clave, parte y 2 partidas")
+	ref f1 = @@(r, "&data")
+	id1 = @@(f1, "#sys_pk")
+	do verifica(@@(f1, "#folio") == 1, "folio asignado por set next() (protegido: se ignora el 77)")
+	do verifica(@@(f1, "#documento") == 4, "fixed documento = 4 (se ignora el 9)")
+	do verifica(@@(f1, "#estado") == 1, "set estado = 1 en create")
+	do verifica(@@(f1, "#total") == 24.33, "compute total = sum(partidas.importe) = 24.33 (se ignora el 999)")
+	do verifica(@@(f1, "#articulos") == 2, "virtual articulos = count(partidas)")
+	do verifica(@@(f1, "$cliente/nombre") == "Distribuidora del Sur", "la referencia no modifica al cliente")
+	do verifica(@@(f1, "$cliente/zona/clave") == "CEN", "referencia anidada cliente.zona")
+	do verifica(@@(f1, "$domicilio/ciudad") == "Tuxtla", "parte domicilio guardada con el documento")
+	do verifica(@@(f1, "$domicilio/etiqueta") == "Tuxtla", "virtual dentro de una parte")
+	do verifica(@@(f1, "$fecha") == "2026-12-17T10:30:00", "fecha ISO de ida y vuelta")
+	do verifica(@@(f1, "#sys_recver") == 1, "sys_recver inicial 1")
+	do verifica(not(field.exist(f1, "campo_ajeno")), "campo ajeno ignorado")
+	ref p0 = list.obj(@@(f1, "&partidas"), 0)
+	do verifica(@@(p0, "#importe") == 21, "compute de fila importe = round(cantidad * precio, 2)")
+	do verifica(@@(p0, "$producto/descripcion") == "Caja de 20 kg", "referencia en fila (producto)")
+	do verifica(not(field.exist(p0, "iventa")) && not(field.exist(p0, "venta")), "la columna de enlace no viaja en la fila")
+	do verifica(@avisos == 1, "gancho ext de negocio ejecutado una vez")
+
+	ref r = exito(cfg, "Factura", "read", '{"id":' + str(id1) + '}', "{}", "read por sys_pk")
+	do verifica(to.json(@@(r, "&data")) == to.json(f1), "ida y vuelta: read == respuesta de create")
+	ref r = exito(cfg, "Factura", "create", "{}", '{"serie":"A","cliente":{"codigo":"C2"},"partidas":[{"producto":{"codigo":"P3"},"cantidad":3,"precio":7}]}', "segunda factura serie A")
+	do verifica(@@(r, "#data/folio") == 2, "folio consecutivo 2 en serie A")
+	id2 = @@(r, "#data/sys_pk")
+	ref r = exito(cfg, "Factura", "create", "{}", '{"serie":"B","cliente":{"codigo":"C1"},"partidas":[]}', "factura serie B")
+	do verifica(@@(r, "#data/folio") == 1, "folio 1 en serie B (next agrupado por serie)")
+	idB = @@(r, "#data/sys_pk")
+
+	// ------------------------------------------------ claves declaradas
+	do print("== claves declaradas")
+	ref r = exito(cfg, "Factura", "read", '{"key":{"serie":"A","folio":1}}', "{}", "read por clave compuesta serie+folio")
+	do verifica(@@(r, "#data/sys_pk") == id1, "la clave compuesta resuelve al mismo documento")
+	ref r = exito(cfg, "Factura", "read", '{"key":{"sys_guid":"' + @@(f1, "$sys_guid") + '"}}', "{}", "read por sys_guid")
+	do verifica(@@(r, "#data/sys_pk") == id1, "sys_guid resuelve al mismo documento")
+	ref r = falla_con(cfg, "Factura", "read", '{"id":' + str(id2) + ',"key":{"serie":"A","folio":1}}', "{}", 208, "clave y sys_pk que no coinciden")
+	ref r = falla_con(cfg, "Factura", "read", '{"key":{"serie":"A","folio":99}}', "{}", 205, "clave inexistente")
+	ref r = falla_con(cfg, "Factura", "read", "{}", "{}", 209, "read sin identidad")
+	ref r = falla_con(cfg, "Factura", "create", "{}", '{"serie":"A","cliente":{"codigo":"NOEXISTE"}}', 207, "cliente inexistente por clave")
+	ref r = falla_con(cfg, "Factura", "create", "{}", '{"serie":"A"}', 210, "falta la referencia required (cliente)")
+	ref r = falla_con(cfg, "Factura", "create", "{}", '{"serie":"A","cliente":{"codigo":"C1"},"partidas":[{"cantidad":1}]}', 210, "fila sin su referencia required (producto)")
+	ref r = falla_con(cfg, "Factura", "create", "{}", '{"serie":"A","cliente":{"sys_pk":99999}}', 207, "cliente inexistente por sys_pk")
+	ref r = falla_con(cfg, "Factura", "create", "{}", '{"serie":"A","cliente":{"codigo":"C1"},"partidas":[{"producto":{"codigo":"PX"},"cantidad":1}]}', 207, "producto de una fila sin resolver")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM venta") == 3, "los rechazos no dejaron documentos (transacción)")
+
+	// ------------------------------------------------ actualización y concurrencia
+	do print("== update y sys_recver")
+	pk0 = @@(p0, "#sys_pk")
+	upd = '{"sys_recver":1,"notas":"cambio","partidas":[{"sys_pk":' + str(pk0) + ',"cantidad":5},{"producto":{"codigo":"P3"},"cantidad":1,"precio":7}]}'
+	ref r = exito(cfg, "Factura", "update", '{"id":' + str(id1) + '}', upd, "update de cabecera y colección")
+	do verifica(@@(r, "#data/sys_recver") == 2, "sys_recver sube a 2")
+	do verifica(list.count(@@(r, "&data/partidas")) == 2, "la colección presente es la verdad completa (2 filas)")
+	do verifica(@@(r, "#data/total") == 59.5, "total recalculado (5*10.5 + 7 = 59.5)")
+	do verifica(@@(list.obj(@@(r, "&data/partidas"), 0), "#sys_pk") == pk0, "la fila existente se actualiza (conserva sys_pk)")
+	do verifica(@@(r, "$data/domicilio/calle") == "Av. Central 1", "la parte no enviada se conserva")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM dventa WHERE iventa = " + str(id1)) == 2, "la fila quitada se borró de la base")
+	ref r = falla_con(cfg, "Factura", "update", '{"id":' + str(id1) + '}', '{"sys_recver":1,"notas":"viejo"}', 206, "update con sys_recver viejo")
+	ref r = falla_con(cfg, "Factura", "update", '{"id":' + str(id1) + '}', '{"notas":"sin versión"}', 210, "update sin sys_recver")
+	ref r = exito(cfg, "Factura", "update", '{"id":' + str(id1) + '}', '{"sys_recver":2,"notas":"solo cabecera"}', "update sin la colección")
+	do verifica(list.count(@@(r, "&data/partidas")) == 2, "colección ausente no se toca")
+	ref r = falla_con(cfg, "Factura", "update", '{"id":' + str(id1) + '}', '{"sys_recver":3,"partidas":[{"sys_pk":999999,"cantidad":1}]}', 205, "fila ajena al documento")
+
+	// ------------------------------------------------ elementos sobre la misma tabla (fixed)
+	do print("== fixed y elementos sobre la misma tabla")
+	ref r = falla_con(cfg, "NotaCredito", "read", '{"id":' + str(id1) + '}', "{}", 205, "una Factura no se lee como NotaCredito")
+	ref r = exito(cfg, "NotaCredito", "create", "{}", '{"serie":"NC","cliente":{"codigo":"C1"},"partidas":[{"producto":{"codigo":"P1"},"cantidad":1,"precio":10.5}]}', "alta de NotaCredito (document sinónimo)")
+	do verifica(@@(r, "#data/documento") == 5, "NotaCredito documento = 5")
+	ref r = exito(cfg, "Factura", "list", "{}", "{}", "list de Factura")
+	do verifica(@@(r, "#data/total") == 3, "list de Factura excluye la NotaCredito (3)")
+
+	// ------------------------------------------------ operaciones propias y compuerta when
+	do print("== operaciones propias")
+	ref r = exito(cfg, "Factura", "cancelar", '{"id":' + str(id2) + '}', "{}", "cancelar (estado 1 -> 3) sin ganchos")
+	do verifica(@@(r, "#data/estado") == 3, "set estado = 3")
+	ref r = falla_con(cfg, "Factura", "cancelar", '{"id":' + str(id2) + '}', "{}", 203, "cancelar de nuevo: compuerta when")
+	ref r = falla_con(cfg, "NotaCredito", "cancelar", '{"id":1}', "{}", 202, "operation cancelar none en NotaCredito")
+	nventas = cuenta(cfg, "SELECT COUNT(*) FROM venta")
+	ref r = exito(cfg, "Factura", "calcular", '{"id":' + str(idB) + '}', '{"partidas":[{"producto":{"codigo":"P1"},"cantidad":4,"precio":2.5}]}', "calcular (nowrite)")
+	do verifica(@@(r, "#data/total") == 10, "nowrite calcula el total (10)")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM dventa WHERE iventa = " + str(idB)) == 0, "nowrite no escribe filas")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM venta") == nventas, "nowrite no escribe documentos")
+
+	// ------------------------------------------------ list
+	do print("== list")
+	ref r = exito(cfg, "Factura", "list", '{"filter":[{"field":"cliente.codigo","op":"=","value":"C1"}],"order":[{"field":"folio","dir":"desc"}]}', "{}", "list por cliente.codigo")
+	do verifica(@@(r, "#data/total") == 2, "2 facturas de C1")
+	do verifica(@@(list.obj(@@(r, "&data/items"), 0), "$serie") == "A", "orden por folio desc")
+	do verifica(not(field.exist(list.obj(@@(r, "&data/items"), 0), "partidas")), "las colecciones no viajan en list")
+	ref r = exito(cfg, "Factura", "list", '{"filter":[{"field":"estado","op":"in","value":[1,2]}],"size":1,"page":2,"order":[{"field":"sys_pk","dir":"asc"}]}', "{}", "list con in y página")
+	do verifica(@@(r, "#data/total") == 2 && list.count(@@(r, "&data/items")) == 1, "paginación size 1 página 2")
+	ref r = exito(cfg, "Factura", "list", '{"filter":[{"field":"cliente.nombre","op":"like","value":"Norte"}],"fields":["folio","cliente.nombre"]}', "{}", "list con like y fields")
+	ref it = list.obj(@@(r, "&data/items"), 0)
+	do verifica(@@(r, "#data/total") == 1 && not(field.exist(it, "notas")) && @@(it, "$cliente/nombre") == "Abarrotes Norte", "fields recorta columnas")
+	ref r = falla_con(cfg, "Factura", "list", '{"filter":[{"field":"noexiste","op":"=","value":1}]}', "{}", 303, "filtro con campo desconocido")
+	ref r = falla_con(cfg, "Factura", "list", '{"filter":[{"field":"folio","op":"~","value":1}]}', "{}", 302, "filtro con operador desconocido")
+
+	// ------------------------------------------------ ganchos
+	do print("== ganchos (lógica de negocio)")
+	@orden = ""
+	ref r = exito(cfg, "VentaConGanchos", "create", "{}", '{"serie":"G","cliente":{"codigo":"C1"},"partidas":[{"producto":{"codigo":"P1"},"cantidad":1,"precio":1}]}', "create con pre, init, pos y ext")
+	do verifica(@orden == "pre,init,pos,ext,", "orden de ganchos pre,init,pos,ext (obtuvo " + @orden + ")")
+	do verifica(@@(r, "$data/notas") == "marcado en init y pos", "lo que init y pos (paso 12b) dejan en ctx.doc se guarda")
+	ref r = falla_con(cfg, "VentaConGanchos", "create", "{}", '{"serie":"G","cliente":{"codigo":"C1"}}', 211, "pre rechaza (sin partidas)")
+	nventas = cuenta(cfg, "SELECT COUNT(*) FROM venta")
+	ref r = falla_con(cfg, "VentaConGanchos", "create", "{}", '{"serie":"G","aviso":"rompe_pos","cliente":{"codigo":"C1"},"partidas":[{"producto":{"codigo":"P1"},"cantidad":1,"precio":1}]}', 211, "pos falla")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM venta") == nventas, "si pos falla se revierte todo")
+	do verifica(findstr(@@(r, "$error/message"), "El gancho 'prueba.registrar' falló") == 0 && elem.http_status(r) == 422, "falla no de negocio: con el nombre del gancho y 422")
+	ref r = falla_con(cfg, "VentaConGanchos", "create", "{}", '{"serie":"G","aviso":"conflicto","cliente":{"codigo":"C1"},"partidas":[{"producto":{"codigo":"P1"},"cantidad":1,"precio":1}]}', 211, "gancho con rise_error(409, texto)")
+	do verifica(@@(r, "$error/message") == "La herramienta H1 ya está prestada" && elem.http_status(r) == 409, "rise_error(409) del gancho: texto sin prefijo y HTTP 409 (" + @@(r, "$error/message") + ")")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM venta") == nventas, "el rechazo 409 revierte todo")
+	ref r = exito(cfg, "Factura", "create", "{}", '{"serie":"A","aviso":"falla","cliente":{"codigo":"C2"},"partidas":[]}', "ext falla: éxito con advertencia")
+	do verifica(list.count(@@(r, "&warnings")) == 1 && @@(list.obj(@@(r, "&warnings"), 0), "#code") == 401, "advertencia 401")
+	ref r = falla_con(cfg, "VentaConGanchos", "rechazar", '{"id":' + str(id1) + '}', "{}", 211, "operación propia rechazada por su gancho")
+
+	// ------------------------------------------------ folio declarado, validaciones declaradas, EnumModel
+	do print("== folio, require, check y EnumModel")
+	do verifica(@@(f1, "#estado") == 1 && field.typeof(f1, "estado") == 2, "estado (ref a EnumModel) viaja como escalar")
+	ref r = exito(cfg, "Cotizacion", "create", "{}", '{"serie":"Q","importe":500,"cliente":{"codigo":"C1"},"lineas":[{"concepto":"Flete","precio":99}]}', "Cotizacion con folio de texto declarado")
+	do verifica(@@(r, "$data/clave") == "COT-00001", "folio prefix COT- digits 5 (obtuvo " + @@(r, "$data/clave") + ")")
+	do verifica(isnull(@@(list.obj(@@(r, "&data/lineas"), 0), "&precio")), "protected dentro de la colección: precio ignorado")
+	idq = @@(r, "#data/sys_pk")
+	ref r = exito(cfg, "Cotizacion", "create", "{}", '{"serie":"Q","importe":20000,"cliente":{"codigo":"C1"}}', "segunda Cotizacion")
+	do verifica(@@(r, "$data/clave") == "COT-00002", "folio consecutivo COT-00002")
+	idq2 = @@(r, "#data/sys_pk")
+	ref r = falla_con(cfg, "Cotizacion", "create", "{}", '{"importe":5,"cliente":{"codigo":"C1"}}', 210, "require serie")
+	do verifica(@@(r, "$error/message") == "La serie es obligatoria", "mensaje declarado de require")
+	ref r = falla_con(cfg, "Cotizacion", "create", "{}", '{"serie":"Q","importe":0,"cliente":{"codigo":"C1"}}', 210, "check importe > 0")
+	do verifica(@@(r, "$error/message") == "El importe debe ser positivo", "mensaje declarado de check")
+	ref r = falla_con(cfg, "Cotizacion", "aprobar", '{"id":' + str(idq2) + '}', "{}", 210, "aprobar sin líneas (require de colección)")
+	ref r = exito(cfg, "Cotizacion", "aprobar", '{"id":' + str(idq) + '}', "{}", "aprobar (sin ganchos)")
+	do verifica(@@(r, "#data/aprobada") == 1, "set aprobada = 1")
+	ref r = falla_con(cfg, "Cotizacion", "aprobar", '{"id":' + str(idq) + '}', "{}", 203, "aprobar de nuevo: when aprobada in (0)")
+	ref r = exito(cfg, "Cotizacion", "update", '{"id":' + str(idq2) + '}', '{"sys_recver":1,"lineas":[{"concepto":"Grúa"}]}', "agregar línea a la segunda")
+	ref r = falla_con(cfg, "Cotizacion", "aprobar", '{"id":' + str(idq2) + '}', "{}", 210, "check con expresión (importe >= 10000)")
+
+	// ------------------------------------------------ interfaz declarativa (default, summary, confirm)
+	do print("== default, summary y confirm")
+	ref r = exito(cfg, "VentaMostrador", "create", "{}", '{"cliente":{"codigo":"C1"},"partidas":[{"producto":{"codigo":"P1"},"cantidad":2},{"producto":{"codigo":"P3"},"cantidad":1,"precio":5},{"producto":{"codigo":"P2"},"cantidad":3,"precio":""}]}', "VentaMostrador sin precio en dos renglones")
+	ref pm = @@(r, "&data/partidas")
+	do verifica(@@(list.obj(pm, 0), "#precio") == 10.5 && @@(list.obj(pm, 0), "#importe") == 21, "default precio = producto.precio (10.5) e importe 21")
+	do verifica(@@(list.obj(pm, 1), "#precio") == 5, "default no pisa un precio enviado (5)")
+	do verifica(@@(list.obj(pm, 2), "#precio") == 3.33, "default con precio vacío (\"\") toma el del producto (3.33)")
+	do verifica(@@(r, "#data/total") == 35.99, "total con precios predeterminados = 35.99 (obtuvo " + str(@@(r, "#data/total")) + ")")
+	ref r = exito(cfg, "VentaMostrador", "calcular", "{}", '{"cliente":{"codigo":"C2"},"partidas":[{"producto":{"codigo":"P3"},"cantidad":2}]}', "calcular (nowrite) aplica default sin guardar")
+	do verifica(@@(r, "#data/total") == 14, "calcular: total 14 con precio del producto")
+	ref r = exito(cfg, "VentaMostrador", "create", "{}", '{"cliente":{"codigo":"C2"},"partidas":[{"producto":{"codigo":"P3"},"cantidad":10}]}', "segunda VentaMostrador")
+	ref r = exito(cfg, "VentaMostrador", "list", '{"size":1}', "{}", "list con summary")
+	do verifica(@@(r, "#data/total") == 2 && list.count(@@(r, "&data/items")) == 1, "list pagina 1 de 2")
+	do verifica(@@(r, "#data/summary/total") == 105.99, "summary total = sum(total) de todo el filtro = 105.99 (obtuvo " + str(@@(r, "#data/summary/total")) + ")")
+	do verifica(@@(r, "#data/summary/documentos") == 2, "summary count() = 2")
+	do verifica(@@(r, "#data/summary/mayor") == 70, "summary max(total) = 70")
+	ref r = exito(cfg, "VentaMostrador", "list", '{"filter":[{"field":"cliente.codigo","value":"C1"}]}', "{}", "list filtrado con summary")
+	do verifica(@@(r, "#data/summary/total") == 35.99 && @@(r, "#data/summary/documentos") == 1, "summary respeta el filtro (35.99, 1)")
+	ref r = exito(cfg, "Factura", "list", '{"size":1}', "{}", "list sin summary declarado")
+	do verifica(not(field.exist(@@(r, "&data"), "summary")), "sin summary declarado no hay campo summary")
+	ref r = exito(cfg, "VentaMostrador", "create", "{}", '{"cliente":{"codigo":"C1"},"fecha":"2026-01-02T08:00:00"}', "VentaMostrador con fecha")
+	do verifica(@@(r, "$data/fecha") == "2026-01-02T08:00:00", "default por expresión no pisa la fecha enviada")
+	ref r = exito(cfg, "VentaMostrador", "calcular", "{}", '{"cliente":{"codigo":"C1"},"fecha":""}', "calcular sin fecha")
+	do verifica(findstr(@@(r, "$data/fecha"), "T") == 10 && length(@@(r, "$data/fecha")) == 19, "default fecha = today() con fecha vacía (" + @@(r, "$data/fecha") + ")")
+	ref r = exito(cfg, "VentaMostrador", "blank", "{}", "{}", "blank aplica default por expresión")
+	do verifica(length(@@(r, "$data/fecha")) == 19, "blank: fecha = today() (" + @@(r, "$data/fecha") + ")")
+	ref r = exito(cfg, "VentaMostrador", "calcular", "{}", '{"cliente":"C2","partidas":[{"producto":"P1","cantidad":1},{"producto":"","cantidad":5}]}', "referencia como cadena = su clave de un campo")
+	do verifica(@@(r, "$data/cliente/codigo") == "C2" && list.count(@@(r, "&data/partidas")) == 2, "cliente \"C2\" resuelto por su clave")
+	do verifica(@@(r, "#data/total") == 10.5, "producto \"P1\" con precio predeterminado; producto vacío sin precio (total 10.5)")
+	// ------------------------------------------------ carencias de Vika (20261217-0610)
+	do print("== filtro o, summary by, count(campo = valor), hours/days y order por omisión")
+	ref r = exito(cfg, "VentaMostrador", "list", '{"filter":[{"field":"cliente.codigo|notas","op":"like","value":"C1"}]}', "{}", "filtro o (cliente.codigo|notas like C1)")
+	do verifica(@@(r, "#data/total") == 2, "filtro o: 2 ventas de C1 (obtuvo " + str(@@(r, "#data/total")) + ")")
+	ref r = exito(cfg, "VentaMostrador", "list", '{"filter":[{"field":"notas|cliente.codigo","op":"=","value":"C2"}]}', "{}", "filtro o con igualdad")
+	do verifica(@@(r, "#data/total") == 1, "filtro o con =: 1 venta de C2")
+	ref r = falla_con(cfg, "VentaMostrador", "list", '{"filter":[{"field":"notas|noexiste","op":"like","value":"x"}]}', "{}", 303, "filtro o con un campo desconocido")
+	ref r = exito(cfg, "VentaMostrador", "list", "{}", "{}", "list con order por omisión y summary by")
+	ref it = @@(r, "&data/items")
+	do verifica(@@(list.obj(it, 0), "#total") == 70 && @@(list.obj(it, list.count(it) - 1), "#total") <= @@(list.obj(it, 1), "#total"), "order \"-total\" por omisión: primero el mayor (70)")
+	ref r2 = exito(cfg, "VentaMostrador", "list", '{"order":[{"field":"total","dir":"asc"}]}', "{}", "order de la petición gana")
+	do verifica(@@(list.obj(@@(r2, "&data/items"), 0), "#total") != 70, "order de la petición reemplaza el declarado")
+	ref gc = @@(r, "&data/groups/cliente")
+	do verifica(not(isnull(gc)) && list.count(gc) == 2, "summary by cliente: 2 grupos")
+	if not(isnull(gc))
+	{
+		ref g0 = list.obj(gc, 0)
+		do verifica(@@(g0, "$key/codigo") == "C1" && @@(g0, "#ventas_cliente") == 2 && @@(g0, "#por_cliente") == 35.99, "grupo C1: llave con código, 2 ventas, 35.99 (" + to.json(g0) + ")")
+		do verifica(@@(list.obj(gc, 1), "$key/codigo") == "C2" && @@(list.obj(gc, 1), "#por_cliente") == 70, "grupo C2: 70")
+	}
+	do verifica(@@(r, "#data/summary/por_cliente") == 105.99 && @@(r, "#data/summary/mostrador") == 3, "summary sin by: total general 105.99 y count(documento = 7) = 3")
+	ref it0 = list.obj(it, 0)
+	do verifica(field.exist(it0, "horas") && field.exist(it0, "dias"), "virtual hours/days viajan en list")
+	ref r = exito(cfg, "VentaMostrador", "calcular", "{}", '{"cliente":{"codigo":"C1"},"fecha":"2026-01-02T08:00:00"}', "hours/days con fecha fija")
+	hh = @@(r, "#data/horas")
+	dd = @@(r, "#data/dias")
+	esp = ndatetime.diff(trun(ndatetime.now()), 20260102, "d")
+	do verifica(dd == esp, "days(today(), fecha) = " + str(esp) + " (obtuvo " + str(dd) + ")")
+	do verifica(hh > esp * 24 - 9 && hh < esp * 24 + 17, "hours(now(), fecha) ≈ días × 24 − 8 (obtuvo " + str(hh) + ")")
+	ref r = exito(cfg, "PartidaVenta", "list", "{}", "{}", "list de renglones con summary by ruta de referencia")
+	ref gv = @@(r, "&data/groups/venta.cliente")
+	do verifica(not(isnull(gv)) && list.count(gv) == 2, "summary by venta.cliente: 2 grupos")
+	if not(isnull(gv)) { do verifica(@@(list.obj(gv, 0), "$key/codigo") == "C1" && @@(list.obj(gv, 0), "#importe") == cuenta(cfg, "SELECT SUM(d.importe) FROM dventa d INNER JOIN venta v ON v.sys_pk = d.iventa INNER JOIN cliente c ON c.sys_pk = v.icliente WHERE c.codigo = 'C1'"), "venta.cliente C1: importe = suma en SQL (" + to.json(gv) + ")") }
+	ref gp = @@(r, "&data/groups/producto.codigo")
+	do verifica(not(isnull(gp)) && @@(list.obj(gp, 0), "$key") == "P1", "summary by campo escalar (producto.codigo): llave P1")
+	do verifica(field.exist(list.obj(@@(r, "&data/items"), 0), "horas"), "hours() con ruta venta.fecha en list")
+	do verifica(@@(list.obj(@@(r, "&data/items"), 0), "$producto/codigo") == "P1", "order por omisión producto.codigo")
+	ref r = exito(cfg, "PartidaVenta", "list", '{"fields":["cantidad"]}', "{}", "summary by con fields acotados")
+	do verifica(not(isnull(@@(r, "&data/groups/venta.cliente"))), "summary by une sus referencias aunque fields no las pida")
+
+	// informes de la segunda vuelta (ESPEC §11.6) y tablero (§11.7)
+	do print("== report: periodo, order/limit, niveles con subtotales, periodo por omisión, compare")
+	totimp = cuenta(cfg, "SELECT " + ifstr(eng == "MY_SQL", "IFNULL", "COALESCE") + "(SUM(importe),0) FROM dventa")
+	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"por_mes"}', "{}", "report por mes")
+	ref rw = @@(r, "&data/rows")
+	sm = 0
+	for i = 0; i < list.count(rw)
+	{
+		sm = sm + @@(list.obj(rw, i), "#importe")
+	}
+	do verifica(list.count(rw) > 0 && abs(sm - totimp) < 0.01 && abs(@@(r, "#data/totals/importe") - totimp) < 0.01, "por mes: suma de los meses = total = SQL (" + str(totimp) + ")")
+	if list.count(rw) > 0
+	{
+		// el último mes (un renglón sin fecha forma el grupo «(sin fecha)», que va primero)
+		ref m0 = list.obj(rw, list.count(rw) - 1)
+		do verifica(length(@@(m0, "$key")) == 7 && findstr(@@(m0, "$label"), " 20") > 0, "por mes: llave aaaa-mm y etiqueta «Mes aaaa» (" + @@(m0, "$key") + ", " + @@(m0, "$label") + ")")
+		do verifica(substring(@@(m0, "$ultima"), 4, 1) == "-", "max de una fecha sale como fecha (" + @@(m0, "$ultima") + ")")
+	}
+	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"top"}', "{}", "report con order -importe y limit 1")
+	topsql = cuenta(cfg, "SELECT MAX(s) FROM (SELECT SUM(d.importe) s FROM dventa d WHERE d.cantidad > 0 AND d.importe >= 0 GROUP BY d.iproducto) x")
+	do verifica(list.count(@@(r, "&data/rows")) == 1 && abs(@@(list.obj(@@(r, "&data/rows"), 0), "#importe") - topsql) < 0.01, "limit 1: el producto que más vende (" + str(topsql) + ")")
+	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"cli_prod"}', "{}", "report de dos niveles")
+	ref rw = @@(r, "&data/rows")
+	ns = 0
+	sd = 0
+	ss = 0
+	for i = 0; i < list.count(rw)
+	{
+		ref x = list.obj(rw, i)
+		if field.exist(x, "subtotal")
+		{
+			ns = ns + 1
+			ss = ss + @@(x, "#importe")
+		}
+		else { sd = sd + @@(x, "#importe") }
+	}
+	ncli = cuenta(cfg, "SELECT COUNT(DISTINCT v.icliente) FROM dventa d INNER JOIN venta v ON v.sys_pk = d.iventa")
+	do verifica(ns == ncli && abs(ss - sd) < 0.01 && abs(@@(r, "#data/totals/importe") - sd) < 0.01, "dos niveles: un subtotal por cliente (" + str(ns) + ") y subtotales = renglones = total")
+	do verifica(@@(r, "$data/range/default") == "last 36500 days" && @@(r, "$data/range/from") != "", "periodo por omisión aplicado (" + @@(r, "$data/range/from") + ")")
+	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"cli_prod","compare":"1"}', "{}", "report con compare")
+	do verifica(field.exist(@@(r, "&data"), "previous") && @@(r, "#data/previous/totals/importe") == 0, "compare: totales del periodo anterior (sin datos: 0)")
+	ref r = falla_con(cfg, "PartidaVenta", "report", '{"report":"noexiste"}', "{}", 202, "report inexistente")
+	ref Sm = elem.model(cfg)
+	ref Dt = @@(elem.element(Sm, "PartidaVenta"), "&dashboards/tablero")
+	do verifica(not(isnull(Dt)) && list.count(@@(Dt, "&items")) == 3 && @@(list.obj(@@(Dt, "&items"), 0), "$compare") == "previous" && @@(Dt, "$note") != "", "dashboard cargado: 3 elementos, kpi con compare y su nota")
+	// el tablero corre cada informe de sus elementos (con el periodo anterior si el elemento compara), como elem.crudl.tablero
+	if not(isnull(Dt))
+	{
+		ref dits = @@(Dt, "&items")
+		dok = 0
+		for i = 0; i < list.count(dits)
+		{
+			ref dit = list.obj(dits, i)
+			dp = '{"report":"' + @@(dit, "$report") + '"' + ifstr(@@(dit, "$compare") != "", ',"compare":"1"', "") + '}'
+			ref r = run(cfg, "PartidaVenta", "report", dp, "{}")
+			if @@(r, "#ok") == 1 { dok = dok + 1 }
+			else { do print("        tablero " + dp + ": " + to.json(r)) }
+		}
+		do verifica(dok == list.count(dits), "dashboard: corren los " + str(list.count(dits)) + " informes del tablero (" + str(dok) + " bien)")
+	}
+
+	do verifica(@@(elem.element(Sm, "VentaMostrador"), "$operations/anular/confirm") == "¿Anular la venta?", "confirm queda en la operación")
+
+	// ------------------------------------------------ save por clave
+	do print("== save")
+	ref r = exito(cfg, "Producto", "save", "{}", '{"codigo":"P4","descripcion":"Nuevo por save","precio":1}', "save crea si no existe")
+	pk4 = @@(r, "#data/sys_pk")
+	ref r = exito(cfg, "Producto", "save", "{}", '{"codigo":"P4","precio":2}', "save actualiza si existe (sin sys_recver)")
+	do verifica(@@(r, "#data/sys_pk") == pk4 && @@(r, "#data/precio") == 2 && @@(r, "$data/descripcion") == "Nuevo por save", "save conserva lo no enviado")
+	ref r = falla_con(cfg, "Producto", "save", "{}", '{"descripcion":"sin clave"}', 209, "save sin clave")
+
+	// ------------------------------------------------ blank
+	do print("== blank")
+	ref r = exito(cfg, "Factura", "blank", "{}", "{}", "blank de Factura")
+	do verifica(@@(r, "#data/documento") == 4 && @@(r, "#data/estado") == 1 && list.count(@@(r, "&data/partidas")) == 0, "blank con fixed y set sin base")
+
+	// ------------------------------------------------ delete
+	do print("== delete")
+	ref r = exito(cfg, "Factura", "delete", '{"id":' + str(id1) + '}', "{}", "delete físico de Factura")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM dventa WHERE iventa = " + str(id1)) == 0, "se borran sus partidas")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM domicilio") == 0, "se borra su parte (domicilio)")
+	ref r = falla_con(cfg, "Factura", "read", '{"id":' + str(id1) + '}', "{}", 205, "leer lo borrado")
+	ref r = exito(cfg, "Cliente", "delete", '{"key":{"codigo":"C2"}}', "{}", "delete lógico de Cliente por clave")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM cliente WHERE codigo = 'C2' AND sys_deleted = 1") == 1, "la fila queda con sys_deleted = 1")
+	ref r = falla_con(cfg, "Cliente", "read", '{"key":{"codigo":"C2"}}', "{}", 205, "el borrado lógico no se lee")
+
+	// ------------------------------------------------ errores generales
+	do print("== errores")
+	ref r = falla_con(cfg, "NoExiste", "read", '{"id":1}', "{}", 201, "elemento inexistente")
+	ref r = falla_con(cfg, "Foliado", "read", '{"id":1}', "{}", 201, "elemento abstracto")
+	ref r = falla_con(cfg, "Factura", "volar", '{"id":1}', "{}", 202, "operación inexistente")
+
+	do elem.close(cfg)
+	do print("")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+	if @fallas > 0 { do rise_error(1, "Hay pruebas que fallan") }
+}

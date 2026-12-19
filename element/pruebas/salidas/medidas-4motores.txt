@@ -1,0 +1,33 @@
+MY_SQL | cantidad > 0 and importe >= 0 => `t0`.`cantidad` > 0 AND `t0`.`importe` >= 0
+MY_SQL | round(cantidad * importe, 2) => ROUND(`t0`.`cantidad` * `t0`.`importe`,2)
+MY_SQL | if(estado == 1, importe, 0) => IF(`t0`.`estado` = 1,`t0`.`importe`,0)
+MY_SQL | ifnull(importe, 0) + abs(cantidad) => IFNULL(`t0`.`importe`,0) + ABS(`t0`.`cantidad`)
+MY_SQL | datediff(today(), venta.fecha) => DATEDIFF(CURDATE(),`t1`.`fecha`)
+MY_SQL | year(venta.fecha) * 100 + month(venta.fecha) => YEAR(`t1`.`fecha`) * 100 + MONTH(`t1`.`fecha`)
+MY_SQL | isnull(venta.fecha) => ISNULL(`t1`.`fecha`)
+MY_SQL | if(estado == 2, round(ifnull(importe,0),2), abs(round(cantidad))) => IF(`t0`.`estado` = 2,ROUND(IFNULL(`t0`.`importe`,0),2),ABS(ROUND(`t0`.`cantidad`)))
+POSTGRE_SQL | cantidad > 0 and importe >= 0 => "t0"."cantidad" > 0 AND "t0"."importe" >= 0
+POSTGRE_SQL | round(cantidad * importe, 2) => ROUND("t0"."cantidad" * "t0"."importe",2)
+POSTGRE_SQL | if(estado == 1, importe, 0) => (CASE WHEN "t0"."estado" = 1 THEN "t0"."importe" ELSE 0 END)
+POSTGRE_SQL | ifnull(importe, 0) + abs(cantidad) => COALESCE("t0"."importe",0) + ABS("t0"."cantidad")
+POSTGRE_SQL | datediff(today(), venta.fecha) => (CAST(CURRENT_DATE AS DATE) - CAST("t1"."fecha" AS DATE))
+POSTGRE_SQL | year(venta.fecha) * 100 + month(venta.fecha) => CAST(EXTRACT(YEAR FROM "t1"."fecha") AS INTEGER) * 100 + CAST(EXTRACT(MONTH FROM "t1"."fecha") AS INTEGER)
+POSTGRE_SQL | isnull(venta.fecha) => (CASE WHEN "t1"."fecha" IS NULL THEN 1 ELSE 0 END)
+POSTGRE_SQL | if(estado == 2, round(ifnull(importe,0),2), abs(round(cantidad))) => (CASE WHEN "t0"."estado" = 2 THEN ROUND(COALESCE("t0"."importe",0),2) ELSE ABS(ROUND("t0"."cantidad",0)) END)
+SQL_SERVER | cantidad > 0 and importe >= 0 => [t0].[cantidad] > 0 AND [t0].[importe] >= 0
+SQL_SERVER | round(cantidad * importe, 2) => ROUND([t0].[cantidad] * [t0].[importe],2)
+SQL_SERVER | if(estado == 1, importe, 0) => (CASE WHEN [t0].[estado] = 1 THEN [t0].[importe] ELSE 0 END)
+SQL_SERVER | ifnull(importe, 0) + abs(cantidad) => COALESCE([t0].[importe],0) + ABS([t0].[cantidad])
+SQL_SERVER | datediff(today(), venta.fecha) => DATEDIFF(DAY,[t1].[fecha],CAST(GETDATE() AS DATE))
+SQL_SERVER | year(venta.fecha) * 100 + month(venta.fecha) => YEAR([t1].[fecha]) * 100 + MONTH([t1].[fecha])
+SQL_SERVER | isnull(venta.fecha) => (CASE WHEN [t1].[fecha] IS NULL THEN 1 ELSE 0 END)
+SQL_SERVER | if(estado == 2, round(ifnull(importe,0),2), abs(round(cantidad))) => (CASE WHEN [t0].[estado] = 2 THEN ROUND(COALESCE([t0].[importe],0),2) ELSE ABS(ROUND([t0].[cantidad],0)) END)
+FB_SQL | cantidad > 0 and importe >= 0 => "T0"."CANTIDAD" > 0 AND "T0"."IMPORTE" >= 0
+FB_SQL | round(cantidad * importe, 2) => ROUND("T0"."CANTIDAD" * "T0"."IMPORTE",2)
+FB_SQL | if(estado == 1, importe, 0) => (CASE WHEN "T0"."ESTADO" = 1 THEN "T0"."IMPORTE" ELSE 0 END)
+FB_SQL | ifnull(importe, 0) + abs(cantidad) => COALESCE("T0"."IMPORTE",0) + ABS("T0"."CANTIDAD")
+FB_SQL | datediff(today(), venta.fecha) => DATEDIFF(DAY, CAST("T1"."FECHA" AS DATE), CAST(CURRENT_DATE AS DATE))
+FB_SQL | year(venta.fecha) * 100 + month(venta.fecha) => EXTRACT(YEAR FROM "T1"."FECHA") * 100 + EXTRACT(MONTH FROM "T1"."FECHA")
+FB_SQL | isnull(venta.fecha) => (CASE WHEN "T1"."FECHA" IS NULL THEN 1 ELSE 0 END)
+FB_SQL | if(estado == 2, round(ifnull(importe,0),2), abs(round(cantidad))) => (CASE WHEN "T0"."ESTADO" = 2 THEN ROUND(COALESCE("T0"."IMPORTE",0),2) ELSE ABS(ROUND("T0"."CANTIDAD",0)) END)
+

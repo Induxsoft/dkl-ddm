@@ -1,0 +1,4 @@
+ventas.otra::&ctx
+{
+	return 1
+}
