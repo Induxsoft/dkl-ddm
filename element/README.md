@@ -23,10 +23,16 @@ El motor deja la plomería declarada en el `.ddm`: forma del documento JSON, ref
 | `../src/element.v12.entry.dkh` | Punto de entrada CRUD-L de V12 completo: el paquete solo fija `@base_path` y `@elem_models`. |
 | `../src/element.client.dkh` | Descripción del elemento para el cliente (`elem.client_meta`). |
 | `../src/element.client.js` | Cliente declarativo: recálculo en vivo, `default`, compuertas `when`, `confirm` (atributos `data-el-*`, ESPEC §14.2). |
-| `../src/element.validar.dkl` | Validador determinista (archivo, línea, código). |
+| `../src/element.xml.dkh` | Conversión del JSON de `read`, `list`, informe, tablero e indicador al XML de vocabulario cerrado (ESPEC-report-dashboard §6). |
+| `../src/element.validar.dkl` | Validador determinista (archivo, línea, código), también de informes y tableros. |
+| `herramientas/migrar-vistas.py` | Migra `report`/`dashboard` de dentro de `element` (hasta 1.2) a la sintaxis de 1.3. |
 | `ejemplo-app/` | App DKL independiente que expone elementos por REST (probada bajo FastCGI). |
 | `pruebas/` | Modelo de prueba, pruebas contra MySQL, endpoint, validador y generadores (`correr.sh`). |
 | `notas/contrato.md` | Contrato interno del primer día (lo vigente está en `ESPEC.md`). |
+
+## Informes y tableros (desde 1.3.0)
+
+`report` y `dashboard` son modelos de vista al nivel de `model`, fuera de `element` (D107, D108): un informe se declara `of element` o `of entity`, con parámetros (`param` de rango, de fecha o de igualdad), y un tablero compone informes con un periodo común e indicadores por expresión (`kpi "Cobrado vs. mes anterior" = "total(cobros.cobrado) / total(cobros.cobrado[prev(periodo)]) - 1"`). `elem.dashboard` responde el plan sin ejecutar nada; cada ejecución se pide aparte (`elem.report`) y cada indicador con `elem.kpi`. Especificación e implementación: [`ESPEC-report-dashboard.md`](ESPEC-report-dashboard.md). Para migrar un `.ddm` de 1.2: `python3 herramientas/migrar-vistas.py archivo.ddm [--prefijo P] [--escribir]` y revisar el resultado con el validador.
 
 ## Bases ajenas (desde 1.1.0)
 

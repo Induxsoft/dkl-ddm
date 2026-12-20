@@ -12,5 +12,19 @@ OK     GET de lo borrado: 404
 OK     POST operación nowrite sin documento
 OK     elemento no expuesto: 404
 OK     JSON mal formado no tumba el endpoint
-Pasan: 14  Fallan: 0
-
+FALLA  GET _report/top
+       {"ok":1,"data":{"report":"top","title":"Producto que m\u00E1s vende","groups":[{"by":"producto.codigo","title":"Producto","period":"","cols":[""]}],"measures":[{"name":"importe","title":"importe","fn":"sum","field":"importe","type":"number"}],"rows":[{"level":1,"keys":["P3"],"labels":["P3"],"key":"P3","label":"P3","importe":96.00,"count":3}],"totals":{"importe":138.49},"count":7,"params":{},"order":"-importe","limit":1,"note":""},"warnings":[]}
+OK     GET _report con p.<param> (range y eq)
+OK     GET _report con params=<json> y nombre con punto
+OK     _report inexistente: 404 (213)
+OK     periodo inválido: 400 (218)
+OK     POST _report con la definición en JSON
+OK     GET _dashboard/tablero: plan con el periodo pedido
+OK     GET _dashboard/tablero/k1: valor del indicador
+OK     indicador inexistente: 404
+OK     formato=xml en un informe
+OK     formato=xml del tablero (plan, ejecuciones y valores), muestra=1
+OK     formato=xml de un indicador
+OK     formato=xml en list
+Pasan: 26  Fallan: 1
+{1} Hay pruebas que fallan[Ln= 140]

@@ -14,6 +14,16 @@
 		PUT    /<prefijo>/<elemento>/<id>             update (requiere sys_recver)
 		DELETE /<prefijo>/<elemento>/<id>             delete
 		POST   /<prefijo>/<elemento>/<id>/<op>        operación propia (id "-" para una operación sin documento, p. ej. nowrite)
+	Informes y tableros (dkl-ddm 1.3, D107/D108; ya no cuelgan del elemento): el «elemento» de la ruta es _report o
+	_dashboard y el «id», el nombre (opaco; puede llevar punto).
+		GET    /<prefijo>/_report/<informe>?p.<param>=valor | ?params=<json>   ejecución de un informe
+		POST   /<prefijo>/_report                    informe como JSON en tiempo de ejecución: {"report": {…}, "params": {…}}
+		GET    /<prefijo>/_dashboard/<tablero>[?period=month|aaaa-mm-dd,aaaa-mm-dd]   plan del tablero (no ejecuta)
+		GET    /<prefijo>/_dashboard/<tablero>/<kpi>[?period=…]                    valor de un indicador
+	formato=xml en cualquier GET (read, list, report, dashboard, kpi): XML de vocabulario cerrado (element.xml.dkh,
+	ESPEC-report-dashboard §6); en un tablero junta el plan, el resultado de cada ejecución y el valor de cada kpi.
+	muestra=1 con formato=xml: XML de muestra para diseñar (a lo más 3 renglones o elementos).
+	Requiere además element.xml.dkh para formato=xml.
 	Parámetros de ruta esperados en request/get: element, id, op.
 	Respuesta: el sobre de elem.run con el código HTTP de elem.http_status.
 */
@@ -31,6 +41,168 @@ module "Endpoint REST de elementos:"
 		@http_context<"response/headers/status">: str(status)
 		@http_context<"response/output">: "text"
 		@http_context<"response/text">: to.json(o)
+	}
+
+	elem.api.__xml::x, status
+	{
+		@http_context<"response/headers/content-type">: "application/xml;charset=utf-8"
+		@http_context<"response/http_status">: str(status)
+		@http_context<"response/headers/status">: str(status)
+		@http_context<"response/output">: "text"
+		@http_context<"response/text">: x
+	}
+
+	// Parámetros de un informe o tablero desde la cadena de consulta: params=<json> o p.<nombre>=valor (period aparte)
+	elem.api.__viewparams::&get
+	{
+		if @@(get, "$params") != "" { ref p = from.json(@@(get, "$params")) }
+		else
+		{
+			new p {}
+			ref ks = list.create_from_fields(get)
+			for i = 0; i < list.count(ks)
+			{
+				k = list.str(ks, i)
+				if elem.__starts(k, "p.") { p<substring(k, 2, length(k) - 2)>: @@(get, "$" + k) }
+			}
+		}
+		if @@(get, "$period") != "" { p<"period">: @@(get, "$period") }
+		return p
+	}
+
+	// A lo más n renglones o elementos (XML de muestra para diseñar)
+	elem.api.__recorta::&l, n
+	{
+		if isnull(l) { return 0 }
+		while list.count(l) > n
+		{
+			do list.remove(l, list.count(l) - 1)
+		}
+		return 1
+	}
+
+	// Tablero completo para XML (§6.3): plan, resultado de cada ejecución y valor de cada indicador
+	elem.api.__dash_full::&cfg, name, &params
+	{
+		ref res = elem.dashboard(cfg, name, params)
+		if not(@@(res, "#ok")) { return res }
+		ref plan = @@(res, "&data")
+		ref rl = list.create()
+		ref ex = @@(plan, "&executions")
+		for i = 0; i < list.count(ex)
+		{
+			ref e = list.obj(ex, i)
+			ref rr = elem.report(cfg, @@(e, "$report"), @@(e, "&params"))
+			if not(@@(rr, "#ok")) { return rr }
+			ref d = @@(rr, "&data")
+			d<"id">: @@(e, "$id")
+			do list.add(rl, d)
+		}
+		ref vl = list.create()
+		ref kl = @@(plan, "&kpis")
+		for i = 0; i < list.count(kl)
+		{
+			ref kr = elem.kpi(cfg, name, @@(list.obj(kl, i), "$id"), params)
+			if not(@@(kr, "#ok")) { return kr }
+			do field.remove(@@(kr, "&data"), "executions")
+			do list.add(vl, @@(kr, "&data"))
+		}
+		plan<"results*">: rl
+		plan<"values*">: vl
+		return res
+	}
+
+	// Respuesta JSON o XML según formato=xml
+	elem.api.__responder::&cfg, &res, kind, name, &E, &get
+	{
+		if tolower(@@(get, "$formato")) != "xml" || not(@@(res, "#ok"))
+		{
+			do elem.api.__json(res, elem.http_status(res))
+			return 1
+		}
+		ref d = @@(res, "&data")
+		ref types = record.create()
+		if not(isnull(E)) { ref types = elem.xml.typesof(E) }
+		if kind == "report" || kind == "dashboard"
+		{
+			ref ml = @@(d, "&measures")
+			if not(isnull(ml))
+			{
+				for i = 0; i < list.count(ml)
+				{
+					types<@@(list.obj(ml, i), "$name")>: @@(list.obj(ml, i), "$type")
+				}
+			}
+		}
+		if @@(get, "$muestra") == "1"
+		{
+			if kind == "list" { do elem.api.__recorta(@@(d, "&items"), 3) }
+			if kind == "report" { do elem.api.__recorta(@@(d, "&rows"), 3) }
+			if kind == "dashboard"
+			{
+				ref rl = @@(d, "&results")
+				if not(isnull(rl))
+				{
+					for i = 0; i < list.count(rl)
+					{
+						do elem.api.__recorta(@@(list.obj(rl, i), "&rows"), 3)
+					}
+				}
+			}
+			// en un documento, solo las colecciones declaradas del elemento (un campo nulo no tiene tipo)
+			if kind == "document" && not(isnull(E))
+			{
+				ref ks = list.create_from_fields(@@(E, "&collections"))
+				for i = 0; i < list.count(ks)
+				{
+					if field.exist(d, list.str(ks, i)) { do elem.api.__recorta(@@(d, "&" + list.str(ks, i)), 3) }
+				}
+			}
+		}
+		do elem.api.__xml(elem.xml.document(d, kind, name, types), 200)
+		return 1
+	}
+
+	// Informes, tableros e indicadores (rutas propias: _report y _dashboard)
+	elem.api.__views::&cfg, metodo, what, name, op, &get
+	{
+		ref res = @null
+		kind = ""
+		if what == "_report" && metodo == "GET"
+		{
+			kind = "report"
+			ref res = elem.report(cfg, name, elem.api.__viewparams(get))
+		}
+		if what == "_report" && metodo == "POST"
+		{
+			kind = "report"
+			ref body = from.json(@@(@http_context, "$request/POST_STRING"))
+			ref bp = @@(body, "&params")
+			if isnull(bp) { ref bp = record.create() }
+			ref res = elem.report_json(cfg, @@(body, "&report"), bp)
+		}
+		if what == "_dashboard" && metodo == "GET"
+		{
+			ref vp = elem.api.__viewparams(get)
+			if op == ""
+			{
+				kind = "dashboard"
+				if tolower(@@(get, "$formato")) == "xml" { ref res = elem.api.__dash_full(cfg, name, vp) }
+				else { ref res = elem.dashboard(cfg, name, vp) }
+			}
+			else
+			{
+				kind = "kpi"
+				ref res = elem.kpi(cfg, name, op, vp)
+			}
+		}
+		if isnull(res)
+		{
+			do elem.api.__json(elem.api.__error(202, "Método " + metodo + " no admitido en " + what), 405)
+			return 0
+		}
+		do elem.api.__responder(cfg, res, kind, name, @null, get)
+		return 1
 	}
 
 	elem.api.__error::code, msg
@@ -109,6 +281,7 @@ module "Endpoint REST de elementos:"
 		ename = elem.api.__get("element")
 		id = elem.api.__get("id")
 		op = elem.api.__get("op")
+		if ename == "_report" || ename == "_dashboard" { return elem.api.__views(cfg, metodo, ename, id, op, get) }
 		permitidos = @@(cfg, "$elements")
 		if permitidos != "" && not(isanyword(tolower(ename), tolower(permitidos)))
 		{
@@ -183,8 +356,14 @@ module "Endpoint REST de elementos:"
 			return 0
 		}
 		// nombre canónico del elemento (la ruta puede llegar en minúsculas)
-		ename = @@(elem.element(elem.model(cfg), ename), "$name")
+		ref EE = elem.element(elem.model(cfg), ename)
+		ename = @@(EE, "$name")
 		ref res = elem.run(cfg, ename, operacion, params, input)
+		if metodo == "GET" && (operacion == "read" || operacion == "list")
+		{
+			do elem.api.__responder(cfg, res, ifstr(operacion == "read", "document", "list"), ename, EE, get)
+			return 1
+		}
 		do elem.api.__json(res, elem.http_status(res))
 		return 1
 		exception

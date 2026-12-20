@@ -100,6 +100,28 @@ program "pruebas-element"
 		return res
 	}
 
+	rep::&cfg, nombre, p, titulo
+	{
+		ref res = elem.report(cfg, nombre, from.json(p))
+		if not(verifica(@@(res, "#ok"), titulo)) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	falla_rep::&cfg, nombre, p, codigo, titulo
+	{
+		ref res = elem.report(cfg, nombre, from.json(p))
+		c = 0
+		if not(@@(res, "#ok")) { c = @@(res, "#error/code") }
+		if not(verifica(c == codigo, titulo + " [" + str(codigo) + "]")) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	prueba.niega_v9001::&ctx
+	{
+		if @@(ctx, "$action") == "V9001" { return 0 }
+		return 1
+	}
+
 	cuenta::&cfg, sql
 	{
 		ref db = @@(cfg, "&db")
@@ -351,10 +373,11 @@ program "pruebas-element"
 	ref r = exito(cfg, "PartidaVenta", "list", '{"fields":["cantidad"]}', "{}", "summary by con fields acotados")
 	do verifica(not(isnull(@@(r, "&data/groups/venta.cliente"))), "summary by une sus referencias aunque fields no las pida")
 
-	// informes de la segunda vuelta (ESPEC §11.6) y tablero (§11.7)
-	do print("== report: periodo, order/limit, niveles con subtotales, periodo por omisión, compare")
+	// informes y tableros fuera de element (dkl-ddm 1.3, D107/D108; ESPEC-report-dashboard.md)
+	do print("== report: periodo, order/limit, niveles con subtotales, param, of entity, @param")
+	cfg<"report_cache">: 0
 	totimp = cuenta(cfg, "SELECT " + ifstr(eng == "MY_SQL", "IFNULL", "COALESCE") + "(SUM(importe),0) FROM dventa")
-	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"por_mes"}', "{}", "report por mes")
+	ref r = rep(cfg, "por_mes", "{}", "report por mes")
 	ref rw = @@(r, "&data/rows")
 	sm = 0
 	for i = 0; i < list.count(rw)
@@ -369,10 +392,10 @@ program "pruebas-element"
 		do verifica(length(@@(m0, "$key")) == 7 && findstr(@@(m0, "$label"), " 20") > 0, "por mes: llave aaaa-mm y etiqueta «Mes aaaa» (" + @@(m0, "$key") + ", " + @@(m0, "$label") + ")")
 		do verifica(substring(@@(m0, "$ultima"), 4, 1) == "-", "max de una fecha sale como fecha (" + @@(m0, "$ultima") + ")")
 	}
-	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"top"}', "{}", "report con order -importe y limit 1")
+	ref r = rep(cfg, "top", "{}", "report con order -importe y limit 1")
 	topsql = cuenta(cfg, "SELECT MAX(s) FROM (SELECT SUM(d.importe) s FROM dventa d WHERE d.cantidad > 0 AND d.importe >= 0 GROUP BY d.iproducto) x")
 	do verifica(list.count(@@(r, "&data/rows")) == 1 && abs(@@(list.obj(@@(r, "&data/rows"), 0), "#importe") - topsql) < 0.01, "limit 1: el producto que más vende (" + str(topsql) + ")")
-	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"cli_prod"}', "{}", "report de dos niveles")
+	ref r = rep(cfg, "cli_prod", "{}", "report de dos niveles")
 	ref rw = @@(r, "&data/rows")
 	ns = 0
 	sd = 0
@@ -389,28 +412,91 @@ program "pruebas-element"
 	}
 	ncli = cuenta(cfg, "SELECT COUNT(DISTINCT v.icliente) FROM dventa d INNER JOIN venta v ON v.sys_pk = d.iventa")
 	do verifica(ns == ncli && abs(ss - sd) < 0.01 && abs(@@(r, "#data/totals/importe") - sd) < 0.01, "dos niveles: un subtotal por cliente (" + str(ns) + ") y subtotales = renglones = total")
-	do verifica(@@(r, "$data/range/default") == "last 36500 days" && @@(r, "$data/range/from") != "", "periodo por omisión aplicado (" + @@(r, "$data/range/from") + ")")
-	ref r = exito(cfg, "PartidaVenta", "report", '{"report":"cli_prod","compare":"1"}', "{}", "report con compare")
-	do verifica(field.exist(@@(r, "&data"), "previous") && @@(r, "#data/previous/totals/importe") == 0, "compare: totales del periodo anterior (sin datos: 0)")
-	ref r = falla_con(cfg, "PartidaVenta", "report", '{"report":"noexiste"}', "{}", 202, "report inexistente")
-	ref Sm = elem.model(cfg)
-	ref Dt = @@(elem.element(Sm, "PartidaVenta"), "&dashboards/tablero")
-	do verifica(not(isnull(Dt)) && list.count(@@(Dt, "&items")) == 3 && @@(list.obj(@@(Dt, "&items"), 0), "$compare") == "previous" && @@(Dt, "$note") != "", "dashboard cargado: 3 elementos, kpi con compare y su nota")
-	// el tablero corre cada informe de sus elementos (con el periodo anterior si el elemento compara), como elem.crudl.tablero
-	if not(isnull(Dt))
+	do verifica(@@(r, "$data/params/fecha/from") != "" && @@(r, "$data/params/fecha/to") != "" && not(field.exist(@@(r, "&data/params"), "cliente")), "param range con default aplicado (" + @@(r, "$data/params/fecha/from") + ") y el de igualdad ausente no filtra")
+	ref r = rep(cfg, "cli_prod", '{"fecha":"2000-01-01,2000-01-31"}', "report con un rango explícito sin datos")
+	do verifica(@@(r, "#data/totals/importe") == 0 && @@(r, "#data/count") == 0, "rango explícito: totales en 0")
+	ref r = rep(cfg, "cli_prod", '{"cliente":"C1","fecha":"2000-01-01,2099-12-31"}', "report con param de igualdad")
+	c1sql = cuenta(cfg, "SELECT COALESCE(SUM(d.importe),0) FROM dventa d INNER JOIN venta v ON v.sys_pk = d.iventa INNER JOIN cliente c ON c.sys_pk = v.icliente WHERE c.codigo = 'C1' AND v.fecha >= '2000-01-01' AND v.fecha <= '2099-12-31 23:59:59'")
+	do verifica(abs(@@(r, "#data/totals/importe") - c1sql) < 0.01, "param de igualdad: solo el cliente C1 (" + str(c1sql) + ")")
+	totv = cuenta(cfg, "SELECT COALESCE(SUM(total),0) FROM venta")
+	nclv = cuenta(cfg, "SELECT COUNT(DISTINCT icliente) FROM venta")
+	ref r = rep(cfg, "ventas.por_cliente", "{}", "report of entity (sin elemento)")
+	do verifica(abs(@@(r, "#data/totals/total") - totv) < 0.01 && list.count(@@(r, "&data/rows")) == nclv, "of entity: total = SQL (" + str(totv) + ") y un renglón por cliente (" + str(nclv) + ")")
+	if list.count(@@(r, "&data/rows")) > 0
 	{
-		ref dits = @@(Dt, "&items")
-		dok = 0
-		for i = 0; i < list.count(dits)
-		{
-			ref dit = list.obj(dits, i)
-			dp = '{"report":"' + @@(dit, "$report") + '"' + ifstr(@@(dit, "$compare") != "", ',"compare":"1"', "") + '}'
-			ref r = run(cfg, "PartidaVenta", "report", dp, "{}")
-			if @@(r, "#ok") == 1 { dok = dok + 1 }
-			else { do print("        tablero " + dp + ": " + to.json(r)) }
-		}
-		do verifica(dok == list.count(dits), "dashboard: corren los " + str(list.count(dits)) + " informes del tablero (" + str(dok) + " bien)")
+		ref k0 = list.obj(@@(r, "&data/rows"), 0)
+		do verifica(@@(k0, "$key/codigo") != "" && contains(@@(k0, "$label"), " — "), "of entity: la referencia sale como objeto con las columnas de la entidad referida (" + @@(k0, "$label") + ")")
 	}
+	ref r = rep(cfg, "ventas.al_corte", '{"corte":"2000-01-01"}', "report con param date usado como @corte")
+	do verifica(@@(r, "#data/totals/total") == 0 && @@(r, "$data/params/corte") == "2000-01-01", "@corte en where: antes de las ventas no hay nada")
+	ref r = rep(cfg, "ventas.al_corte", "{}", "report con param date sin valor (hoy)")
+	hoyv = cuenta(cfg, "SELECT COALESCE(SUM(total),0) FROM venta WHERE fecha <= " + ifstr(eng == "SQL_SERVER", "GETDATE()", "CURRENT_TIMESTAMP"))
+	do verifica(abs(@@(r, "#data/totals/total") - hoyv) < 0.01 && length(@@(r, "$data/params/corte")) == 10, "param date sin valor = hoy (" + @@(r, "$data/params/corte") + ", " + str(hoyv) + ")")
+	ref r = falla_rep(cfg, "noexiste", "{}", 213, "report inexistente")
+	ref r = falla_rep(cfg, "cli_prod", '{"fecha":"ayer"}', 218, "periodo inválido")
+	ref r = falla_con(cfg, "PartidaVenta", "report", '{"report":"por_mes"}', "{}", 202, "el elemento ya no tiene report (D107)")
+	// límites por ejecución (§5.2)
+	cfg<"report_max_rows">: 1
+	ref r = falla_rep(cfg, "ventas.por_cliente", "{}", 217, "límite de renglones")
+	do field.remove(cfg, "report_max_rows")
+	// JSON en tiempo de ejecución (§3.6): misma estructura, validada igual
+	ref rj = elem.report_json(cfg, from.json('{"name":"j1","of":{"entity":"venta"},"params":[{"name":"p","kind":"range","on":"fecha"}],"groups":[{"by":"icliente"}],"measures":[{"name":"total","expr":"sum(total)"}],"order":"-total"}'), from.json("{}"))
+	do verifica(@@(rj, "#ok") == 1 && abs(@@(rj, "#data/totals/total") - totv) < 0.01, "report como JSON = mismo resultado que en el .ddm")
+	ref rj = elem.report_json(cfg, from.json('{"name":"j2","of":{"entity":"venta"},"measures":[{"name":"x","expr":"sum(noexiste)"}]}'), from.json("{}"))
+	do verifica(@@(rj, "#ok") == 0 && @@(rj, "#error/code") == 104, "report como JSON con un campo inexistente: 104 [" + str(@@(rj, "#error/code")) + "]")
+
+	do print("== dashboard: plan, ejecuciones únicas, kpi, periodos")
+	ref d = elem.dashboard(cfg, "tablero", from.json('{"period":{"from":"2026-03-01","to":"2026-03-31"}}'))
+	if not(verifica(@@(d, "#ok") == 1, "plan del tablero")) { do print("        obtuvo: " + to.json(d)) }
+	ref ex = @@(d, "&data/executions")
+	do verifica(@@(d, "$data/period/from") == "2026-03-01" && list.count(@@(d, "&data/kpis")) == 9 && list.count(@@(d, "&data/charts")) == 2 && list.count(@@(d, "&data/tables")) == 2, "plan: periodo, 9 kpi, 2 gráficas y 2 tablas")
+	// ejecuciones únicas: cli_prod (mar y feb), ventas.por_cliente (mar, ytd y feb), al_corte, dos_tiempos, top, por_mes
+	exs = ""
+	for i = 0; i < list.count(ex)
+	{
+		ref e = list.obj(ex, i)
+		exs = exs + @@(e, "$report") + to.json(@@(e, "&params")) + ";"
+	}
+	do verifica(list.count(ex) == 9, "plan: 9 ejecuciones únicas (" + exs + ")")
+	do verifica(contains(exs, 'cli_prod{"fecha":{"from":"2026-02-01","to":"2026-02-28"}}'), "prev(periodo) de un mes completo = mes anterior completo")
+	do verifica(contains(exs, 'ventas.al_corte{"corte":"2026-03-01"}'), "start(periodo) a un param date")
+	do verifica(contains(exs, 'ventas.dos_tiempos{"periodo":{"from":"2026-01-01","to":"2026-03-31"},"corte":"2026-03-31"}'), "dos parámetros de tiempo con nombre: ytd(end(periodo)) y end(periodo)")
+	do verifica(contains(exs, 'ventas.por_cliente{"periodo":{"from":"2026-02-01","to":"2026-02-28"}}') && contains(exs, 'ventas.por_cliente{"periodo":{"from":"2026-01-01","to":"2026-03-31"}}'), "tabla con prev(periodo) y gráfica con ytd(end(periodo))")
+	do verifica(contains(exs, "top{}") && contains(exs, "por_mes{}"), "informes sin parámetros de tiempo: su valor")
+	ref k2 = list.obj(@@(d, "&data/kpis"), 1)
+	do verifica(list.count(@@(k2, "&uses")) == 2 && @@(k2, "$format") == "percent", "kpi con [prev(periodo)]: usa dos ejecuciones")
+	// valores de los indicadores (solo en el motor)
+	ref kv = elem.kpi(cfg, "tablero", "k1", from.json('{"period":"year"}'))
+	ref rk = rep(cfg, "cli_prod", '{"fecha":"year"}', "report del año")
+	if not(verifica(@@(kv, "#ok") == 1 && abs(@@(kv, "#data/value") - @@(rk, "#data/totals/importe")) < 0.01, "kpi total(informe.medida) = total del informe (" + str(@@(kv, "#data/value")) + ")")) { do print("        obtuvo: " + to.json(kv)) }
+	wper = " WHERE fecha >= '2000-01-01' AND fecha <= '2099-12-31 23:59:59'"
+	nclp = cuenta(cfg, "SELECT COUNT(DISTINCT icliente) FROM venta" + wper)
+	totp = cuenta(cfg, "SELECT COALESCE(SUM(total),0) FROM venta" + wper)
+	ref kv = elem.kpi(cfg, "tablero", "Clientes", from.json('{"period":"2000-01-01,2099-12-31"}'))
+	do verifica(@@(kv, "#data/value") == nclp, "kpi count(informe) por título = renglones (" + str(@@(kv, "#data/value")) + ")")
+	ref kv = elem.kpi(cfg, "tablero", "k4", from.json('{"period":"2000-01-01,2099-12-31"}'))
+	do verifica(nclp > 0 && abs(@@(kv, "#data/value") - totp / nclp) < 0.01, "kpi avg sobre los renglones (" + str(@@(kv, "#data/value")) + ")")
+	ref kv = elem.kpi(cfg, "tablero", "k7", from.json("{}"))
+	do verifica(abs(@@(kv, "#data/value") - topsql) < 0.01, "kpi max(top.importe) respeta el limit del informe")
+	ref kv = elem.kpi(cfg, "tablero", "k8", from.json("{}"))
+	do verifica(@@(kv, "#ok") == 1 && isnull(@@(kv, "&data/value")), "división entre cero: sin dato, no error")
+	ref kv = elem.kpi(cfg, "tablero", "k2", from.json('{"period":{"from":"2000-01-01","to":"2000-01-31"}}'))
+	do verifica(@@(kv, "#ok") == 1 && isnull(@@(kv, "&data/value")) && list.count(@@(kv, "&data/executions")) == 2, "kpi comparativo sin datos en ninguno de los dos periodos: sin dato")
+	ref kv = elem.kpi(cfg, "tablero", "k99", from.json("{}"))
+	do verifica(@@(kv, "#ok") == 0 && @@(kv, "#error/code") == 213, "kpi inexistente: 213")
+	// autorización: la action del tablero (y de un informe) pasa por cfg.authorize
+	cfg<"authorize">: "prueba.niega_v9001"
+	ref d = elem.dashboard(cfg, "tablero", from.json("{}"))
+	do verifica(@@(d, "#ok") == 0 && @@(d, "#error/code") == 204, "action del tablero: sin privilegio 204")
+	ref r = rep(cfg, "por_mes", "{}", "informe sin action no revisa privilegios")
+	cfg<"authorize">: ""
+	// caché por ejecución: la misma llave no vuelve a la base (se comprueba borrando un renglón entre dos llamadas)
+	cfg<"report_cache">: 60
+	ref r1 = rep(cfg, "ventas.por_cliente", '{"periodo":"2000-01-01,2099-12-31"}', "report para la caché")
+	ref r2 = rep(cfg, "ventas.por_cliente", '{"periodo":"2000-01-01,2099-12-31"}', "report desde la caché")
+	do verifica(to.json(@@(r1, "&data")) == to.json(@@(r2, "&data")), "caché: misma llave, mismo resultado")
+	cfg<"report_cache">: 0
+	ref Sm = elem.model(cfg)
 
 	do verifica(@@(elem.element(Sm, "VentaMostrador"), "$operations/anular/confirm") == "¿Anular la venta?", "confirm queda en la operación")
 

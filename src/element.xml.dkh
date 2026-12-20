@@ -1,0 +1,478 @@
+#!
+/*
+	element.xml.dkh — conversión JSON→XML de element, report y dashboard (especificación §6)
+	Requiere (incluidos antes por el programa): functions.dkh y serialize.dkh.
+
+	Funciones públicas:
+		elem.xml.from::&data, kind, name, &types        → cadena XML (sin declaración)
+		elem.xml.document::&data, kind, name, &types    → la misma cadena con <?xml version="1.0" encoding="utf-8"?> al inicio
+		elem.xml.typesof::&E                            → record nombre→tipo a partir de la forma canónica de un elemento
+		elem.xml.escape::s                              → texto escapado para un valor de atributo
+
+	Vocabulario cerrado:
+		<result kind name>  raíz
+		<field name type [value]/>  valor simple; sin value si es nulo
+		<object name>  registro anidado
+		<collection name>  arreglo; contiene <row>
+		<row>  elemento de un arreglo:
+			- registro             → <row> con sus field/object/collection dentro (<row/> si está vacío)
+			- valor simple         → <row type="…" value="…"/> (nulo: <row type="string"/>)
+			- arreglo en arreglo   → <row><collection name="item">…</collection></row>
+	Si data es una lista (no un registro), se escribe como <collection name="items"> dentro de <result>.
+	Si data es nulo, sale <result kind="…" name="…"/>.
+
+	Tipos: number, string, boolean, date, datetime. Primero la pista de types (por NOMBRE de campo, en
+	cualquier nivel; los elementos de un arreglo de valores usan la pista del nombre del arreglo); si no
+	hay pista o no aplica, el tipo JSON: número → number; cadena AAAA-MM-DD → date; cadena
+	AAAA-MM-DD HH:MM:SS o AAAA-MM-DDTHH:MM:SS… → datetime (el espacio se cambia por T); otra → string;
+	true/false → boolean.
+	Cómo se aplica una pista sobre cada valor:
+		number    número → number; cadena con forma de número (-?d+(.d+)?) → number canónico; otra → string
+		string    todo sale como string: número en forma canónica, booleano true/false, cadena tal cual ("0012")
+		boolean   booleano → true/false; número → 0 = false, otro = true; cadena true/false/1/0 → boolean; otra → string
+		date      cadena de fecha → date; cadena de fecha y hora → date (solo AAAA-MM-DD); otra cosa: NO aplica
+		datetime  cadena de fecha y hora → datetime con T; cadena de fecha → AAAA-MM-DDT00:00:00; otra: NO aplica
+	Cuando la pista no aplica (p. ej. un número declarado date) se usa el tipo JSON: un número sale como number.
+	Una pista sobre un campo que trae registro o arreglo se ignora. Un nulo con pista sale con ese tipo.
+	Tipos del modelo DDM aceptados en las pistas: int, integer, decimal, double, money, number → number;
+	string, text, varchar, char, guid → string; bool, boolean, bit → boolean; date → date;
+	datetime, timestamp → datetime. Otros (json, blob…) se ignoran.
+
+	Booleanos: from.json y los bloques $$ guardan true/false como System.Boolean (field.typeof = 3, como un
+	objeto; su texto es "True"/"False"); se distinguen así de registros y listas. @true/@false de DKL son
+	números 1/0: salen como number salvo que la pista diga boolean.
+	Números: str() del decimal (invariante, punto decimal aun con cultura es-MX, sin notación científica),
+	sin ceros finales tras el punto ("1.50" → "1.5", "-0.0" → "0").
+	Otros objetos .NET (no registro ni lista) salen como field string con su texto.
+	El XML va en una línea, UTF-8, sin espacios de nombres. Los caracteres de control distintos de
+	\t, \n, \r no son válidos en XML 1.0 y no se filtran.
+*/
+module "Conversión JSON a XML de element, report y dashboard:"
+{
+	// StringBuilder con Append de retorno "*" (el text.echo de functions.dkh es cuadrático)
+	do _map_function(-1, "System.Text.StringBuilder", "Append", "elem.xml.__sbappend", "System.String", "*")
+	do _map_function(-1, "System.Text.StringBuilder", "ToString", "elem.xml.__sbtostr", "void", "$")
+
+	elem.xml.__put::&sb, s
+	{
+		do _invoke(sb, "elem.xml.__sbappend", s)
+		return 1
+	}
+
+	// ================================================================ escape y valores canónicos
+	elem.xml.escape::s
+	{
+		r = replace(s, "&", "&amp;")
+		r = replace(r, "<", "&lt;")
+		r = replace(r, ">", "&gt;")
+		r = replace(r, "\"", "&quot;")
+		r = replace(r, "\n", "&#10;")
+		r = replace(r, "\r", "&#13;")
+		r = replace(r, "\t", "&#9;")
+		return r
+	}
+
+	elem.xml.__num::n
+	{
+		s = str(n)
+		if findstr(s, ".") >= 0
+		{
+			while right(s, 1) == "0"
+			{
+				s = rremove(s, 1)
+			}
+			if right(s, 1) == "." { s = rremove(s, 1) }
+		}
+		if s == "-0" { s = "0" }
+		return s
+	}
+
+	// ¿los n caracteres de s desde i son dígitos?
+	elem.xml.__digits::s, i, n
+	{
+		for k = i; k < i + n
+		{
+			if not(isany(substring(s, k, 1), "0123456789")) { return @false }
+		}
+		return @true
+	}
+
+	elem.xml.__isdate::s
+	{
+		if length(s) != 10 { return @false }
+		if not(elem.xml.__digits(s, 0, 4)) { return @false }
+		if substring(s, 4, 1) != "-" { return @false }
+		if not(elem.xml.__digits(s, 5, 2)) { return @false }
+		if substring(s, 7, 1) != "-" { return @false }
+		return elem.xml.__digits(s, 8, 2)
+	}
+
+	elem.xml.__isdatetime::s
+	{
+		if length(s) < 19 { return @false }
+		if not(elem.xml.__isdate(substring(s, 0, 10))) { return @false }
+		sep = substring(s, 10, 1)
+		if sep != " " && sep != "T" { return @false }
+		if not(elem.xml.__digits(s, 11, 2)) { return @false }
+		if substring(s, 13, 1) != ":" { return @false }
+		if not(elem.xml.__digits(s, 14, 2)) { return @false }
+		if substring(s, 16, 1) != ":" { return @false }
+		return elem.xml.__digits(s, 17, 2)
+	}
+
+	elem.xml.__isnumtext::s
+	{
+		t = s
+		if length(t) > 0
+		{
+			if substring(t, 0, 1) == "-" { t = left(t, 1) }
+		}
+		if length(t) == 0 { return @false }
+		p = findstr(t, ".")
+		if p < 0 { return elem.xml.__digits(t, 0, length(t)) }
+		if p == 0 || p == length(t) - 1 { return @false }
+		if not(elem.xml.__digits(t, 0, p)) { return @false }
+		return elem.xml.__digits(t, p + 1, length(t) - p - 1)
+	}
+
+	elem.xml.__dtiso::s
+	{
+		return substring(s, 0, 10) + "T" + left(s, 11)
+	}
+
+	// tipo del modelo DDM → tipo del vocabulario ("" si no se reconoce)
+	elem.xml.__normtype::t
+	{
+		x = tolower(trim(t))
+		if isanyword(x, "int,integer,decimal,double,money,number") { return "number" }
+		if isanyword(x, "string,text,varchar,char,guid") { return "string" }
+		if isanyword(x, "bool,boolean,bit") { return "boolean" }
+		if x == "date" { return "date" }
+		if isanyword(x, "datetime,timestamp") { return "datetime" }
+		return ""
+	}
+
+	elem.xml.__hint::&types, name
+	{
+		if isnull(types) { return "" }
+		if not(field.exist(types, name)) { return "" }
+		if field.typeof(types, name) != 1 { return "" }
+		return elem.xml.__normtype(@@(types, "$" + name))
+	}
+
+	// ================================================================ clasificación de un valor
+	// Devuelve 0 nulo, 1 cadena, 2 número, 4 booleano, 5 registro, 6 lista, 7 otro objeto.
+	// ty: 0 nulo, 1 cadena, 2 número, 3 objeto (field.typeof / list.type); txt: texto del valor.
+	elem.xml.__kind::ty, txt
+	{
+		if ty == 1 { return 1 }
+		if ty == 2 { return 2 }
+		if ty != 3 { return 0 }
+		if txt == "True" || txt == "False" { return 4 }
+		if findstr(txt, "Collections.Generic.Dictionary") >= 0 { return 5 }
+		if findstr(txt, "Collections.Generic.List") >= 0 { return 6 }
+		return 7
+	}
+
+	// Escribe ' type="…" value="…"' para un valor simple (k: 0,1,2,4,7; s: texto; n: número)
+	elem.xml.__typed::&sb, k, s, n, hint
+	{
+		t = ""
+		v = ""
+		hasv = @true
+		if k == 0
+		{
+			t = "string"
+			if hint != "" { t = hint }
+			hasv = @false
+		}
+		if k == 2
+		{
+			t = "number"
+			v = elem.xml.__num(n)
+			if hint == "string" { t = "string" }
+			if hint == "boolean"
+			{
+				t = "boolean"
+				v = ifstr(n != 0, "true", "false")
+			}
+		}
+		if k == 4
+		{
+			t = "boolean"
+			v = ifstr(s == "True", "true", "false")
+			if hint == "string" { t = "string" }
+		}
+		if k == 1 || k == 7
+		{
+			t = "string"
+			v = s
+			if k == 1 && hint == ""
+			{
+				if elem.xml.__isdate(s) { t = "date" }
+				if elem.xml.__isdatetime(s)
+				{
+					t = "datetime"
+					v = elem.xml.__dtiso(s)
+				}
+			}
+			if k == 1 && hint == "number"
+			{
+				if elem.xml.__isnumtext(s)
+				{
+					t = "number"
+					v = elem.xml.__num(val(s))
+				}
+			}
+			if k == 1 && hint == "boolean"
+			{
+				x = tolower(trim(s))
+				if x == "true" || x == "1"
+				{
+					t = "boolean"
+					v = "true"
+				}
+				if x == "false" || x == "0"
+				{
+					t = "boolean"
+					v = "false"
+				}
+			}
+			if k == 1 && hint == "date"
+			{
+				if elem.xml.__isdate(s) { t = "date" }
+				if elem.xml.__isdatetime(s)
+				{
+					t = "date"
+					v = substring(s, 0, 10)
+				}
+			}
+			if k == 1 && hint == "datetime"
+			{
+				if elem.xml.__isdate(s)
+				{
+					t = "datetime"
+					v = s + "T00:00:00"
+				}
+				if elem.xml.__isdatetime(s)
+				{
+					t = "datetime"
+					v = elem.xml.__dtiso(s)
+				}
+			}
+		}
+		do elem.xml.__put(sb, " type=\"" + t + "\"")
+		if hasv { do elem.xml.__put(sb, " value=\"" + elem.xml.escape(v) + "\"") }
+		return 1
+	}
+
+	// ================================================================ recorrido
+	// Contenido de un registro: un field/object/collection por campo, en el orden del JSON
+	elem.xml.__record::&sb, &o, &types
+	{
+		ref ks = list.create_from_fields(o)
+		for i = 0; i < list.count(ks)
+		{
+			k = list.str(ks, i)
+			ty = 0
+			txt = ""
+			if not(isnull(@@(o, "&" + k)))
+			{
+				ty = field.typeof(o, k)
+				txt = @@(o, "$" + k)
+			}
+			kd = elem.xml.__kind(ty, txt)
+			en = elem.xml.escape(k)
+			if kd == 5
+			{
+				ref sub = @@(o, "&" + k)
+				ref sk = list.create_from_fields(sub)
+				if list.count(sk) == 0 { do elem.xml.__put(sb, "<object name=\"" + en + "\"/>") }
+				if list.count(sk) > 0
+				{
+					do elem.xml.__put(sb, "<object name=\"" + en + "\">")
+					do elem.xml.__record(sb, sub, types)
+					do elem.xml.__put(sb, "</object>")
+				}
+			}
+			if kd == 6
+			{
+				ref sl = @@(o, "&" + k)
+				do elem.xml.__collection(sb, sl, k, types)
+			}
+			if kd != 5 && kd != 6
+			{
+				n = 0
+				if kd == 2 { n = @@(o, "#" + k) }
+				do elem.xml.__put(sb, "<field name=\"" + en + "\"")
+				do elem.xml.__typed(sb, kd, txt, n, elem.xml.__hint(types, k))
+				do elem.xml.__put(sb, "/>")
+			}
+		}
+		return 1
+	}
+
+	// <collection name="…"> con un <row> por elemento; hname: nombre para la pista de los valores simples
+	elem.xml.__collection::&sb, &l, cname, &types
+	{
+		en = elem.xml.escape(cname)
+		if list.count(l) == 0
+		{
+			do elem.xml.__put(sb, "<collection name=\"" + en + "\"/>")
+			return 1
+		}
+		do elem.xml.__put(sb, "<collection name=\"" + en + "\">")
+		hint = elem.xml.__hint(types, cname)
+		for i = 0; i < list.count(l)
+		{
+			ty = list.type(l, i)
+			txt = ""
+			if ty != 0 { txt = list.str(l, i) }
+			kd = elem.xml.__kind(ty, txt)
+			if kd == 5
+			{
+				ref sub = list.obj(l, i)
+				ref sk = list.create_from_fields(sub)
+				if list.count(sk) == 0 { do elem.xml.__put(sb, "<row/>") }
+				if list.count(sk) > 0
+				{
+					do elem.xml.__put(sb, "<row>")
+					do elem.xml.__record(sb, sub, types)
+					do elem.xml.__put(sb, "</row>")
+				}
+			}
+			if kd == 6
+			{
+				ref sl = list.obj(l, i)
+				do elem.xml.__put(sb, "<row>")
+				do elem.xml.__collection(sb, sl, "item", types)
+				do elem.xml.__put(sb, "</row>")
+			}
+			if kd != 5 && kd != 6
+			{
+				n = 0
+				if kd == 2 { n = list.num(l, i) }
+				do elem.xml.__put(sb, "<row")
+				do elem.xml.__typed(sb, kd, txt, n, hint)
+				do elem.xml.__put(sb, "/>")
+			}
+		}
+		do elem.xml.__put(sb, "</collection>")
+		return 1
+	}
+
+	// ================================================================ pistas normalizadas
+	elem.xml.__normtypes::&types
+	{
+		ref r = record.create()
+		if isnull(types) { return r }
+		ref ks = list.create_from_fields(types)
+		for i = 0; i < list.count(ks)
+		{
+			k = list.str(ks, i)
+			if not(isnull(@@(types, "&" + k)))
+			{
+				if field.typeof(types, k) == 1
+				{
+					t = elem.xml.__normtype(@@(types, "$" + k))
+					if t != "" { r<k>: t }
+				}
+			}
+		}
+		return r
+	}
+
+	// ================================================================ públicas
+	elem.xml.from::&data, kind, name, &types
+	{
+		ref sb = _new("System.Text.StringBuilder")
+		ref th = elem.xml.__normtypes(types)
+		head = "<result kind=\"" + elem.xml.escape(kind) + "\" name=\"" + elem.xml.escape(name) + "\""
+		if isnull(data)
+		{
+			return head + "/>"
+		}
+		do elem.xml.__put(sb, head + ">")
+		new w {}
+		w<"d*">: data
+		dt = @@(w, "$d")
+		if findstr(dt, "Collections.Generic.List") >= 0
+		{
+			do elem.xml.__collection(sb, data, "items", th)
+		}
+		if findstr(dt, "Collections.Generic.List") < 0
+		{
+			do elem.xml.__record(sb, data, th)
+		}
+		do elem.xml.__put(sb, "</result>")
+		x = _invoke(sb, "elem.xml.__sbtostr")
+		return x
+	}
+
+	elem.xml.document::&data, kind, name, &types
+	{
+		x = elem.xml.from(data, kind, name, types)
+		return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + x
+	}
+
+	elem.xml.__gather::&st, &acc
+	{
+		if isnull(st) { return 0 }
+		if field.exist(st, "fields")
+		{
+			ref fs = @@(st, "&fields")
+			if not(isnull(fs))
+			{
+				ref fk = list.create_from_fields(fs)
+				for i = 0; i < list.count(fk)
+				{
+					k = list.str(fk, i)
+					t = ""
+					fty = 0
+					if not(isnull(@@(fs, "&" + k))) { fty = field.typeof(fs, k) }
+					if fty == 1 { t = @@(fs, "$" + k) }
+					if fty == 3
+					{
+						ref f = @@(fs, "&" + k)
+						if field.exist(f, "type") { t = @@(f, "$type") }
+					}
+					t = elem.xml.__normtype(t)
+					if t != "" && not(field.exist(acc, k)) { acc<k>: t }
+				}
+			}
+		}
+		ref gl = split("refs,parts,collections", ",")
+		for g = 0; g < list.count(gl)
+		{
+			gk = list.str(gl, g)
+			if field.exist(st, gk)
+			{
+				ref grp = @@(st, "&" + gk)
+				if not(isnull(grp))
+				{
+					ref sk = list.create_from_fields(grp)
+					for j = 0; j < list.count(sk)
+					{
+						sn = list.str(sk, j)
+						if not(isnull(@@(grp, "&" + sn)))
+						{
+							if field.typeof(grp, sn) == 3
+							{
+								ref sub = @@(grp, "&" + sn)
+								do elem.xml.__gather(sub, acc)
+							}
+						}
+					}
+				}
+			}
+		}
+		return 1
+	}
+
+	elem.xml.typesof::&E
+	{
+		ref acc = record.create()
+		do elem.xml.__gather(E, acc)
+		return acc
+	}
+}

@@ -7,6 +7,8 @@
 
 	Revisa sintaxis (analizador de Devkron), entidades, referencias, claves, alias, partes, colecciones,
 	operaciones, when, set, compute, virtual, expresiones y (con codigo=) que existan las funciones de los ganchos.
+	También compila los informes y tableros (report, dashboard; dkl-ddm 1.3): rutas, parámetros, medidas,
+	expresiones de kpi y tipos de periodo; nombres repetidos (118).
 	Reporta todos los elementos con error (uno por elemento como máximo), con archivo, línea, código y mensaje.
 	Sale con código 1 si hay errores.
 */
@@ -85,13 +87,14 @@ program "validar-element"
 		{
 			s = list.str(ls, i)
 			if (findstrex(s, "element \"" + nombre + "\"", @true) >= 0) || (findstrex(s, "document \"" + nombre + "\"", @true) >= 0) { return i + 1 }
+			if (findstrex(s, "report \"" + nombre + "\"", @true) >= 0) || (findstrex(s, "dashboard \"" + nombre + "\"", @true) >= 0) { return i + 1 }
 		}
 		return 0
 	}
 
 	es_declaracion::s
 	{
-		return (findstrex(s, "element \"", @true) >= 0) || (findstrex(s, "document \"", @true) >= 0) || (findstrex(s, "entity \"", @true) >= 0)
+		return (findstrex(s, "element \"", @true) >= 0) || (findstrex(s, "document \"", @true) >= 0) || (findstrex(s, "entity \"", @true) >= 0) || (findstrex(s, "report \"", @true) >= 0) || (findstrex(s, "dashboard \"", @true) >= 0)
 	}
 
 	// Primer nombre entre comillas simples del mensaje que no sea el elemento
@@ -202,6 +205,31 @@ program "validar-element"
 	intenta_elemento::&S, &raws, nombre, &out
 	{
 		out<"E*">: elem.__resolve(S, raws, nombre)
+		return 1
+		exception
+		{
+			out<"error">: last_error()
+			do pop_exception()
+			return 0
+		}
+	}
+
+	// Informes y tableros (dkl-ddm 1.3, D107): se compilan aparte de los elementos, igual que elem.views.compile
+	intenta_report::&S, &o, &out
+	{
+		out<"R*">: elem.__reportdef(S, o, @@(o, "$__file"))
+		return 1
+		exception
+		{
+			out<"error">: last_error()
+			do pop_exception()
+			return 0
+		}
+	}
+
+	intenta_tablero::&V, &o, &out
+	{
+		out<"D*">: elem.__dashdef(V, o, @@(o, "$__file"))
 		return 1
 		exception
 		{
@@ -351,9 +379,12 @@ program "validar-element"
 	ref fnset = record.create()
 	if codigo != "" { ref fnset = funciones_de(codigo) }
 	nelem = 0
+	nvistas = 0
+	modelo_ok = @false
+	new S {}
+	ref els = record.create()
 	if sintaxis_ok
 	{
-		new S {}
 		ref abstracts = record.create()
 		ref tables = record.create()
 		ref raws = record.create()
@@ -397,6 +428,7 @@ program "validar-element"
 					new ro {}
 					if intenta_elemento(S, raws, en, ro)
 					{
+						els<en + "*">: @@(ro, "&E")
 						do revisa_ganchos(@@(ro, "&E"), en, fuentes, fnset, codigo)
 						do revisa_externo(@@(ro, "&E"), en, fuentes)
 					}
@@ -412,11 +444,75 @@ program "validar-element"
 		}
 	}
 
+	// informes y tableros: un error por cada uno, con su archivo y línea; los informes se validan contra los
+	// elementos que cargaron bien y contra las entidades
+	if sintaxis_ok && modelo_ok
+	{
+		S<"elements*">: els
+		new V {}
+		ref reps = record.create()
+		V<"reports*">: reps
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "report"
+			{
+				nvistas = nvistas + 1
+				vrn = @@(o, "$attributes/name")
+				new u {}
+				if field.exist(reps, vrn)
+				{
+					do ubica(fuentes, vrn, "", u)
+					do anota(@errores, @@(u, "$file"), @@(u, "#line"), vrn, 118, "El informe '" + vrn + "' está declarado dos veces")
+				}
+				else
+				{
+					new ro {}
+					if intenta_report(S, o, ro) { reps<vrn + "*">: @@(ro, "&R") }
+					else
+					{
+						m = @@(ro, "$error")
+						do ubica(fuentes, vrn, mensaje_de(m), u)
+						do anota(@errores, @@(u, "$file"), @@(u, "#line"), vrn, codigo_de(m), mensaje_de(m))
+					}
+				}
+			}
+		}
+		ref dvistos = record.create()
+		for i = 0; i < list.count(items)
+		{
+			ref o = list.obj(items, i)
+			if @@(o, "$name") == "dashboard"
+			{
+				nvistas = nvistas + 1
+				vdn = @@(o, "$attributes/name")
+				new u {}
+				if field.exist(dvistos, vdn)
+				{
+					do ubica(fuentes, vdn, "", u)
+					do anota(@errores, @@(u, "$file"), @@(u, "#line"), vdn, 118, "El tablero '" + vdn + "' está declarado dos veces")
+				}
+				else
+				{
+					dvistos<vdn>: 1
+					new rd {}
+					if not(intenta_tablero(V, o, rd))
+					{
+						m = @@(rd, "$error")
+						do ubica(fuentes, vdn, mensaje_de(m), u)
+						do anota(@errores, @@(u, "$file"), @@(u, "#line"), vdn, codigo_de(m), mensaje_de(m))
+					}
+				}
+			}
+		}
+	}
+
 	if formato == "json"
 	{
 		new res {}
 		res<"ok">: list.count(@errores) == 0
 		res<"elements">: nelem
+		res<"views">: nvistas
 		res<"errors*">: @errores
 		res<"warnings*">: @avisos
 		do print(to.json(res))
@@ -433,7 +529,7 @@ program "validar-element"
 			ref e = list.obj(@avisos, i)
 			do print(@@(e, "$file") + ":" + str(@@(e, "#line")) + ": W" + str(@@(e, "#code")) + " [" + @@(e, "$element") + "] " + @@(e, "$message"))
 		}
-		do print(str(nelem) + " elemento(s), " + str(list.count(@errores)) + " error(es), " + str(list.count(@avisos)) + " aviso(s)")
+		do print(str(nelem) + " elemento(s), " + str(nvistas) + " informe(s) y tablero(s), " + str(list.count(@errores)) + " error(es), " + str(list.count(@avisos)) + " aviso(s)")
 	}
 	if list.count(@errores) > 0 { do rise_error(1, "El modelo tiene errores") }
 }

@@ -142,17 +142,44 @@
 #def confirm(message) "confirm"
 #pattern confirm "confirm '@message'"
 
-// --- Informe declarativo (aprobado el 2026-12-19 01:11; ESPEC §11.5) ---
-// Dentro del elemento: agrupa y agrega sobre el mismo filtro de list (capa de consultas element.query.dkh).
-// La pantalla (filtros, tabla, totales, impresión y CSV) la da el enlace con ?_view=informe-<nombre>.
+// --- Informes y tableros: modelos de vista al nivel del modelo (D107, D108; ESPEC-report-dashboard.md) ---
+// report y dashboard van FUERA de element, al mismo nivel que entity y element. Se compilan aparte de la forma
+// canónica de los elementos (elem.views) y solo se cargan cuando se pide un informe, un tablero o un indicador.
+// Sintaxis vieja (report/dashboard dentro de element, filter, compare): el cargador la rechaza con 111.
+#def reportOfElement(name) "report" (source="element")
+#pattern reportOfElement "report '@name' of element '@of'"
+#pattern reportOfElement "report '@name' of element '@of' title '@title'"
+#pattern reportOfElement "report '@name' of element '@of' action '@action'"
+#pattern reportOfElement "report '@name' of element '@of' title '@title' action '@action'"
+#def reportOfEntity(name) "report" (source="entity")
+#pattern reportOfEntity "report '@name' of entity '@of'"
+#pattern reportOfEntity "report '@name' of entity '@of' title '@title'"
+#pattern reportOfEntity "report '@name' of entity '@of' action '@action'"
+#pattern reportOfEntity "report '@name' of entity '@of' title '@title' action '@action'"
+// Sintaxis vieja (dentro de element, sin «of»): se reconoce para dar un error claro al cargar
 #def report(name) "report"
 #pattern report "report '@name'"
 #pattern report "report '@name' title '@title'"
 
+// Parámetros con tipo (sustituyen a filter): range (desde–hasta), date (un corte) o igualdad
+#def paramRange(name) "param" (kind="range")
+#pattern paramRange "param '@name' range on '@on'"
+#pattern paramRange "param '@name' range on '@on' default '@default'"
+#pattern paramRange "param '@name' range on '@on' title '@title'"
+#pattern paramRange "param '@name' range on '@on' default '@default' title '@title'"
+#def paramDate(name) "param" (kind="date")
+#pattern paramDate "param '@name' date on '@on'"
+#pattern paramDate "param '@name' date on '@on' default '@default'"
+#pattern paramDate "param '@name' date on '@on' title '@title'"
+#pattern paramDate "param '@name' date on '@on' default '@default' title '@title'"
+#def paramEq(name) "param" (kind="eq")
+#pattern paramEq "param '@name' on '@on'"
+#pattern paramEq "param '@name' on '@on' title '@title'"
+
 #def reportGroup(by) "group"
 #pattern reportGroup "group '@by'"
 #pattern reportGroup "group '@by' title '@title'"
-// Agrupar por periodo de una fecha (segunda vuelta, ESPEC §11.6): day, week, month o year, con etiqueta legible
+// Agrupar por periodo de una fecha: day, week, month o year, con etiqueta legible
 #def reportGroupDay(by) "group" (period="day")
 #pattern reportGroupDay "group '@by' by day"
 #pattern reportGroupDay "group '@by' by day title '@title'"
@@ -165,7 +192,7 @@
 #def reportGroupYear(by) "group" (period="year")
 #pattern reportGroupYear "group '@by' by year"
 #pattern reportGroupYear "group '@by' by year title '@title'"
-// Orden del informe por medida o por grupo ("-total" = descendente) y límite de renglones («los 10 mejores»)
+// Orden por medida o por grupo ("-total" = descendente) y límite de renglones («los 10 mejores»)
 #def reportLimit(n) "limit"
 #pattern reportLimit "limit '#n'"
 
@@ -177,45 +204,72 @@
 #pattern reportWhere "where '@field' = '#value'"
 #pattern reportWhere "where '@field' = '@value'"
 #pattern reportWhere "where '@field' in ('&states')"
-// Condición fija escrita como expresión (mismo lenguaje que las medidas): "ifnull(venta.statusfinanciero, 0) != 3"
+// Condición escrita como expresión (mismo lenguaje que las medidas; admite @parametro)
 #def reportWhereExpr(expr) "where"
 #pattern reportWhereExpr "where '@expr'"
 
+// Sintaxis vieja de filtros de informe (reemplazada por param): se reconoce para dar un error claro
 #def reportFilter(field) "filter"
 #pattern reportFilter "filter '@field'"
 #pattern reportFilter "filter '@field' title '@title'"
 #def reportRange(field) "filter" (mode="range")
 #pattern reportRange "filter '@field' range"
 #pattern reportRange "filter '@field' range title '@title'"
-// Periodo por omisión del rango: "today", "week", "month" (mes en curso), "year" (año en curso) o "last 30 days"
 #pattern reportRange "filter '@field' range default '@period'"
 #pattern reportRange "filter '@field' range default '@period' title '@title'"
 
-// --- Tablero declarado (segunda vuelta, ESPEC §11.7): indicadores, gráficas y tablas sobre los report del elemento ---
-// Pantalla: ?_view=tablero-<nombre>; los filtros son los de sus informes (los mismos controles y valores).
+// Nota («De dónde salen los datos», en lenguaje de negocio) de un informe o de un tablero
+#def reportNote(text) "note"
+#pattern reportNote "note '@text'"
+
+// --- Tablero: composición de informes con un periodo común ---
 #def dashboard(name) "dashboard"
 #pattern dashboard "dashboard '@name'"
 #pattern dashboard "dashboard '@name' title '@title'"
-// Indicador: una medida de un informe (su total); con compare, contra el periodo anterior del rango
+#pattern dashboard "dashboard '@name' action '@action'"
+#pattern dashboard "dashboard '@name' title '@title' action '@action'"
+// Periodo inicial del tablero: today, week, month, year o "last N days"
+#def dashPeriod(default) "period"
+#pattern dashPeriod "period default '@default'"
+// Indicador con expresión: total(informe.medida), sum/avg/min/max(informe.medida), count(informe),
+// informe.medida[periodo], aritmética, round, if, ifnull; format number|money|percent
+#def dashKpiExpr(title) "kpi"
+#pattern dashKpiExpr "kpi '@title' = '@expr'"
+#pattern dashKpiExpr "kpi '@title' = '@expr' format '$format'"
+#pattern dashKpiExpr "kpi '@title' = '@expr' format '@format'"
+// Atajo: total(informe.medida)
 #def dashKpi(report) "kpi"
 #pattern dashKpi "kpi '@report' measure '@measure'"
 #pattern dashKpi "kpi '@report' measure '@measure' title '@title'"
+// Sintaxis vieja (compare = periodo anterior): se reconoce para dar un error claro; ahora es [prev(periodo)]
 #def dashKpiCmp(report) "kpi" (compare="previous")
 #pattern dashKpiCmp "kpi '@report' measure '@measure' compare"
 #pattern dashKpiCmp "kpi '@report' measure '@measure' compare title '@title'"
-// Gráfica de barras (bar) o líneas (line) de un informe: por su group (una serie por medida, o solo measure)
+// Gráfica de barras (bar) o líneas (line) de un informe, con su propio periodo opcional
 #def dashChart(report) "chart"
 #pattern dashChart "chart '@report' type '@type'"
-#pattern dashChart "chart '@report' type '@type' title '@title'"
 #pattern dashChart "chart '@report' measure '@measure' type '@type'"
+#pattern dashChart "chart '@report' type '@type' period '@period'"
+#pattern dashChart "chart '@report' type '@type' title '@title'"
+#pattern dashChart "chart '@report' measure '@measure' type '@type' period '@period'"
 #pattern dashChart "chart '@report' measure '@measure' type '@type' title '@title'"
-// Nota visible en la pantalla del informe o del tablero («De dónde salen los datos», en lenguaje de negocio)
-#def reportNote(text) "note"
-#pattern reportNote "note '@text'"
+#pattern dashChart "chart '@report' type '@type' period '@period' title '@title'"
+#pattern dashChart "chart '@report' measure '@measure' type '@type' period '@period' title '@title'"
+#pattern dashChart "chart '@report' type '$type'"
+#pattern dashChart "chart '@report' measure '@measure' type '$type'"
+#pattern dashChart "chart '@report' type '$type' period '@period'"
+#pattern dashChart "chart '@report' type '$type' title '@title'"
+#pattern dashChart "chart '@report' measure '@measure' type '$type' period '@period'"
+#pattern dashChart "chart '@report' measure '@measure' type '$type' title '@title'"
+#pattern dashChart "chart '@report' type '$type' period '@period' title '@title'"
+#pattern dashChart "chart '@report' measure '@measure' type '$type' period '@period' title '@title'"
 // Tabla de un informe (con su order y limit: «los 10 mejores»)
 #def dashTable(report) "table"
 #pattern dashTable "table '@report'"
+#pattern dashTable "table '@report' period '@period'"
 #pattern dashTable "table '@report' title '@title'"
+#pattern dashTable "table '@report' period '@period' title '@title'"
+
 
 // --- Bases ajenas (D82, D86–D88; ESPEC-externo.md) ---
 // Modelo externo y su política. install-model y dbgen nunca reciben un modelo externo (solo element lo usa).

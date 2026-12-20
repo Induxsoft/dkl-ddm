@@ -1,0 +1,113 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Errores de informes y tableros (dkl-ddm 1.3, D107/D108): 12 errores esperados, códigos 104, 111, 118, 124 y 125
+model "e4"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(100)
+	}
+	entity "venta" : "TableModel"
+	{
+		@"fecha" date
+		@"total" decimal(12,2)
+		@"icliente" ref:"cliente"
+	}
+	// 111: report dentro de element (sintaxis vieja)
+	element "Venta" of "venta"
+	{
+		report "viejo"
+		{
+			measure "t" = "sum(total)"
+		}
+	}
+	element "Venta2" of "venta"
+	{
+	}
+	report "bueno" of element "Venta2"
+	{
+		param "periodo" range on "fecha"
+		measure "total" = "sum(total)"
+	}
+	report "corte" of entity "venta"
+	{
+		param "corte" date on "fecha"
+		where "fecha <= @corte"
+		measure "total" = "sum(total)"
+	}
+	report "dos" of entity "venta"
+	{
+		param "periodo" range on "fecha"
+		param "corte" date on "fecha"
+		measure "total" = "sum(total)"
+	}
+	// 118: informe repetido
+	report "bueno" of entity "venta"
+	{
+		measure "total" = "sum(total)"
+	}
+	// 104: elemento inexistente
+	report "sin_elemento" of element "NoExiste"
+	{
+		measure "total" = "sum(total)"
+	}
+	// 124: param range sobre una ruta que no es fecha
+	report "rango_mal" of entity "venta"
+	{
+		param "p" range on "total"
+		measure "total" = "sum(total)"
+	}
+	// 104: @parametro no declarado
+	report "param_mal" of entity "venta"
+	{
+		where "fecha <= @nada"
+		measure "total" = "sum(total)"
+	}
+	// 111: filter ya no existe
+	report "filtro_viejo" of entity "venta"
+	{
+		filter "fecha" range
+		measure "total" = "sum(total)"
+	}
+	// 104: ruta inexistente en group
+	report "ruta_mal" of entity "venta"
+	{
+		group "icliente.noexiste"
+		measure "total" = "sum(total)"
+	}
+	// 104: kpi sobre un informe inexistente
+	dashboard "t1"
+	{
+		kpi "x" = "total(noexiste.total)"
+	}
+	// 125: fecha a un parámetro range
+	dashboard "t2"
+	{
+		kpi "x" = "bueno.total[start(periodo)]"
+	}
+	// 125: informe con dos parámetros de tiempo sin decir cuál recibe qué
+	dashboard "t3"
+	{
+		table "dos"
+	}
+	// 111: compare ya no existe
+	dashboard "t4"
+	{
+		kpi "bueno" measure "total" compare
+	}
+	// 125: función desconocida en un kpi
+	dashboard "t5"
+	{
+		kpi "x" = "mediana(bueno.total)"
+	}
+	// correcto: fecha a un date con start(), rango a un date con end() automático y con nombre
+	dashboard "t6"
+	{
+		period default "month"
+		kpi "a" = "total(corte.total[start(periodo)]) + total(corte.total)"
+		kpi "b" = "dos.total[periodo: prev(periodo), corte: end(periodo)]"
+		chart "bueno" type line period "shift(periodo, -1, year)"
+	}
+}

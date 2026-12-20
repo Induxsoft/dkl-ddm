@@ -8,4 +8,5 @@
 #include "element.sample.dkh"
 #include "element.js.dkh"
 #include "element.client.dkh"
+#include "element.xml.dkh"
 #include "element.api.dkh"

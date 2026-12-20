@@ -79,7 +79,25 @@ module "Expresiones de elementos:"
 					}
 					else
 					{
-						if elem.x.__isidchar(c)
+						if c == "@"
+						{
+							// @parametro de un informe (D107): solo en where y measure de report
+							j = i + 1
+							seguir = @true
+							while seguir
+							{
+								if j >= n { seguir = @false }
+								else
+								{
+									if elem.x.__isidchar(substring(s, j, 1)) && substring(s, j, 1) != "." { j = j + 1 }
+									else { seguir = @false }
+								}
+							}
+							if j == i + 1 { do elem.__err(120, "@ sin nombre de parámetro en la expresión: " + s) }
+							do elem.x.__tok(l, "param", substring(s, i + 1, j - i - 1))
+							i = j
+						}
+						if c != "@" && elem.x.__isidchar(c)
 						{
 							j = i
 							seguir = @true
@@ -95,7 +113,7 @@ module "Expresiones de elementos:"
 							do elem.x.__tok(l, "id", substring(s, i, j - i))
 							i = j
 						}
-						else
+						if c != "@" && not(elem.x.__isidchar(c))
 						{
 							two = ""
 							if i + 1 < n { two = substring(s, i, 2) }
@@ -225,6 +243,7 @@ module "Expresiones de elementos:"
 			tv = @@(t, "$v")
 			nt = ""
 			if i + 1 < n { nt = @@(list.obj(tk, i + 1), "$t") }
+			if tt == "param" { do elem.__err(120, "Los parámetros (@" + tv + ") solo se usan en where y measure de un report: " + expr) }
 			if tt == "num" { out = out + tv }
 			if tt == "str" { out = out + elem.x.__q(tv) }
 			if tt == "op"

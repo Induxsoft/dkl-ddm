@@ -13,7 +13,7 @@ module "Cargador de elementos DDM:"
 {
 	@ELEM_STD_OPS = "create,read,update,delete,list,blank,save"
 	@ELEM_SYS_VISIBLE = "sys_pk,sys_guid,sys_recver"
-	@ELEM_FORMAT_VERSION = 2
+	@ELEM_FORMAT_VERSION = 3
 
 	elem.__err::code, msg
 	{
@@ -315,7 +315,7 @@ module "Cargador de elementos DDM:"
 				out<"__mctl">: mctl
 				out<"__mro">: mro
 			}
-			if isanyword(n, "abstract,entity,element")
+			if isanyword(n, "abstract,entity,element,report,dashboard")
 			{
 				o<"__mext">: @@(out, "$__mext")
 				o<"__mctl">: @@(out, "$__mctl")
@@ -1337,6 +1337,13 @@ module "Cargador de elementos DDM:"
 		for k = 0; k < list.count(xt)
 		{
 			ref xk = list.obj(xt, k)
+			if @@(xk, "$t") == "param"
+			{
+				hayp = 0
+				if isset("@elem__rparams") { hayp = field.exist(@elem__rparams, @@(xk, "$v")) }
+				if not(hayp) { do elem.__err(104, quien + ": '@" + @@(xk, "$v") + "' no es un parámetro del informe (los @parámetros solo valen en where y measure de un report)") }
+				if @@(@elem__rparams, "$" + @@(xk, "$v")) == "range" { do elem.__err(124, quien + ": '@" + @@(xk, "$v") + "' es un parámetro range: se aplica solo sobre su ruta y no se usa como valor") }
+			}
 			if @@(xk, "$t") == "id"
 			{
 				xv = tolower(@@(xk, "$v"))
@@ -1412,13 +1419,139 @@ module "Cargador de elementos DDM:"
 		return sm
 	}
 
-	// report "nombre" [title]: { group, measure, where, filter, order, limit } (ESPEC §11.5 y §11.6)
-	elem.__reportdef::&E, name, rpn, &d, dfrom
+	// ================================================================ informes y tableros (D107, D108)
+	// Modelos de vista al nivel de entity y element (ESPEC-report-dashboard.md). Se compilan aparte de los elementos
+	// (elem.views.compile) y solo cuando se pide un informe, un tablero o un indicador.
+
+	// Tipo de una ruta del elemento por referencias y partes: "" si no existe; "ref" si es una referencia o parte
+	elem.__pathtype::&E, path
 	{
+		ref segs = split(path, ".")
+		ref cur = E
+		n = list.count(segs)
+		for j = 0; j < n - 1
+		{
+			sg = list.str(segs, j)
+			hay = 0
+			if field.exist(@@(cur, "&refs"), sg)
+			{
+				ref cur = @@(cur, "&refs/" + sg)
+				hay = 1
+			}
+			if hay == 0 && field.exist(cur, "parts")
+			{
+				if field.exist(@@(cur, "&parts"), sg)
+				{
+					ref cur = @@(cur, "&parts/" + sg)
+					hay = 1
+				}
+			}
+			if hay == 0 { return "" }
+		}
+		last = list.str(segs, n - 1)
+		if field.exist(@@(cur, "&fields"), last) { return @@(cur, "$fields/" + last + "/type") }
+		if field.exist(@@(cur, "&refs"), last) { return "ref" }
+		if field.exist(cur, "parts")
+		{
+			if field.exist(@@(cur, "&parts"), last) { return "ref" }
+		}
+		// sys_deleted de una tabla con borrado lógico: el motor lo expone en filtros y expresiones (where)
+		if last == "sys_deleted" && @@(cur, "$deleted") != "" { return "int" }
+		return ""
+	}
+
+	// Pseudoelemento de una entidad (report … of entity): columnas con su nombre; cada referencia sale como objeto con
+	// las columnas de la entidad referida (un nivel). Sin fixed ni alcance; borrado lógico solo si hay sys_deleted.
+	elem.__entity_view::&S, entity, from
+	{
+		ref tables = @@(S, "&entities")
+		if not(field.exist(tables, entity)) { do elem.__err(104, "La entidad '" + entity + "' no existe (" + from + ")") }
+		ref cols = @@(tables, "&" + entity + "/columns")
+		ref ck = list.create_from_fields(cols)
+		ref decls = list.create()
+		for i = 0; i < list.count(ck)
+		{
+			cn = list.str(ck, i)
+			rt = @@(cols, "$" + cn + "/reference")
+			if rt != "" && field.exist(tables, rt)
+			{
+				ref tc = @@(tables, "&" + rt + "/columns")
+				ref tk = list.create_from_fields(tc)
+				fl = ""
+				for j = 0; j < list.count(tk)
+				{
+					tn = list.str(tk, j)
+					if not(elem.__starts(tn, "sys_")) { fl = fl + ifstr(fl == "", "", ", ") + tn }
+				}
+				new md {}
+				md<"name">: "member"
+				new ma {}
+				ma<"name">: cn
+				ma<"fields">: fl
+				md<"attributes*">: ma
+				md<"nodes*">: list.create()
+				md<"__from">: from
+				do list.add(decls, md)
+			}
+		}
+		ref E = elem.__struct(S, entity, decls, "", @null, "elemento", from)
+		E<"name">: "entity:" + entity
+		E<"entity">: entity
+		E<"abstract">: 0
+		E<"deletion">: ifstr(@@(E, "$deleted") != "", "logical", "physical")
+		E<"fixed*">: record.create()
+		E<"operations*">: record.create()
+		return E
+	}
+
+	// Fuente de un informe: el elemento (of element) o el pseudoelemento de la entidad (of entity)
+	elem.__report_source::&S, src, of, quien
+	{
+		if src == "element"
+		{
+			if not(field.exist(@@(S, "&elements"), of)) { do elem.__err(104, quien + ": el elemento '" + of + "' no existe o es abstracto") }
+			return @@(S, "&elements/" + of)
+		}
+		if src == "entity" { return elem.__entity_view(S, of, quien) }
+		do elem.__err(111, quien + ": falta «of element \"…\"» u «of entity \"…\"» (report va fuera de element desde dkl-ddm 1.3)")
+		return @null
+	}
+
+	// Comprueba las rutas con punto que usa una expresión (paths) contra la fuente del informe
+	elem.__rpaths::&E, &paths, quien
+	{
+		for i = 0; i < list.count(paths)
+		{
+			p = list.str(paths, i)
+			if contains(p, ".")
+			{
+				if elem.__pathtype(E, p) == "" { do elem.__err(104, quien + ": '" + p + "' no es una ruta de '" + @@(E, "$name") + "'") }
+			}
+		}
+		return 1
+	}
+
+	elem.__isodate::s
+	{
+		if length(s) != 10 { return @false }
+		if substring(s, 4, 1) != "-" || substring(s, 7, 1) != "-" { return @false }
+		return val(substring(s, 0, 4)) > 0 && val(substring(s, 5, 2)) >= 1 && val(substring(s, 5, 2)) <= 12 && val(substring(s, 8, 2)) >= 1 && val(substring(s, 8, 2)) <= 31
+	}
+
+	// report "nombre" of element|entity "x" [title] [action] { param, group, measure, where, order, limit, note }
+	elem.__reportdef::&S, &d, dfrom
+	{
+		rpn = @@(d, "$attributes/name")
+		quien = "report '" + rpn + "' (" + dfrom + ")"
+		ref E = elem.__report_source(S, @@(d, "$attributes/source"), @@(d, "$attributes/of"), quien)
+		name = @@(E, "$name")
 		new rp {}
 		rp<"name">: rpn
+		rp<"source">: @@(d, "$attributes/source")
+		rp<"of">: @@(d, "$attributes/of")
 		rp<"title">: @@(d, "$attributes/title")
 		if @@(rp, "$title") == "" { rp<"title">: rpn }
+		rp<"action">: @@(d, "$attributes/action")
 		rp<"by">: ""
 		rp<"bytitle">: ""
 		rp<"from">: dfrom
@@ -1429,11 +1562,46 @@ module "Cargador de elementos DDM:"
 		ref mk = list.create()
 		ref wh = list.create()
 		ref wx = list.create()
-		ref fl = list.create()
 		ref gl = list.create()
+		ref pl = list.create()
+		ref @elem__rparams = record.create()
 		ref hn = @@(d, "&nodes")
 		if isnull(hn) { ref hn = list.create() }
-		// group primero (en orden: un nivel por cada uno); las medidas usan el primero como by
+		// parámetros primero: las expresiones los usan como @nombre
+		for j = 0; j < list.count(hn)
+		{
+			ref h = list.obj(hn, j)
+			if @@(h, "$name") == "param"
+			{
+				pn = trim(@@(h, "$attributes/name"))
+				pk = @@(h, "$attributes/kind")
+				pon = trim(@@(h, "$attributes/on"))
+				if pn == "" || pon == "" { do elem.__err(124, quien + ": param sin nombre o sin ruta (on)") }
+				if field.exist(@elem__rparams, pn) { do elem.__err(124, quien + ": param '" + pn + "' repetido") }
+				pt = elem.__pathtype(E, pon)
+				if pt == "" { do elem.__err(104, quien + ": param '" + pn + "': '" + pon + "' no es una ruta de '" + name + "'") }
+				if pk != "eq" && not(isanyword(pt, "date,datetime")) { do elem.__err(124, quien + ": param '" + pn + "' " + pk + " pide una ruta de fecha ('" + pon + "' es " + pt + ")") }
+				new pa {}
+				pa<"name">: pn
+				pa<"kind">: pk
+				pa<"on">: pon
+				pa<"type">: pt
+				pa<"default">: tolower(trim(@@(h, "$attributes/default")))
+				pa<"title">: @@(h, "$attributes/title")
+				if @@(pa, "$title") == "" { pa<"title">: pn }
+				if @@(pa, "$default") != ""
+				{
+					if pk == "range" { do elem.__period_check(@@(pa, "$default"), quien + " param '" + pn + "'") }
+					if pk == "date"
+					{
+						if @@(pa, "$default") != "today" && not(elem.__isodate(@@(pa, "$default"))) { do elem.__err(124, quien + ": param '" + pn + "': default de una fecha es today o aaaa-mm-dd") }
+					}
+				}
+				@elem__rparams<pn>: pk
+				do list.add(pl, pa)
+			}
+		}
+		// group (en orden: un nivel por cada uno); las medidas usan el primero como by
 		for j = 0; j < list.count(hn)
 		{
 			ref h = list.obj(hn, j)
@@ -1441,15 +1609,9 @@ module "Cargador de elementos DDM:"
 			{
 				rby = trim(@@(h, "$attributes/by"))
 				gp = tolower(@@(h, "$attributes/period"))
-				if rby != "" && not(contains(rby, "."))
-				{
-					if not(field.exist(@@(E, "&fields"), rby)) && not(field.exist(@@(E, "&refs"), rby)) { do elem.__err(104, "report '" + rpn + "': group '" + rby + "' no es un campo ni una referencia de '" + name + "'") }
-					if gp != ""
-					{
-						gt = @@(E, "$fields/" + rby + "/type")
-						if not(field.exist(@@(E, "&fields"), rby)) || not(isanyword(gt, "date,datetime")) { do elem.__err(124, "report '" + rpn + "': group '" + rby + "' by " + gp + " pide un campo de fecha (" + dfrom + ")") }
-					}
-				}
+				gt = elem.__pathtype(E, rby)
+				if gt == "" { do elem.__err(104, quien + ": group '" + rby + "' no es un campo ni una referencia de '" + name + "'") }
+				if gp != "" && not(isanyword(gt, "date,datetime")) { do elem.__err(124, quien + ": group '" + rby + "' by " + gp + " pide un campo de fecha") }
 				new g {}
 				g<"by">: rby
 				g<"title">: @@(h, "$attributes/title")
@@ -1470,7 +1632,13 @@ module "Cargador de elementos DDM:"
 			if hname == "measure"
 			{
 				mn = @@(h, "$attributes/name")
+				if field.exist(ms, mn) { do elem.__err(124, quien + ": measure '" + mn + "' repetida") }
 				ref m = elem.__sumdef(E, name, mn, @@(h, "$attributes/expr"), @@(rp, "$by"), dfrom)
+				do elem.__rpaths(E, @@(m, "&paths"), quien + " measure '" + mn + "'")
+				if @@(m, "$field") != ""
+				{
+					if elem.__pathtype(E, @@(m, "$field")) == "" { do elem.__err(104, quien + ": measure '" + mn + "': '" + @@(m, "$field") + "' no es una ruta de '" + name + "'") }
+				}
 				m<"title">: @@(h, "$attributes/title")
 				if @@(m, "$title") == "" { m<"title">: mn }
 				ms<mn + "*">: m
@@ -1478,21 +1646,19 @@ module "Cargador de elementos DDM:"
 			}
 			if hname == "where" && field.exist(@@(h, "&attributes"), "expr")
 			{
-				// condición escrita como expresión (se traduce a SQL como las medidas)
+				// condición escrita como expresión (se traduce a SQL como las medidas; admite @parametro)
 				new x {}
 				x<"expr">: trim(@@(h, "$attributes/expr"))
 				ref xp = list.create()
-				do elem.__xcheck(E, name, "report '" + rpn + "' where", @@(x, "$expr"), xp)
+				do elem.__xcheck(E, name, quien + " where", @@(x, "$expr"), xp)
+				do elem.__rpaths(E, xp, quien + " where")
 				x<"paths*">: xp
 				do list.add(wx, x)
 			}
 			if hname == "where" && not(field.exist(@@(h, "&attributes"), "expr"))
 			{
 				wf = trim(@@(h, "$attributes/field"))
-				if wf != "" && not(contains(wf, "."))
-				{
-					if not(field.exist(@@(E, "&fields"), wf)) { do elem.__err(104, "report '" + rpn + "': where '" + wf + "' no es un campo de '" + name + "'") }
-				}
+				if elem.__pathtype(E, wf) == "" { do elem.__err(104, quien + ": where '" + wf + "' no es un campo de '" + name + "'") }
 				new w {}
 				w<"field">: wf
 				if field.exist(@@(h, "&attributes"), "states")
@@ -1507,42 +1673,23 @@ module "Cargador de elementos DDM:"
 				}
 				do list.add(wh, w)
 			}
-			if hname == "filter"
-			{
-				ff = trim(@@(h, "$attributes/field"))
-				fm = tolower(@@(h, "$attributes/mode"))
-				if ff != "" && not(contains(ff, "."))
-				{
-					if not(field.exist(@@(E, "&fields"), ff)) && not(field.exist(@@(E, "&refs"), ff)) { do elem.__err(104, "report '" + rpn + "': filter '" + ff + "' no es un campo ni una referencia de '" + name + "'") }
-				}
-				new fi {}
-				fi<"field">: ff
-				fi<"mode">: fm
-				fi<"title">: @@(h, "$attributes/title")
-				if @@(fi, "$title") == "" { fi<"title">: ff }
-				fi<"default">: tolower(trim(@@(h, "$attributes/period")))
-				if @@(fi, "$default") != ""
-				{
-					if fm != "range" { do elem.__err(124, "report '" + rpn + "': default solo en un filter range (" + dfrom + ")") }
-					do elem.__period_check(@@(fi, "$default"), "report '" + rpn + "' filter '" + ff + "'")
-				}
-				do list.add(fl, fi)
-			}
+			if hname == "filter" { do elem.__err(111, quien + ": filter ya no existe en report (dkl-ddm 1.3): usa param \"nombre\" range on \"ruta\" [default \"…\"] o param \"nombre\" on \"ruta\"") }
 			if hname == "order"
 			{
 				rp<"order">: trim(@@(h, "$attributes/fields"))
-				if @@(rp, "$order") == "" { do elem.__err(124, "report '" + rpn + "': order vacío (" + dfrom + ")") }
+				if @@(rp, "$order") == "" { do elem.__err(124, quien + ": order vacío") }
 			}
 			if hname == "limit"
 			{
 				rp<"limit">: @@(h, "#attributes/n")
-				if @@(rp, "#limit") < 1 { do elem.__err(124, "report '" + rpn + "': limit debe ser mayor que 0 (" + dfrom + ")") }
+				if @@(rp, "#limit") < 1 { do elem.__err(124, quien + ": limit debe ser mayor que 0") }
 			}
 			if hname == "note" { rp<"note">: trim(@@(h, "$attributes/text")) }
-			if not(isanyword(hname, "group,measure,where,filter,order,limit,note")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
+			if not(isanyword(hname, "param,group,measure,where,filter,order,limit,note")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
 		}
-		if list.count(mk) == 0 { do elem.__err(124, "report '" + rpn + "': falta al menos un measure (" + dfrom + ")") }
-		if @@(rp, "#limit") > 0 && list.count(gl) > 1 { do elem.__err(111, "report '" + rpn + "': limit solo con un group (" + dfrom + ")") }
+		ref @elem__rparams = record.create()
+		if list.count(mk) == 0 { do elem.__err(124, quien + ": falta al menos un measure") }
+		if @@(rp, "#limit") > 0 && list.count(gl) > 1 { do elem.__err(111, quien + ": limit solo con un group") }
 		// order: medidas del informe o rutas de sus group
 		if @@(rp, "$order") != ""
 		{
@@ -1556,14 +1703,14 @@ module "Cargador de elementos DDM:"
 				{
 					if @@(list.obj(gl, k), "$by") == on { ok = 1 }
 				}
-				if not(ok) { do elem.__err(104, "report '" + rpn + "': order '" + on + "' no es una medida ni un group del informe") }
+				if not(ok) { do elem.__err(104, quien + ": order '" + on + "' no es una medida ni un group del informe") }
 			}
 		}
+		rp<"params*">: pl
 		rp<"measures*">: ms
 		rp<"order_m*">: mk
 		rp<"where*">: wh
 		rp<"wherex*">: wx
-		rp<"filters*">: fl
 		rp<"groups*">: gl
 		return rp
 	}
@@ -1581,62 +1728,640 @@ module "Cargador de elementos DDM:"
 		return 0
 	}
 
-	// dashboard "nombre" [title]: { kpi, chart, table, note } sobre los report del elemento (ESPEC §11.7)
-	elem.__dashdef::&E, &reports, name, dbn, &d, dfrom
+	// ---------------------------------------------------------------- expresiones de kpi y de periodo (§4.2, §4.3)
+	elem.k.__in::s, i, set
 	{
+		if i >= length(s) { return @false }
+		return containschar(substring(s, i, 1), set)
+	}
+
+	// Tokens: num, id (con punto), str ('…'), op (+ - * /), cmp, ( ) , [ ] :
+	elem.k.tokens::s, quien
+	{
+		ref l = list.create()
+		n = length(s)
+		i = 0
+		while i < n
+		{
+			c = substring(s, i, 1)
+			hecho = 0
+			if c == " " || c == "\t"
+			{
+				i = i + 1
+				hecho = 1
+			}
+			if hecho == 0 && elem.k.__in(s, i, "0123456789")
+			{
+				j = i
+				while elem.k.__in(s, j, "0123456789.") { j = j + 1 }
+				do elem.x.__tok(l, "num", substring(s, i, j - i))
+				i = j
+				hecho = 1
+			}
+			if hecho == 0 && c == "'"
+			{
+				j = i + 1
+				while j < n && not(elem.k.__in(s, j, "'")) { j = j + 1 }
+				if j >= n { do elem.__err(125, quien + ": cadena sin cerrar en '" + s + "'") }
+				do elem.x.__tok(l, "str", substring(s, i + 1, j - i - 1))
+				i = j + 1
+				hecho = 1
+			}
+			if hecho == 0 && elem.k.__in(s, i, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+			{
+				j = i
+				while elem.k.__in(s, j, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.") { j = j + 1 }
+				do elem.x.__tok(l, "id", substring(s, i, j - i))
+				i = j
+				hecho = 1
+			}
+			if hecho == 0
+			{
+				two = ""
+				if i + 1 < n { two = substring(s, i, 2) }
+				if isanyword(two, "==,!=,<=,>=,<>")
+				{
+					do elem.x.__tok(l, "cmp", two)
+					i = i + 2
+					hecho = 1
+				}
+			}
+			if hecho == 0
+			{
+				if containschar(c, "+-*/") { do elem.x.__tok(l, "op", c) }
+				if containschar(c, "<>=") { do elem.x.__tok(l, "cmp", c) }
+				if containschar(c, "(),[]:") { do elem.x.__tok(l, c, c) }
+				if not(containschar(c, "+-*/<>=(),[]:")) { do elem.__err(125, quien + ": carácter no admitido '" + c + "' en '" + s + "'") }
+				i = i + 1
+			}
+		}
+		return l
+	}
+
+	elem.k.__t::&tk, &P
+	{
+		k = @@(P, "#k")
+		if k >= list.count(tk) { return "" }
+		return @@(list.obj(tk, k), "$t")
+	}
+
+	elem.k.__v::&tk, &P
+	{
+		k = @@(P, "#k")
+		if k >= list.count(tk) { return "" }
+		return @@(list.obj(tk, k), "$v")
+	}
+
+	elem.k.__next::&P
+	{
+		P<"k">: @@(P, "#k") + 1
+		return 1
+	}
+
+	elem.k.__expect::&tk, &P, t, quien
+	{
+		if elem.k.__t(tk, P) != t { do elem.__err(125, quien + ": se esperaba '" + t + "' en '" + @@(P, "$src") + "'") }
+		do elem.k.__next(P)
+		return 1
+	}
+
+	// Expresión de periodo: devuelve un nodo con type range|date (los tipos se revisan aquí, al cargar)
+	elem.k.__p::&tk, &P, quien
+	{
+		tt = elem.k.__t(tk, P)
+		tv = elem.k.__v(tk, P)
+		src = @@(P, "$src")
+		new p {}
+		if tt == "str"
+		{
+			if not(elem.__isodate(tv)) { do elem.__err(125, quien + ": fecha '" + tv + "' no es aaaa-mm-dd en '" + src + "'") }
+			do elem.k.__next(P)
+			p<"t">: "date"
+			p<"v">: tv
+			p<"type">: "date"
+			return p
+		}
+		if tt != "id" { do elem.__err(125, quien + ": se esperaba una expresión de periodo en '" + src + "'") }
+		lv = tolower(tv)
+		do elem.k.__next(P)
+		if elem.k.__t(tk, P) != "("
+		{
+			if lv != "periodo" { do elem.__err(125, quien + ": '" + tv + "' no es un periodo (periodo, prev, shift, start, end, month, year, ytd, range, today) en '" + src + "'") }
+			p<"t">: "periodo"
+			p<"type">: "range"
+			return p
+		}
+		if not(isanyword(lv, "prev,shift,start,end,month,year,ytd,range,today")) { do elem.__err(125, quien + ": función de periodo desconocida '" + tv + "' en '" + src + "'") }
+		do elem.k.__next(P)
+		p<"t">: "pfn"
+		p<"name">: lv
+		ref args = list.create()
+		if lv == "today"
+		{
+			do elem.k.__expect(tk, P, ")", quien)
+			p<"args*">: args
+			p<"type">: "date"
+			return p
+		}
+		ref a0 = elem.k.__p(tk, P, quien)
+		do list.add(args, a0)
+		t0 = @@(a0, "$type")
+		if lv == "shift"
+		{
+			do elem.k.__expect(tk, P, ",", quien)
+			sg = 1
+			if elem.k.__t(tk, P) == "op" && elem.k.__v(tk, P) == "-"
+			{
+				sg = -1
+				do elem.k.__next(P)
+			}
+			if elem.k.__t(tk, P) != "num" { do elem.__err(125, quien + ": shift(p, n, unidad) espera un número en '" + src + "'") }
+			p<"n">: sg * val(elem.k.__v(tk, P))
+			do elem.k.__next(P)
+			do elem.k.__expect(tk, P, ",", quien)
+			un = tolower(elem.k.__v(tk, P))
+			if not(isanyword(un, "day,month,year")) { do elem.__err(125, quien + ": shift(p, n, unidad): la unidad es day, month o year en '" + src + "'") }
+			do elem.k.__next(P)
+			p<"unit">: un
+			p<"type">: t0
+		}
+		if lv == "range"
+		{
+			do elem.k.__expect(tk, P, ",", quien)
+			ref a1 = elem.k.__p(tk, P, quien)
+			do list.add(args, a1)
+			if t0 != "date" || @@(a1, "$type") != "date" { do elem.__err(125, quien + ": range(a, b) espera dos fechas en '" + src + "'") }
+			p<"type">: "range"
+		}
+		if isanyword(lv, "prev,start,end") && t0 != "range" { do elem.__err(125, quien + ": " + lv + "() espera un rango (no una fecha) en '" + src + "'") }
+		if isanyword(lv, "month,year,ytd") && t0 != "date" { do elem.__err(125, quien + ": " + lv + "() espera una fecha (usa start() o end() de un rango) en '" + src + "'") }
+		if lv == "prev" { p<"type">: "range" }
+		if isanyword(lv, "start,end") { p<"type">: "date" }
+		if isanyword(lv, "month,year,ytd") { p<"type">: "range" }
+		do elem.k.__expect(tk, P, ")", quien)
+		p<"args*">: args
+		return p
+	}
+
+	// Ajusta una expresión de periodo al tipo del parámetro: un rango a una fecha pasa por end(); una fecha a un rango
+	// es error (hay que convertirla con month(), year(), ytd() o range())
+	elem.k.__fit::&p, kind, quien
+	{
+		if kind == "range" && @@(p, "$type") == "date" { do elem.__err(125, quien + ": se pasa una fecha a un parámetro range: conviértela con month(), year(), ytd() o range()") }
+		if kind == "date" && @@(p, "$type") == "range"
+		{
+			new e {}
+			e<"t">: "pfn"
+			e<"name">: "end"
+			ref ea = list.create()
+			do list.add(ea, p)
+			e<"args*">: ea
+			e<"type">: "date"
+			return e
+		}
+		return p
+	}
+
+	// Enlace de un informe con el periodo: b = @null (automático), {named: 0, items: [{p}]} o {named: 1, items: [{param, p}]}.
+	// Devuelve {parámetro: expresión de periodo} con los tipos ya revisados (§4.1)
+	elem.k.__bind::&V, rname, &b, quien
+	{
+		ref R = @@(V, "&reports/" + rname)
+		ref tps = list.create()
+		ref rpl = @@(R, "&params")
+		for i = 0; i < list.count(rpl)
+		{
+			if @@(list.obj(rpl, i), "$kind") != "eq" { do list.add(tps, list.obj(rpl, i)) }
+		}
+		nt = list.count(tps)
+		new out {}
+		if isnull(b)
+		{
+			if nt == 0 { return out }
+			if nt > 1 { do elem.__err(125, quien + ": el informe '" + rname + "' tiene varios parámetros de tiempo: indica cuál recibe qué ('" + rname + ".medida[param: periodo]')") }
+			ref T0 = list.obj(tps, 0)
+			new pp {}
+			pp<"t">: "periodo"
+			pp<"type">: "range"
+			out<@@(T0, "$name") + "*">: elem.k.__fit(pp, @@(T0, "$kind"), quien)
+			return out
+		}
+		ref its = @@(b, "&items")
+		if @@(b, "#named") == 0
+		{
+			if nt == 0 { do elem.__err(125, quien + ": el informe '" + rname + "' no tiene parámetros de tiempo: no admite periodo") }
+			if nt > 1 { do elem.__err(125, quien + ": el informe '" + rname + "' tiene varios parámetros de tiempo: indica cuál recibe qué ('" + rname + ".medida[param: periodo]')") }
+			ref T0 = list.obj(tps, 0)
+			out<@@(T0, "$name") + "*">: elem.k.__fit(@@(list.obj(its, 0), "&p"), @@(T0, "$kind"), quien)
+			return out
+		}
+		for i = 0; i < list.count(its)
+		{
+			ref it = list.obj(its, i)
+			pn = @@(it, "$param")
+			pk = ""
+			for j = 0; j < nt
+			{
+				if @@(list.obj(tps, j), "$name") == pn { pk = @@(list.obj(tps, j), "$kind") }
+			}
+			if pk == "" { do elem.__err(104, quien + ": '" + pn + "' no es un parámetro de tiempo del informe '" + rname + "'") }
+			out<pn + "*">: elem.k.__fit(@@(it, "&p"), pk, quien)
+		}
+		return out
+	}
+
+	// Contenido de un enlace (entre corchetes o en period "…"): «expr» o «param: expr, param: expr»
+	elem.k.__binding::&tk, &P, quien, fin
+	{
+		new b {}
+		ref its = list.create()
+		b<"named">: 0
+		k = @@(P, "#k")
+		if k + 1 < list.count(tk)
+		{
+			if @@(list.obj(tk, k), "$t") == "id" && @@(list.obj(tk, k + 1), "$t") == ":" { b<"named">: 1 }
+		}
+		seguir = 1
+		while seguir
+		{
+			new it {}
+			if @@(b, "#named")
+			{
+				if elem.k.__t(tk, P) != "id" { do elem.__err(125, quien + ": se esperaba 'param: periodo' en '" + @@(P, "$src") + "'") }
+				it<"param">: elem.k.__v(tk, P)
+				do elem.k.__next(P)
+				do elem.k.__expect(tk, P, ":", quien)
+			}
+			it<"p*">: elem.k.__p(tk, P, quien)
+			do list.add(its, it)
+			seguir = 0
+			if @@(b, "#named") && elem.k.__t(tk, P) == ","
+			{
+				do elem.k.__next(P)
+				seguir = 1
+			}
+		}
+		if elem.k.__t(tk, P) != fin { do elem.__err(125, quien + ": enlace de periodo mal formado en '" + @@(P, "$src") + "'") }
+		b<"items*">: its
+		return b
+	}
+
+	// Referencia a un informe dentro de un kpi: informe.medida o informe (count), con [enlace] opcional
+	elem.k.__ref::&V, &tk, &P, quien, fn
+	{
+		tv = elem.k.__v(tk, P)
+		src = @@(P, "$src")
+		if elem.k.__t(tk, P) != "id" { do elem.__err(125, quien + ": se esperaba informe.medida en '" + src + "'") }
+		do elem.k.__next(P)
+		rn = tv
+		mn = ""
+		if fn != "count"
+		{
+			k = findstr(tv, ".")
+			while findstr(right(tv, length(tv) - k - 1), ".") >= 0 { k = k + 1 + findstr(right(tv, length(tv) - k - 1), ".") }
+			if k <= 0 { do elem.__err(125, quien + ": " + fn + "() espera informe.medida en '" + src + "'") }
+			rn = substring(tv, 0, k)
+			mn = right(tv, length(tv) - k - 1)
+		}
+		if not(field.exist(@@(V, "&reports"), rn)) { do elem.__err(104, quien + ": el informe '" + rn + "' no existe") }
+		if mn != ""
+		{
+			if not(field.exist(@@(V, "&reports/" + rn + "/measures"), mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
+		}
+		ref b = @null
+		if elem.k.__t(tk, P) == "["
+		{
+			do elem.k.__next(P)
+			ref b = elem.k.__binding(tk, P, quien, "]")
+			do elem.k.__next(P)
+		}
+		new a {}
+		a<"t">: "agg"
+		a<"fn">: fn
+		a<"report">: rn
+		a<"measure">: mn
+		a<"bind*">: elem.k.__bind(V, rn, b, quien)
+		return a
+	}
+
+	elem.k.__prec::&tk, &P
+	{
+		tt = elem.k.__t(tk, P)
+		tv = elem.k.__v(tk, P)
+		if tt == "cmp" { return 1 }
+		if tt == "op" && (tv == "+" || tv == "-") { return 2 }
+		if tt == "op" && (tv == "*" || tv == "/") { return 3 }
+		return 0
+	}
+
+	elem.k.__bin::op, &a, &b
+	{
+		new bn {}
+		bn<"t">: "bin"
+		bn<"op">: op
+		bn<"a*">: a
+		bn<"b*">: b
+		return bn
+	}
+
+	// Expresión numérica de un kpi (precedencia: comparación < + - < * /)
+	elem.k.__e::&V, &tk, &P, quien, minp
+	{
+		src = @@(P, "$src")
+		tt = elem.k.__t(tk, P)
+		tv = elem.k.__v(tk, P)
+		ref L = @null
+		if tt == "num"
+		{
+			new nn {}
+			nn<"t">: "num"
+			nn<"v">: val(tv)
+			ref L = nn
+			do elem.k.__next(P)
+		}
+		if tt == "("
+		{
+			do elem.k.__next(P)
+			ref L = elem.k.__e(V, tk, P, quien, 1)
+			do elem.k.__expect(tk, P, ")", quien)
+		}
+		if tt == "op" && tv == "-"
+		{
+			do elem.k.__next(P)
+			new ng {}
+			ng<"t">: "neg"
+			ng<"a*">: elem.k.__e(V, tk, P, quien, 3)
+			ref L = ng
+		}
+		if tt == "id"
+		{
+			lv = tolower(tv)
+			k = @@(P, "#k")
+			esfn = 0
+			if k + 1 < list.count(tk) { esfn = @@(list.obj(tk, k + 1), "$t") == "(" }
+			if esfn
+			{
+				do elem.k.__next(P)
+				do elem.k.__next(P)
+				if isanyword(lv, "total,sum,avg,min,max,count")
+				{
+					ref L = elem.k.__ref(V, tk, P, quien, lv)
+					do elem.k.__expect(tk, P, ")", quien)
+				}
+				else
+				{
+					if not(isanyword(lv, "round,if,ifnull")) { do elem.__err(125, quien + ": función desconocida '" + tv + "' en '" + src + "' (total, sum, avg, min, max, count, round, if, ifnull)") }
+					new fx {}
+					fx<"t">: "fn"
+					fx<"name">: lv
+					ref fa = list.create()
+					seguir = 1
+					while seguir
+					{
+						do list.add(fa, elem.k.__e(V, tk, P, quien, 1))
+						seguir = 0
+						if elem.k.__t(tk, P) == ","
+						{
+							do elem.k.__next(P)
+							seguir = 1
+						}
+					}
+					do elem.k.__expect(tk, P, ")", quien)
+					na = list.count(fa)
+					if lv == "round" && (na < 1 || na > 2) { do elem.__err(125, quien + ": round(x[, decimales]) en '" + src + "'") }
+					if lv == "if" && na != 3 { do elem.__err(125, quien + ": if(condición, a, b) en '" + src + "'") }
+					if lv == "ifnull" && na != 2 { do elem.__err(125, quien + ": ifnull(x, valor) en '" + src + "'") }
+					fx<"args*">: fa
+					ref L = fx
+				}
+			}
+			else
+			{
+				// informe.medida suelto = total(informe.medida)
+				if not(contains(tv, ".")) { do elem.__err(125, quien + ": '" + tv + "' no es informe.medida en '" + src + "'") }
+				ref L = elem.k.__ref(V, tk, P, quien, "total")
+			}
+		}
+		if isnull(L) { do elem.__err(125, quien + ": expresión mal formada en '" + src + "'") }
+		seguir = 1
+		while seguir
+		{
+			pr = elem.k.__prec(tk, P)
+			seguir = 0
+			if pr > 0 && pr >= minp
+			{
+				op = elem.k.__v(tk, P)
+				do elem.k.__next(P)
+				ref rhs = elem.k.__e(V, tk, P, quien, pr + 1)
+				// nodo nuevo en una función: un «new» dentro del ciclo y «ref L = bn» harían que L siga a la variable
+				ref L = elem.k.__bin(op, L, rhs)
+				seguir = 1
+			}
+		}
+		return L
+	}
+
+	// Compila la expresión de un kpi contra los informes del conjunto
+	elem.k.parse::&V, expr, quien
+	{
+		ref tk = elem.k.tokens(expr, quien)
+		new P {}
+		P<"k">: 0
+		P<"src">: expr
+		if list.count(tk) == 0 { do elem.__err(125, quien + ": expresión vacía") }
+		ref ast = elem.k.__e(V, tk, P, quien, 1)
+		if @@(P, "#k") < list.count(tk) { do elem.__err(125, quien + ": sobra '" + elem.k.__v(tk, P) + "' en '" + expr + "'") }
+		return ast
+	}
+
+	// Enlace de una gráfica o tabla: period "expr" o period "param: expr, …" (vacío = automático)
+	elem.k.binding_str::&V, rname, s, quien
+	{
+		if trim(s) == "" { return elem.k.__bind(V, rname, @null, quien) }
+		ref tk = elem.k.tokens(s, quien)
+		new P {}
+		P<"k">: 0
+		P<"src">: s
+		ref b = elem.k.__binding(tk, P, quien, "")
+		return elem.k.__bind(V, rname, b, quien)
+	}
+
+	// dashboard "nombre" [title] [action] { period default, kpi, chart, table, note }
+	elem.__dashdef::&V, &d, dfrom
+	{
+		dbn = @@(d, "$attributes/name")
+		quien = "dashboard '" + dbn + "' (" + dfrom + ")"
 		new db {}
 		db<"name">: dbn
 		db<"title">: @@(d, "$attributes/title")
 		if @@(db, "$title") == "" { db<"title">: dbn }
+		db<"action">: @@(d, "$attributes/action")
+		db<"from">: dfrom
 		db<"note">: ""
-		ref items = list.create()
+		db<"period">: "month"
+		ref kpis = list.create()
+		ref charts = list.create()
+		ref tables = list.create()
 		ref hn = @@(d, "&nodes")
 		if isnull(hn) { ref hn = list.create() }
 		for j = 0; j < list.count(hn)
 		{
 			ref h = list.obj(hn, j)
 			hname = @@(h, "$name")
-			if not(isanyword(hname, "kpi,chart,table,note")) { do elem.__err(111, "'" + hname + "' no se admite en el tablero '" + dbn + "' (kpi, chart, table, note) (" + dfrom + ")") }
+			if not(isanyword(hname, "period,kpi,chart,table,note")) { do elem.__err(111, "'" + hname + "' no se admite en el tablero '" + dbn + "' (period, kpi, chart, table, note) (" + dfrom + ")") }
 			if hname == "note" { db<"note">: trim(@@(h, "$attributes/text")) }
-			if hname != "note" { do list.add(items, elem.__dashitem(E, reports, name, dbn, h, hname)) }
+			if hname == "period"
+			{
+				db<"period">: tolower(trim(@@(h, "$attributes/default")))
+				do elem.__period_check(@@(db, "$period"), quien + " period default")
+			}
+			if hname == "kpi"
+			{
+				if @@(h, "$attributes/compare") != "" { do elem.__err(111, quien + ": compare ya no existe (dkl-ddm 1.3): escribe kpi \"título\" = \"total(informe.medida) / total(informe.medida[prev(periodo)]) - 1\" format percent") }
+				new k {}
+				k<"id">: "k" + str(list.count(kpis) + 1)
+				if field.exist(@@(h, "&attributes"), "expr")
+				{
+					k<"title">: @@(h, "$attributes/title")
+					k<"expr">: trim(@@(h, "$attributes/expr"))
+				}
+				else
+				{
+					rn = @@(h, "$attributes/report")
+					mn = @@(h, "$attributes/measure")
+					if not(field.exist(@@(V, "&reports"), rn)) { do elem.__err(104, quien + ": el informe '" + rn + "' no existe") }
+					if not(field.exist(@@(V, "&reports/" + rn + "/measures"), mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
+					k<"title">: @@(h, "$attributes/title")
+					if @@(k, "$title") == "" { k<"title">: @@(V, "$reports/" + rn + "/measures/" + mn + "/title") }
+					k<"expr">: "total(" + rn + "." + mn + ")"
+				}
+				k<"format">: tolower(@@(h, "$attributes/format"))
+				if @@(k, "$format") == "" { k<"format">: "number" }
+				if not(isanyword(@@(k, "$format"), "number,money,percent")) { do elem.__err(124, quien + ": format '" + @@(k, "$format") + "' (number, money o percent)") }
+				k<"ast*">: elem.k.parse(V, @@(k, "$expr"), quien + " kpi '" + @@(k, "$title") + "'")
+				do list.add(kpis, k)
+			}
+			if hname == "chart" || hname == "table"
+			{
+				rn = @@(h, "$attributes/report")
+				if not(field.exist(@@(V, "&reports"), rn)) { do elem.__err(104, quien + ": el informe '" + rn + "' no existe") }
+				new c {}
+				c<"report">: rn
+				c<"title">: @@(h, "$attributes/title")
+				if @@(c, "$title") == "" { c<"title">: @@(V, "$reports/" + rn + "/title") }
+				c<"period">: @@(h, "$attributes/period")
+				c<"bind*">: elem.k.binding_str(V, rn, @@(h, "$attributes/period"), quien + " " + hname + " '" + rn + "'")
+				if hname == "chart"
+				{
+					c<"id">: "c" + str(list.count(charts) + 1)
+					mn = @@(h, "$attributes/measure")
+					c<"measure">: mn
+					if mn != ""
+					{
+						if not(field.exist(@@(V, "&reports/" + rn + "/measures"), mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
+						if @@(h, "$attributes/title") == "" { c<"title">: @@(V, "$reports/" + rn + "/measures/" + mn + "/title") }
+					}
+					c<"type">: tolower(@@(h, "$attributes/type"))
+					if not(isanyword(@@(c, "$type"), "bar,line")) { do elem.__err(124, quien + ": chart type debe ser bar o line") }
+					do list.add(charts, c)
+				}
+				else
+				{
+					c<"id">: "t" + str(list.count(tables) + 1)
+					do list.add(tables, c)
+				}
+			}
 		}
-		if list.count(items) == 0 { do elem.__err(124, "dashboard '" + dbn + "': vacío (" + dfrom + ")") }
-		db<"items*">: items
+		if list.count(kpis) + list.count(charts) + list.count(tables) == 0 { do elem.__err(124, quien + ": vacío") }
+		db<"kpis*">: kpis
+		db<"charts*">: charts
+		db<"tables*">: tables
 		return db
 	}
 
-	elem.__dashitem::&E, &reports, name, dbn, &h, hname
+	// Compila los informes y tableros de los archivos (aparte de los elementos): {version, signature, reports, dashboards}.
+	// Nombres opacos dentro del conjunto compilado junto; un nombre repetido es error (118) con los dos archivos.
+	elem.views.compile::files, &S
 	{
-		rn = @@(h, "$attributes/report")
-		if not(field.exist(reports, rn)) { do elem.__err(104, "dashboard '" + dbn + "': '" + rn + "' no es un report de '" + name + "'") }
-		ref R = @@(reports, "&" + rn)
-		new it {}
-		it<"kind">: hname
-		it<"report">: rn
-		it<"measure">: @@(h, "$attributes/measure")
-		it<"title">: @@(h, "$attributes/title")
-		it<"compare">: @@(h, "$attributes/compare")
-		it<"type">: tolower(@@(h, "$attributes/type"))
-		if @@(it, "$measure") != "" && not(field.exist(@@(R, "&measures"), @@(it, "$measure"))) { do elem.__err(104, "dashboard '" + dbn + "': '" + @@(it, "$measure") + "' no es una medida del report '" + rn + "'") }
-		if hname == "kpi" && @@(it, "$measure") == "" { do elem.__err(124, "dashboard '" + dbn + "': kpi sin measure") }
-		if hname == "chart" && not(isanyword(@@(it, "$type"), "bar,line")) { do elem.__err(124, "dashboard '" + dbn + "': chart type debe ser bar o line") }
-		if @@(it, "$title") == ""
+		ref fl = elem.__words(files)
+		ref items = list.create()
+		for i = 0; i < list.count(fl)
 		{
-			it<"title">: @@(R, "$title")
-			if @@(it, "$measure") != "" { it<"title">: @@(R, "$measures/" + @@(it, "$measure") + "/title") }
+			f = list.str(fl, i)
+			xml = runscript(f)
+			ref x = parse.xmlStr(xml)
+			new col {}
+			col<"__file">: f
+			col<"items*">: items
+			ref top = list.create()
+			do list.add(top, x)
+			do elem.__collect(top, col)
 		}
-		if hname == "kpi" && @@(it, "$compare") != ""
+		new V {}
+		V<"version">: @ELEM_FORMAT_VERSION
+		V<"signature">: elem.__signature(fl)
+		ref reps = record.create()
+		ref dsh = list.create()
+		ref dnames = record.create()
+		for i = 0; i < list.count(items)
 		{
-			// el comparativo necesita un rango de fechas en el informe
-			hr = 0
-			ref rfl = @@(R, "&filters")
-			for k = 0; k < list.count(rfl)
+			ref o = list.obj(items, i)
+			on = @@(o, "$attributes/name")
+			of = @@(o, "$__file")
+			if @@(o, "$name") == "report"
 			{
-				if @@(list.obj(rfl, k), "$mode") == "range" { hr = 1 }
+				if field.exist(reps, on) { do elem.__err(118, "El informe '" + on + "' está declarado dos veces ('" + @@(reps, "$" + on + "/file") + "' y '" + of + "')") }
+				ref R = elem.__reportdef(S, o, of)
+				R<"file">: of
+				reps<on + "*">: R
 			}
-			if not(hr) { do elem.__err(124, "dashboard '" + dbn + "': kpi con compare pide un filter range en el report '" + rn + "'") }
+			if @@(o, "$name") == "dashboard"
+			{
+				if field.exist(dnames, on) { do elem.__err(118, "El tablero '" + on + "' está declarado dos veces ('" + @@(dnames, "$" + on) + "' y '" + of + "')") }
+				dnames<on>: of
+				do list.add(dsh, o)
+			}
 		}
-		return it
+		V<"reports*">: reps
+		ref dbs = record.create()
+		for i = 0; i < list.count(dsh)
+		{
+			ref dd = list.obj(dsh, i)
+			ref D = elem.__dashdef(V, dd, @@(dd, "$__file"))
+			D<"file">: @@(dd, "$__file")
+			dbs<@@(dd, "$attributes/name") + "*">: D
+		}
+		V<"dashboards*">: dbs
+		return V
+	}
+
+	// Carga con caché (memoria por ejecución y archivo views-<md5>.json entre ejecuciones), solo cuando se pide
+	elem.views.load::files, cachedir, &S
+	{
+		if not(isset("@elem__views")) { ref @elem__views = record.create() }
+		ref fl = elem.__words(files)
+		sig = elem.__signature(fl)
+		sk = "v" + md5(sig)
+		if field.exist(@elem__views, sk) { return @@(@elem__views, "&" + sk) }
+		cfile = ""
+		if cachedir != ""
+		{
+			do dir.ensure(cachedir)
+			cfile = cachedir + "/views-" + md5(files) + ".json"
+			if file.exists(cfile)
+			{
+				ref C = from.json(file.rtext(cfile))
+				if @@(C, "$signature") == sig && @@(C, "#version") == @ELEM_FORMAT_VERSION
+				{
+					@elem__views<sk + "*">: C
+					return C
+				}
+			}
+		}
+		ref V = elem.views.compile(files, S)
+		if cfile != "" { do file.wtext(cfile, to.json(V)) }
+		@elem__views<sk + "*">: V
+		return V
 	}
 
 	elem.__resolve::&S, &raws, name
@@ -1664,8 +2389,6 @@ module "Cargador de elementos DDM:"
 		ref fixed = record.create()
 		ref folios = record.create()
 		ref sums = record.create()
-		ref reports = record.create()
-		ref dashes = list.create()
 		for i = 0; i < list.count(decls)
 		{
 			ref d = list.obj(decls, i)
@@ -1760,14 +2483,11 @@ module "Cargador de elementos DDM:"
 				smn = @@(d, "$attributes/name")
 				sums<smn + "*">: elem.__sumdef(E, name, smn, @@(d, "$attributes/expr"), @@(d, "$attributes/by"), dfrom)
 			}
-			if dn == "report"
+			if dn == "report" || dn == "dashboard"
 			{
-				// informe declarativo (ESPEC §11.5): group, measure, where y filter dentro del bloque
-				rpn = @@(d, "$attributes/name")
-				ref rp = elem.__reportdef(E, name, rpn, d, dfrom)
-				reports<rpn + "*">: rp
+				// D107 (dkl-ddm 1.3): informes y tableros son modelos de vista al nivel del modelo, fuera de element
+				do elem.__err(111, dn + " '" + @@(d, "$attributes/name") + "' dentro del elemento '" + name + "' (" + dfrom + "): desde dkl-ddm 1.3 va fuera de element, al nivel del modelo (" + ifstr(dn == "report", "report \"nombre\" of element \"" + name + "\"", "dashboard \"nombre\" con period default") + ")")
 			}
-			if dn == "dashboard" { do list.add(dashes, d) }
 			if dn == "order"
 			{
 				// order "-campo, otro": orden por omisión de list cuando la petición no trae order (ESPEC §11.4)
@@ -1783,16 +2503,6 @@ module "Cargador de elementos DDM:"
 		E<"fixed*">: fixed
 		E<"folios*">: folios
 		E<"summaries*">: sums
-		E<"reports*">: reports
-		// tableros: se validan contra los report ya cargados (pueden declararse en cualquier orden)
-		ref dbs = record.create()
-		for i = 0; i < list.count(dashes)
-		{
-			ref dd = list.obj(dashes, i)
-			dbn = @@(dd, "$attributes/name")
-			dbs<dbn + "*">: elem.__dashdef(E, reports, name, dbn, dd, @@(dd, "$__from"))
-		}
-		E<"dashboards*">: dbs
 		E<"operations*">: elem.__operations(decls, E, name)
 		return E
 	}

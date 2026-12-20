@@ -1,0 +1,120 @@
+#include "dkli.dkh"
+#!
+program "prueba-xml"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "../../../src/element.xml.dkh"
+
+	@pasan = 0
+	@fallan = 0
+	@n = 0
+	do dir.ensure("out")
+
+	chk::nombre, obtenido, esperado
+	{
+		if obtenido == esperado
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+			return 1
+		}
+		@fallan = @fallan + 1
+		do print("FALLA  " + nombre)
+		do print("   obtenido: " + obtenido)
+		do print("   esperado: " + esperado)
+		return 0
+	}
+
+	// convierte, guarda el XML en out/NN.xml (para validarlo con python) y compara
+	caso::nombre, json, kind, name, tipos, esperado
+	{
+		ref d = from.json(json)
+		ref t = @null
+		if tipos != "" { ref t = from.json(tipos) }
+		x = elem.xml.from(d, kind, name, t)
+		@n = @n + 1
+		do file.wtext("out/" + padleft(str(@n), 2, "0") + ".xml", x)
+		do chk(nombre, x, esperado)
+		return x
+	}
+
+	// 1. ejemplo de la especificación
+	do caso("ejemplo de la especificación", '{"folio":120,"cliente":{"nombre":"Cliente A"},"partidas":[{"importe":50}],"observaciones":null}', "document", "ventas.documento", "", '<result kind="document" name="ventas.documento"><field name="folio" type="number" value="120"/><object name="cliente"><field name="nombre" type="string" value="Cliente A"/></object><collection name="partidas"><row><field name="importe" type="number" value="50"/></row></collection><field name="observaciones" type="string"/></result>')
+
+	// 2. nulos
+	do caso("nulo sin value", '{"x":null}', "document", "n", "", '<result kind="document" name="n"><field name="x" type="string"/></result>')
+	do caso("nulo con pista date", '{"x":null}', "document", "n", '{"x":"date"}', '<result kind="document" name="n"><field name="x" type="date"/></result>')
+	do caso("nulo en arreglo", '{"l":[null]}', "document", "n", "", '<result kind="document" name="n"><collection name="l"><row type="string"/></collection></result>')
+	ref dn = @null
+	do chk("data nula", elem.xml.from(dn, "document", "n", dn), '<result kind="document" name="n"/>')
+
+	// 3. escape
+	do chk("escape directo", elem.xml.escape("a & b <c> \"q\"\nx\ry\tz"), 'a &amp; b &lt;c&gt; &quot;q&quot;&#10;x&#13;y&#9;z')
+	do caso("escape en valor y nombres", '{"t":"a & b <c> \\"q\\"\\nnueva"}', "document", "x&\"y", "", '<result kind="document" name="x&amp;&quot;y"><field name="t" type="string" value="a &amp; b &lt;c&gt; &quot;q&quot;&#10;nueva"/></result>')
+	do caso("acentos UTF-8", '{"n":"Señal ñ á"}', "document", "u", "", '<result kind="document" name="u"><field name="n" type="string" value="Señal ñ á"/></result>')
+
+	// 4. números con la cultura del proceso (correr con es-MX y con una de coma decimal)
+	do caso("números canónicos", '{"a":1234.50,"b":-0.125,"c":1e-7,"d":1.5e3,"e":0.0,"f":-0.0,"g":12345678901234.5,"h":7}', "document", "n", "", '<result kind="document" name="n"><field name="a" type="number" value="1234.5"/><field name="b" type="number" value="-0.125"/><field name="c" type="number" value="0.0000001"/><field name="d" type="number" value="1500"/><field name="e" type="number" value="0"/><field name="f" type="number" value="0"/><field name="g" type="number" value="12345678901234.5"/><field name="h" type="number" value="7"/></result>')
+	precio = 1234.5
+	new calc {$$ "iva": precio * 0.16, "total": precio * 1.16 $$}
+	do chk("número calculado en DKL", elem.xml.from(calc, "document", "c", dn), '<result kind="document" name="c"><field name="iva" type="number" value="197.52"/><field name="total" type="number" value="1432.02"/></result>')
+	do chk("cultura de presentación (informativo)", ifstr(findstr(format(1.5, "0.0"), ",") >= 0, "coma", "punto"), ifstr(findstr(format(1.5, "0.0"), ",") >= 0, "coma", "punto"))
+	do print("   format(1.5) con esta cultura: " + format(1.5, "0.0"))
+
+	// 5. fechas
+	do caso("fechas y datetime", '{"f":"2026-12-01","h":"2026-12-01 10:20:30","i":"2026-12-01T10:20:30.123Z","j":"2026-13","k":"2026-12-01 10:20"}', "document", "f", "", '<result kind="document" name="f"><field name="f" type="date" value="2026-12-01"/><field name="h" type="datetime" value="2026-12-01T10:20:30"/><field name="i" type="datetime" value="2026-12-01T10:20:30.123Z"/><field name="j" type="string" value="2026-13"/><field name="k" type="string" value="2026-12-01 10:20"/></result>')
+	do caso("pistas date/datetime", '{"a":"2026-12-01 10:20:30","b":"2026-12-01","c":20261201,"d":"hoy"}', "document", "f", '{"a":"date","b":"datetime","c":"date","d":"date"}', '<result kind="document" name="f"><field name="a" type="date" value="2026-12-01"/><field name="b" type="datetime" value="2026-12-01T00:00:00"/><field name="c" type="number" value="20261201"/><field name="d" type="string" value="hoy"/></result>')
+
+	// 6. arreglos de valores simples y arreglo en arreglo
+	do caso("arreglo de valores simples", '{"tags":["a","b"],"nums":[1,2.50],"vacio":[]}', "document", "a", "", '<result kind="document" name="a"><collection name="tags"><row type="string" value="a"/><row type="string" value="b"/></collection><collection name="nums"><row type="number" value="1"/><row type="number" value="2.5"/></collection><collection name="vacio"/></result>')
+	do caso("pista sobre los elementos de un arreglo", '{"codigos":[12,"0012"]}', "document", "a", '{"codigos":"string"}', '<result kind="document" name="a"><collection name="codigos"><row type="string" value="12"/><row type="string" value="0012"/></collection></result>')
+	do caso("arreglo en arreglo", '{"m":[[1,2],[]]}', "document", "a", "", '<result kind="document" name="a"><collection name="m"><row><collection name="item"><row type="number" value="1"/><row type="number" value="2"/></collection></row><row><collection name="item"/></row></collection></result>')
+
+	// 7. objeto dentro de objeto
+	do caso("objeto dentro de objeto", '{"a":{"b":{"c":1}},"e":{}}', "document", "o", "", '<result kind="document" name="o"><object name="a"><object name="b"><field name="c" type="number" value="1"/></object></object><object name="e"/></result>')
+
+	// 8. resultado de list
+	do caso("resultado de list", '{"items":[{"folio":1,"fecha":"2026-12-01","importe":100},{"folio":2,"fecha":"2026-12-02","importe":50.5}],"page":1,"size":20,"total":2,"summary":{"importe":150.5}}', "list", "ventas.documento", '{"folio":"int","importe":"money"}', '<result kind="list" name="ventas.documento"><collection name="items"><row><field name="folio" type="number" value="1"/><field name="fecha" type="date" value="2026-12-01"/><field name="importe" type="number" value="100"/></row><row><field name="folio" type="number" value="2"/><field name="fecha" type="date" value="2026-12-02"/><field name="importe" type="number" value="50.5"/></row></collection><field name="page" type="number" value="1"/><field name="size" type="number" value="20"/><field name="total" type="number" value="2"/><object name="summary"><field name="importe" type="number" value="150.5"/></object></result>')
+
+	// 9. resultado de report
+	do caso("resultado de report", '{"report":"ventas.por_cliente","title":"Ventas por cliente","groups":["cliente"],"measures":[{"name":"importe","title":"Importe","fn":"sum","type":"money"}],"rows":[{"level":1,"keys":["C1"],"labels":["Cliente A"],"key":"C1","label":"Cliente A","importe":150.50,"count":2}],"totals":{"importe":150.50,"count":2},"count":1,"params":{"periodo":{"from":"2026-12-01","to":"2026-12-31"}}}', "report", "ventas.por_cliente", "", '<result kind="report" name="ventas.por_cliente"><field name="report" type="string" value="ventas.por_cliente"/><field name="title" type="string" value="Ventas por cliente"/><collection name="groups"><row type="string" value="cliente"/></collection><collection name="measures"><row><field name="name" type="string" value="importe"/><field name="title" type="string" value="Importe"/><field name="fn" type="string" value="sum"/><field name="type" type="string" value="money"/></row></collection><collection name="rows"><row><field name="level" type="number" value="1"/><collection name="keys"><row type="string" value="C1"/></collection><collection name="labels"><row type="string" value="Cliente A"/></collection><field name="key" type="string" value="C1"/><field name="label" type="string" value="Cliente A"/><field name="importe" type="number" value="150.5"/><field name="count" type="number" value="2"/></row></collection><object name="totals"><field name="importe" type="number" value="150.5"/><field name="count" type="number" value="2"/></object><field name="count" type="number" value="1"/><object name="params"><object name="periodo"><field name="from" type="date" value="2026-12-01"/><field name="to" type="date" value="2026-12-31"/></object></object></result>')
+
+	// 10. plan de dashboard (y kpi)
+	do caso("plan de dashboard", '{"dashboard":"ventas","title":"Ventas","refresh":300,"widgets":[{"id":"w1","type":"kpi","report":"ventas.total","params":{"periodo":{"from":"2026-12-01","to":"2026-12-31"}}},{"id":"w2","type":"chart","report":"ventas.por_cliente","chart":{"kind":"bar","x":"label","y":["importe"]}}],"layout":[["w1","w2"]]}', "dashboard", "ventas", "", '<result kind="dashboard" name="ventas"><field name="dashboard" type="string" value="ventas"/><field name="title" type="string" value="Ventas"/><field name="refresh" type="number" value="300"/><collection name="widgets"><row><field name="id" type="string" value="w1"/><field name="type" type="string" value="kpi"/><field name="report" type="string" value="ventas.total"/><object name="params"><object name="periodo"><field name="from" type="date" value="2026-12-01"/><field name="to" type="date" value="2026-12-31"/></object></object></row><row><field name="id" type="string" value="w2"/><field name="type" type="string" value="chart"/><field name="report" type="string" value="ventas.por_cliente"/><object name="chart"><field name="kind" type="string" value="bar"/><field name="x" type="string" value="label"/><collection name="y"><row type="string" value="importe"/></collection></object></row></collection><collection name="layout"><row><collection name="item"><row type="string" value="w1"/><row type="string" value="w2"/></collection></row></collection></result>')
+	do caso("kpi", '{"kpi":"ventas.total","value":1500.75,"previous":1200,"delta":0.2506}', "kpi", "ventas.total", "", '<result kind="kpi" name="ventas.total"><field name="kpi" type="string" value="ventas.total"/><field name="value" type="number" value="1500.75"/><field name="previous" type="number" value="1200"/><field name="delta" type="number" value="0.2506"/></result>')
+
+	// 11. booleanos
+	do caso("booleanos JSON", '{"si":true,"no":false,"l":[true]}', "document", "b", "", '<result kind="document" name="b"><field name="si" type="boolean" value="true"/><field name="no" type="boolean" value="false"/><collection name="l"><row type="boolean" value="true"/></collection></result>')
+	new bd {$$ "pagado": false, "activo": true $$}
+	using bd
+	{
+		@"flag": @true
+		@"bit": 0
+		@"txt": "1"
+	}
+	new bt {$$ "bit": "bit", "txt": "boolean" $$}
+	do chk("booleanos DKL y pista boolean", elem.xml.from(bd, "document", "b", bt), '<result kind="document" name="b"><field name="pagado" type="boolean" value="false"/><field name="activo" type="boolean" value="true"/><field name="flag" type="number" value="1"/><field name="bit" type="boolean" value="false"/><field name="txt" type="boolean" value="true"/></result>')
+
+	// 12. la pista gana sobre el tipo JSON
+	do caso("código 0012 declarado string", '{"codigo":"0012","n":12,"f":"2026-12-01","b":true}', "document", "p", '{"codigo":"string","n":"varchar","f":"text","b":"char"}', '<result kind="document" name="p"><field name="codigo" type="string" value="0012"/><field name="n" type="string" value="12"/><field name="f" type="string" value="2026-12-01"/><field name="b" type="string" value="true"/></result>')
+	do caso("cadena numérica declarada number", '{"a":"0012","b":"12.50","c":"x1"}', "document", "p", '{"a":"integer","b":"decimal","c":"double"}', '<result kind="document" name="p"><field name="a" type="number" value="12"/><field name="b" type="number" value="12.5"/><field name="c" type="string" value="x1"/></result>')
+	do caso("pista desconocida o sobre objeto se ignora", '{"a":"x","o":{"z":1}}', "document", "p", '{"a":"json","o":"string"}', '<result kind="document" name="p"><field name="a" type="string" value="x"/><object name="o"><field name="z" type="number" value="1"/></object></result>')
+	do caso("pista timestamp en cualquier nivel", '{"o":{"t":"2026-12-01 01:02:03"}}', "document", "p", '{"t":"timestamp"}', '<result kind="document" name="p"><object name="o"><field name="t" type="datetime" value="2026-12-01T01:02:03"/></object></result>')
+
+	// 13. raíz que es lista y declaración XML
+	do caso("raíz lista", '[{"a":1},2]', "list", "l", "", '<result kind="list" name="l"><collection name="items"><row><field name="a" type="number" value="1"/></row><row type="number" value="2"/></collection></result>')
+	ref d1 = from.json('{"a":1}')
+	do chk("elem.xml.document", elem.xml.document(d1, "document", "d", dn), '<?xml version="1.0" encoding="utf-8"?><result kind="document" name="d"><field name="a" type="number" value="1"/></result>')
+
+	// 14. typesof
+	ref E = from.json('{"name":"ventas.documento","fields":{"folio":{"name":"folio","type":"int"},"fecha":{"type":"date"},"nota":{"type":"json"}},"refs":{"cliente":{"fields":{"nombre":{"type":"varchar"},"folio":{"type":"string"}}}},"parts":{"envio":{"name":"envio"}},"collections":{"partidas":{"fields":{"importe":{"type":"money"},"activo":{"type":"bit"},"alta":{"type":"datetime"}},"collections":{"series":{"fields":{"serie":{"type":"guid"}}}}}}}')
+	ref tE = elem.xml.typesof(E)
+	do chk("typesof", to.json(tE), '{"folio":"number","fecha":"date","nombre":"string","importe":"number","activo":"boolean","alta":"datetime","serie":"string"}')
+	ref E2 = from.json('{"name":"x"}')
+	do chk("typesof sin fields", to.json(elem.xml.typesof(E2)), '{}')
+	ref dd = from.json('{"folio":"0007","alta":"2026-12-01","activo":1}')
+	do chk("typesof como pistas", elem.xml.from(dd, "document", "x", tE), '<result kind="document" name="x"><field name="folio" type="number" value="7"/><field name="alta" type="datetime" value="2026-12-01T00:00:00"/><field name="activo" type="boolean" value="true"/></result>')
+
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallan))
+}

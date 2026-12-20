@@ -1,0 +1,312 @@
+# `report` y `dashboard` fuera de `element`: especificación
+
+Decisiones D107 y D108 (Emmanuel, 2026-12-20). Implementada en dkl-ddm 1.3 (detalles de la implementación en §9). Reemplaza §11.5–§11.7 de `ESPEC.md`.
+
+## 1. Principio
+
+- `element` es estructura de negocio: datos, reglas y operaciones. No contiene informes ni tableros.
+- `report` y `dashboard` son **modelos de vista**: qué información se extrae, cómo se agrega y cómo se compone. Son estructura, no presentación. Tienen jerarquía propia, al mismo nivel que `entity` y `element`.
+- La presentación (pantallas, HTML, formatos de Códice) queda fuera de esta especificación: consume los resultados.
+
+```
+model
+ ├─ entity      estructura física
+ ├─ element     estructura de negocio
+ ├─ report      extracción y agregación sobre un elemento o una entidad
+ └─ dashboard   composición de informes con un periodo común
+```
+
+## 2. Nombres y carga
+
+- Los nombres de informes y tableros son cadenas opacas. El punto (`ventas.top_clientes`) es una convención para evitar choques entre paquetes, no una regla.
+- Se resuelven dentro del conjunto que se compiló junto (el `.ddm` y lo que incluye con `#include`).
+- Dos informes o dos tableros con el mismo nombre en el mismo conjunto: error al cargar que indica ambos archivos.
+- Una referencia a un informe, elemento o entidad inexistente: error al cargar (104).
+- Informes y tableros se compilan aparte de la forma canónica de los elementos y se cargan solo cuando se piden. El CRUD no los interpreta.
+
+## 3. `report`
+
+```
+report "<nombre>" of element "<elemento>" [title "…"] [action "…"]
+report "<nombre>" of entity "<entidad>"   [title "…"] [action "…"]
+{
+	param "<nombre>" range on "<ruta fecha>" [default "<periodo>"] [title "…"]
+	param "<nombre>" date  on "<ruta fecha>" [default "<fecha>"]   [title "…"]
+	param "<nombre>" on "<ruta>" [title "…"]                       // igualdad (cliente, sucursal…)
+	group "<ruta>" [by day|week|month|year] [title "…"]
+	measure "<nombre>" = "<expresión>" [title "…"]
+	where "<expresión>"
+	order "<-medida, grupo>"
+	limit <n>
+	note "<texto>"
+}
+```
+
+### 3.1 Fuente
+
+| | `of element` | `of entity` |
+|---|---|---|
+| Rutas | Referencias y alias declarados en el elemento | Columnas con `ref:"entidad"` del DDM, por nombre de columna |
+| Reglas que aplica | `fixed`, alcance y borrado lógico del elemento | Solo borrado lógico si la tabla tiene `sys_deleted` |
+| Uso | Preferido cuando existe el elemento | Tablas sin elemento: bitácoras, movimientos, bases ajenas |
+
+La entidad no sabe qué renglones son válidos para el negocio: las condiciones van en `where`, y las recetas del corpus de significado dicen cuáles lleva cada cifra.
+
+### 3.2 Parámetros
+
+- Sustituyen a `filter`. Un parámetro es una entrada con tipo: `range` (desde–hasta), `date` (un corte) o valor por igualdad.
+- Se usan en `where` y `measure` como `@nombre`; los `range` aplican además su condición sobre la ruta indicada.
+- `default` solo aplica cuando el informe se ejecuta solo, sin que nadie le pase el parámetro. Valores: `today`, `week`, `month`, `year`, `last N days` (rango) y `today` (fecha).
+- Sin parámetro ni `default`, un `range` no filtra y un `date` vale hoy.
+
+### 3.3 Medidas, grupos y demás
+
+Igual que hoy (`ESPEC.md` §11.5–§11.6): `sum`, `count`, `min`, `max`, `avg` de un campo o de una expresión; `count()` y `count(campo = valor)`; grupos por ruta o por periodo con subtotales por nivel; `order` y `limit`. Los totales se calculan sobre todo lo que pasa los parámetros y las condiciones, sin página ni `limit`.
+
+### 3.4 Autorización
+
+`action` es opcional y opaca, como en `element`. Sin `action`, no hay nada que revisar. Con `action`, el motor llama a `cfg.authorize`. El informe ya no hereda la autorización de `list` del elemento.
+
+### 3.5 Ejecución y respuesta
+
+`elem.report(cfg, nombre, params)` devuelve, como hoy: `groups`, `measures`, `rows` (con `level`, `keys`, `labels`, medidas y `subtotal`), `totals`, `count` y los parámetros efectivos (`params`).
+
+### 3.6 Forma JSON
+
+Un informe puede llegar también como JSON en tiempo de ejecución (asistente de consultas, informes guardados como dato), con exactamente la misma estructura que la forma `.ddm`. Se valida contra el elemento o la entidad igual que al cargar. Límites configurables de renglones y tiempo.
+
+## 4. `dashboard`
+
+```
+dashboard "<nombre>" [title "…"] [action "…"]
+{
+	period default "<periodo>"
+	kpi "<título>" = "<expresión>" [format number|money|percent]
+	kpi "<informe>" measure "<medida>" [title "…"]        // atajo de total(informe.medida)
+	chart "<informe>" [measure "<medida>"] type bar|line [period "<expresión de periodo>"] [title "…"]
+	table "<informe>" [period "<expresión de periodo>"] [title "…"]
+	note "<texto>"
+}
+```
+
+### 4.1 Periodo del tablero y enlace automático
+
+- `period default` fija el periodo inicial; quien consulta lo cambia (hoy, el mes pasado, de tal a tal fecha).
+- Sin escribir nada:
+  - informe con un parámetro `range`: recibe el periodo del tablero;
+  - informe con un parámetro `date`: recibe `end(periodo)`;
+  - informe sin parámetros de tiempo: da su valor.
+- Un informe con más de un parámetro de tiempo necesita que el tablero diga cuál recibe qué (`informe.medida[param: expresión]`); si no, error al cargar.
+
+### 4.2 Expresiones de `kpi`
+
+| Forma | Resultado |
+|---|---|
+| `total(informe.medida)` | El total del informe |
+| `sum`, `avg`, `min`, `max` de `informe.medida` | Agregado sobre los renglones del último nivel (sin subtotales), respetando el `limit` del informe |
+| `count(informe)` | Número de renglones |
+| `informe.medida[<periodo>]` | El mismo informe ejecutado con otro periodo |
+| `+ - * /`, paréntesis, `round`, `if`, `ifnull` | Aritmética del lenguaje de `measure` |
+
+- Se pueden combinar medidas de dos o más informes en una sola expresión.
+- Solo se combinan números, no renglones (cruzar dos informes por llave no es un `kpi`).
+- División entre cero: «sin dato», no error.
+- Cada combinación distinta de informe y periodo se ejecuta una sola vez por tablero.
+
+### 4.3 Aritmética de periodos
+
+| Función | Tipo | Resultado |
+|---|---|---|
+| `periodo` | rango | El del tablero |
+| `prev(p)` | rango → rango | Periodo inmediato anterior de la misma duración; mes completo → mes anterior completo |
+| `shift(p, n, day\|month\|year)` | rango/fecha → igual | Desplazado n unidades |
+| `start(p)`, `end(p)` | rango → fecha | Fecha inicial o final |
+| `month(d)`, `year(d)`, `ytd(d)` | fecha → rango | Mes, año o lo que va del año que contiene la fecha |
+| `range(a, b)` | fechas → rango | Rango entre dos fechas |
+| `today()` | fecha | Fecha del servidor de base de datos |
+
+Los tipos se revisan al cargar: pasar una fecha a un parámetro `range` sin convertirla es error al cargar.
+
+Ejemplos:
+
+```
+kpi "Cobrado vs. mes anterior"    = "total(cobros.cobrado) / total(cobros.cobrado[prev(periodo)]) - 1" format percent
+kpi "Cobrado / vencido al inicio" = "total(cobros.cobrado) / total(saldos.vencido[start(periodo)])" format percent
+kpi "Venta promedio mensual"      = "avg(ventas_mes.ventas)"
+chart "ventas_mes" type "line" period "ytd(end(periodo))"
+```
+
+`compare` deja de existir como regla aparte: es `[prev(periodo)]`.
+
+### 4.4 Ejecución y respuesta
+
+Ver §5: el tablero responde primero su plan; las ejecuciones y los indicadores se piden por separado.
+
+## 5. Ejecución y representación JSON
+
+El objetivo es que un tablero nunca sea una operación larga que bloquee a quien lo pide.
+
+### 5.1 Plan del tablero
+
+`elem.dashboard(cfg, nombre, params)` no ejecuta informes: responde de inmediato con su **plan**.
+
+```json
+{"dashboard": "direccion", "title": "…",
+ "period": {"from": "2026-12-01", "to": "2026-12-31"},
+ "executions": [
+   {"id": "e1", "report": "cobros", "params": {"periodo": {"from": "2026-12-01", "to": "2026-12-31"}}},
+   {"id": "e2", "report": "cobros", "params": {"periodo": {"from": "2026-11-01", "to": "2026-11-30"}}},
+   {"id": "e3", "report": "saldos", "params": {"corte": "2026-12-31"}}],
+ "kpis":   [{"id": "k1", "title": "Cobrado vs. mes anterior", "expr": "…", "format": "percent", "uses": ["e1", "e2"]}],
+ "charts": [{"id": "c1", "title": "…", "type": "line", "uses": "e4", "measure": null}],
+ "tables": [{"id": "t1", "title": "…", "uses": "e5"}]}
+```
+
+- Las ejecuciones son únicas: la misma combinación de informe y parámetros aparece una sola vez aunque la usen varias piezas.
+- Los parámetros ya van resueltos (aritmética de periodos aplicada).
+
+### 5.2 Ejecuciones independientes
+
+- Cada ejecución se pide por separado a `report` con sus parámetros. Quien consume las pide en paralelo (la FastCGI atiende varias a la vez) y cada pieza aparece cuando llega.
+- Un informe lento o que falla solo afecta a sus piezas.
+- **Caché de resultados** con llave informe + parámetros + conexión, vigencia corta configurable (1 minuto por omisión), compartida entre piezas y usuarios.
+- **Límites por ejecución:** tiempo máximo y máximo de renglones, configurables. Si se exceden, la ejecución responde un error propio («tardó demasiado» / «demasiados renglones») y el resto sigue.
+
+### 5.3 Valor de los indicadores
+
+`elem.kpi(cfg, tablero, kpi, params)` evalúa la expresión con los resultados de sus ejecuciones (de la caché, o ejecutándolas si no están). Devuelve `{"id", "value", "format", "executions": [{id, report, params}]}`. La expresión se evalúa solo en el motor; no hay evaluador en JavaScript.
+
+### 5.4 Respuestas
+
+| Operación | JSON |
+|---|---|
+| `read` | Documento: escalares, referencias como objeto, colecciones como arreglo, `sys_pk`/`sys_guid`/`sys_recver` |
+| `list` | `{items, page, size, total, summary}`; renglones sin colecciones |
+| `report` | `{report, title, groups, measures, rows, totals, count, params}` (§3.5) |
+| `dashboard` | Plan (§5.1) |
+| `kpi` | Valor de un indicador (§5.3) |
+
+## 6. Representación XML
+
+Una sola receta para todo JSON de `read`, `list`, `report`, `dashboard` y `kpi`. La conversión es un servicio aparte que consume el JSON: `element`, `report` y `dashboard` no saben de XML; Códice no sabe de bases de datos.
+
+### 6.1 Vocabulario cerrado
+
+| Elemento | Representa | Atributos |
+|---|---|---|
+| `result` | Raíz | `kind` (`document`, `list`, `report`, `dashboard`, `kpi`), `name` |
+| `field` | Valor simple | `name`, `type`, `value` (sin `value` = nulo) |
+| `object` | Registro anidado | `name` |
+| `collection` | Arreglo | `name`; contiene `row` |
+| `row` | Elemento de un arreglo | Ninguno si contiene `field`/`object`/`collection`; `type` y `value` si es un valor simple |
+
+- Tipos: `number`, `string`, `boolean`, `date`, `datetime`. Del modelo cuando se conoce; si no, del tipo JSON.
+- Valores en forma canónica: punto decimal sin separador de miles, fechas ISO, `true`/`false`. Los saltos de línea se escapan (`&#10;`).
+- Orden: el del JSON. UTF-8, sin espacios de nombres. No hay otros elementos ni atributos.
+
+### 6.2 Ejemplo
+
+```xml
+<result kind="document" name="ventas.documento">
+  <field name="folio" type="number" value="120"/>
+  <object name="cliente"><field name="nombre" type="string" value="Cliente A"/></object>
+  <collection name="partidas">
+    <row><field name="importe" type="number" value="50"/></row>
+  </collection>
+  <field name="observaciones" type="string"/>
+</result>
+```
+
+XPath: `collection[@name='partidas']/row`, `object[@name='cliente']/field[@name='nombre']/@value`.
+
+### 6.3 Uso
+
+- `formato=xml` en cualquier operación, o la función de conversión sobre un JSON ya obtenido.
+- El XML de un tablero junta el plan, el resultado de cada ejecución y el valor de cada indicador, para que un formato pueda imprimirlo completo.
+- Para diseñar, Códice recibe un XML de muestra del mismo resultado (pocos renglones) y arma el árbol de campos con `name` y `type`.
+
+## 7. Migración
+
+- `report`, `dashboard`, `summary` dentro de informes y `compare` salen de `element`. Al implementarse (dkl-ddm 1.3) los usaban las pruebas del motor, los ejemplos de ventas y cobranza y la skill `devkron-dkl` (`element-informes.md`), y algunos proyectos generados que no estaban publicados.
+- Un `report` o `dashboard` dentro de `element` es error de carga **111** con la indicación de sacarlo; `filter` es 111 (usar `param`) y `compare` es 111 (usar `[prev(periodo)]`).
+- `summary` de `list` (totales de la lista de un elemento) no cambia: es de la lista, no de un informe.
+- Se migran los modelos de prueba y los ejemplos, se reescribe la skill y se vuelven a cuadrar `ventas2` y cobranza contra los informes oficiales.
+
+## 8. Fuera de alcance y abierto
+
+- Pantallas y presentación (no estamos en eso).
+- Cruzar informes renglón por renglón; elegir un renglón específico en un `kpi`.
+- **Abierto:** parámetros del tablero distintos del periodo (sucursal, almacén) que se pasen por nombre a los informes que los declaren, con la misma regla de enlace.
+
+## 9. Implementación en dkl-ddm 1.3
+
+### 9.1 Gramática (`element.dkh`)
+
+```ebnf
+informe        = "report" cadena "of" ( "element" | "entity" ) cadena [ "title" cadena ] [ "action" cadena ] NL
+                 "{" NL { informe_miembro } "}" NL ;
+informe_miembro = "param" cadena "range" "on" cadena [ "default" cadena ] [ "title" cadena ] NL
+               | "param" cadena "date" "on" cadena [ "default" cadena ] [ "title" cadena ] NL
+               | "param" cadena "on" cadena [ "title" cadena ] NL
+               | "group" cadena [ "by" ( "day" | "week" | "month" | "year" ) ] [ "title" cadena ] NL
+               | "measure" cadena "=" cadena [ "title" cadena ] NL
+               | "where" cadena NL | "where" cadena "=" ( cadena | numero ) NL | "where" cadena "in" "(" lista ")" NL
+               | "order" cadena NL | "limit" numero NL | "note" cadena NL ;
+tablero        = "dashboard" cadena [ "title" cadena ] [ "action" cadena ] NL "{" NL { tablero_miembro } "}" NL ;
+tablero_miembro = "period" "default" cadena NL
+               | "kpi" cadena "=" cadena [ "format" ( "number" | "money" | "percent" | cadena ) ] NL
+               | "kpi" cadena "measure" cadena [ "title" cadena ] NL
+               | "chart" cadena [ "measure" cadena ] "type" ( palabra | cadena ) [ "period" cadena ] [ "title" cadena ] NL
+               | "table" cadena [ "period" cadena ] [ "title" cadena ] NL
+               | "note" cadena NL ;
+```
+
+`report` y `dashboard` van al nivel de `model`, junto a `entity` y `element`. Sin `period default`, el tablero usa `month`.
+
+### 9.2 Carga
+
+- `elem.views.compile(archivos, &S)` arma informes y tableros desde los mismos `.ddm` del modelo, aparte de la forma canónica de los elementos; `elem.views.load` los guarda en caché (`views-<md5>.json`, junto a la del modelo) y `elem.views(cfg)` los carga la primera vez que se pide un informe o tablero. CRUD no los toca.
+- `of entity`: la entidad se ve como un elemento de solo lectura cuyas columnas `ref:` son objetos con las columnas no `sys_` de la entidad referida; borrado lógico solo si la tabla tiene `sys_deleted`.
+- Revisiones al cargar: nombres duplicados (118, con los dos archivos), referencias inexistentes y `@param` no declarado (104), un `param` `range` sobre una ruta que no es fecha o usado como valor (124), expresiones de `kpi` y de periodo mal formadas o con tipos que no casan (125), informe con dos parámetros de tiempo sin enlace por nombre (125).
+- Enlace por nombre en un `kpi`: `informe.medida[param: expresión, otro: expresión]`. Un rango pasado a un parámetro `date` se convierte en `end(rango)`; una fecha pasada a un `range` es 125.
+
+### 9.3 API DKL
+
+| Función | Devuelve (sobre `{ok, data}` / `{ok:0, error}`) |
+|---|---|
+| `elem.report(cfg, nombre, params)` | `{report, title, groups, measures, rows, totals, count, params, order, limit, note}` |
+| `elem.report_json(cfg, definicion, params)` | Igual, con un informe dado como JSON: `{name, of:{element\|entity}, title, action, params:[{name, kind, on, default, title}], groups, measures, where:[], order, limit, note}` |
+| `elem.dashboard(cfg, nombre, params)` | Plan (§5.1): `{dashboard, title, note, period, executions, kpis, charts, tables}` |
+| `elem.kpi(cfg, tablero, kpi, params)` | `{id, title, value, format, executions}`; `kpi` es el `id` (`k1`…) o el título; `value` nulo = sin dato |
+| `elem.xml.from(&data, kind, nombre, &tipos)`, `elem.xml.document(…)` | XML del §6 sobre cualquier JSON ya obtenido (`element.xml.dkh`) |
+
+Parámetros: un `range` acepta `{"from", "to"}`, una palabra de periodo (`today`, `week`, `month`, `year`, `last N days`) o `"aaaa-mm-dd,aaaa-mm-dd"`; un `date`, `aaaa-mm-dd` o `today`. En el tablero, `period` con las mismas formas. Fecha de hoy: la del servidor de base de datos.
+
+Configuración (`cfg`): `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
+
+### 9.4 Errores nuevos
+
+| Código | Cuándo | HTTP |
+|---|---|---|
+| 118 | Informe o tablero duplicado | — (carga) |
+| 125 | Expresión de `kpi` o de periodo inválida, o tipos de periodo que no casan | — (carga) |
+| 213 | Informe, tablero o `kpi` inexistente | 404 |
+| 216 | La ejecución tardó demasiado | 504 |
+| 217 | Demasiados renglones | 422 |
+| 218 | Parámetro o periodo inválido | 400 |
+| 202 | `elem.run(…, "report", …)`: los informes ya no cuelgan del elemento | 404 |
+
+### 9.5 HTTP (`element.api.dkh`)
+
+```
+GET  /<prefijo>/_report/<informe>?p.<param>=valor | ?params=<json>
+POST /<prefijo>/_report                      {"report": {…definición JSON…}, "params": {…}}
+GET  /<prefijo>/_dashboard/<tablero>[?period=…]          plan
+GET  /<prefijo>/_dashboard/<tablero>/<kpi>[?period=…]    valor de un indicador
+```
+
+`formato=xml` en cualquier GET (`read`, `list`, informe, tablero, indicador) responde el XML del §6; el del tablero junta plan, ejecuciones y valores. Con `muestra=1`, XML de muestra (a lo más 3 renglones) para diseñar.
+
+### 9.6 Pantallas de CRUD-L
+
+`elem.crudl.bind_analisis` sigue: el índice lista los informes `of element` del elemento y los tableros que los usan; `?_view=informe-<nombre>` y `?_view=tablero-<nombre>` funcionan sobre `elem.report`, el plan y `elem.kpi`, con lo mínimo (sin prioridad de diseño).

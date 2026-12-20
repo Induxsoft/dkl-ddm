@@ -15,6 +15,7 @@ program "pruebas-api"
 	#include "../../src/element.query.dkh"
 	#include "../../src/element.engine.dkh"
 	#include "../../src/element.sample.dkh"
+	#include "../../src/element.xml.dkh"
 	#include "../../src/element.api.dkh"
 
 	prueba.avisar::&ctx
@@ -63,7 +64,9 @@ program "pruebas-api"
 		do elem.api.handle(cfg)
 		new r {}
 		r<"status">: val(@@(hc, "$response/http_status"))
-		r<"body*">: from.json(@@(hc, "$response/text"))
+		r<"text">: @@(hc, "$response/text")
+		if contains(@@(hc, "$response/headers/content-type"), "json") { r<"body*">: from.json(@@(hc, "$response/text")) }
+		else { r<"body*">: record.create() }
 		return r
 	}
 
@@ -102,6 +105,65 @@ program "pruebas-api"
 	do verifica(@@(r, "#status") == 404, "elemento no expuesto: 404")
 	ref r = pide(cfg, "POST", "Producto", "", "", "{}", '{"codigo":"API2","descripcion":"x"')
 	do verifica(@@(r, "#status") == 500 || @@(r, "#status") == 400, "JSON mal formado no tumba el endpoint")
+
+	// informes, tableros e indicadores (dkl-ddm 1.3): rutas _report y _dashboard, formato=xml
+	cfg<"report_cache">: 0
+	ref r = pide(cfg, "GET", "_report", "top", "", "{}", "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "$body/data/report") == "top" && list.count(@@(r, "&body/data/rows")) == 1 && @@(r, "#body/data/count") > 1, "GET _report/top (limit 1; count antes del límite)")
+	ref r = pide(cfg, "GET", "_report", "cli_prod", "", '{"p.fecha":"last 36500 days","p.cliente":"C001"}', "")
+	ok = @@(r, "#status") == 200
+	if ok { ok = @@(r, "$body/data/params/cliente") == "C001" && @@(r, "$body/data/params/fecha/to") != "" }
+	do verifica(ok, "GET _report con p.<param> (range y eq)")
+	new pjr {}
+	new pjp {}
+	pjp<"from">: "2000-01-01"
+	pjp<"to">: "2099-12-31"
+	pjr<"periodo*">: pjp
+	new pjg {}
+	pjg<"params">: to.json(pjr)
+	ref r = pide(cfg, "GET", "_report", "ventas.por_cliente", "", to.json(pjg), "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "$body/data/params/periodo/from") == "2000-01-01", "GET _report con params=<json> y nombre con punto")
+	ref r = pide(cfg, "GET", "_report", "no_existe", "", "{}", "")
+	do verifica(@@(r, "#status") == 404 && @@(r, "#body/error/code") == 213, "_report inexistente: 404 (213)")
+	ref r = pide(cfg, "GET", "_report", "cli_prod", "", '{"p.fecha":"ayer no"}', "")
+	do verifica(@@(r, "#status") == 400 && @@(r, "#body/error/code") == 218, "periodo inválido: 400 (218)")
+	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"element":"PartidaVenta"},"measures":[{"name":"n","expr":"count()"}]},"params":{}}')
+	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/totals/n") > 0, "POST _report con la definición en JSON")
+	ref r = pide(cfg, "GET", "_dashboard", "tablero", "", '{"period":"2000-01-01,2099-12-31"}', "")
+	ok = @@(r, "#status") == 200
+	if ok { ok = @@(r, "$body/data/period/from") == "2000-01-01" && list.count(@@(r, "&body/data/executions")) > 0 }
+	do verifica(ok, "GET _dashboard/tablero: plan con el periodo pedido")
+	ref r = pide(cfg, "GET", "_dashboard", "tablero", "k1", '{"period":"2000-01-01,2099-12-31"}', "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "$body/data/id") == "k1" && @@(r, "#body/data/value") > 0, "GET _dashboard/tablero/k1: valor del indicador")
+	ref r = pide(cfg, "GET", "_dashboard", "tablero", "k99", "{}", "")
+	do verifica(@@(r, "#status") == 404, "indicador inexistente: 404")
+	ref r = pide(cfg, "GET", "_report", "top", "", '{"formato":"xml"}', "")
+	do verifica(@@(r, "#status") == 200 && contains(@@(r, "$text"), "<result kind=\"report\" name=\"top\"") && contains(@@(r, "$text"), "<collection name=\"rows\""), "formato=xml en un informe")
+	ref r = pide(cfg, "GET", "_dashboard", "tablero", "", '{"formato":"xml","muestra":"1","period":"2000-01-01,2099-12-31"}', "")
+	do verifica(@@(r, "#status") == 200 && contains(@@(r, "$text"), "<result kind=\"dashboard\"") && contains(@@(r, "$text"), "name=\"results\""), "formato=xml del tablero (plan, ejecuciones y valores), muestra=1")
+	ref r = pide(cfg, "GET", "_dashboard", "tablero", "k1", '{"formato":"xml"}', "")
+	do verifica(@@(r, "#status") == 200 && contains(@@(r, "$text"), "<result kind=\"kpi\""), "formato=xml de un indicador")
+	ref r = pide(cfg, "GET", "Factura", "", "", '{"size":"2","formato":"xml"}', "")
+	do verifica(@@(r, "#status") == 200 && contains(@@(r, "$text"), "<result kind=\"list\" name=\"Factura\""), "formato=xml en list")
+	fpk = @@(list.obj(@@(pide(cfg, "GET", "Factura", "", "", '{"size":"1"}', ""), "&body/data/items"), 0), "#sys_pk")
+	ref r = pide(cfg, "GET", "Factura", str(fpk), "", '{"formato":"xml","muestra":"1"}', "")
+	do verifica(@@(r, "#status") == 200 && contains(@@(r, "$text"), "<result kind=\"document\" name=\"Factura\""), "formato=xml en read (muestra=1, con campos nulos)")
+
+	// XML de muestra para diseñar (muestras=<carpeta>): un archivo por clase de resultado
+	if field.exist(args, "muestras")
+	{
+		dm = @@(args, "$muestras")
+		ref r = pide(cfg, "GET", "Factura", str(fpk), "", '{"formato":"xml","muestra":"1"}', "")
+		do file.wtext(path.concat(dm, "documento.xml"), @@(r, "$text"))
+		ref r = pide(cfg, "GET", "Factura", "", "", '{"formato":"xml","muestra":"1"}', "")
+		do file.wtext(path.concat(dm, "lista.xml"), @@(r, "$text"))
+		ref r = pide(cfg, "GET", "_report", "cli_prod", "", '{"formato":"xml","muestra":"1"}', "")
+		do file.wtext(path.concat(dm, "informe.xml"), @@(r, "$text"))
+		ref r = pide(cfg, "GET", "_dashboard", "tablero", "", '{"formato":"xml","muestra":"1","period":"2000-01-01,2099-12-31"}', "")
+		do file.wtext(path.concat(dm, "tablero.xml"), @@(r, "$text"))
+		ref r = pide(cfg, "GET", "_dashboard", "tablero", "k2", '{"formato":"xml","period":"2000-01-01,2099-12-31"}', "")
+		do file.wtext(path.concat(dm, "indicador.xml"), @@(r, "$text"))
+	}
 
 	do elem.close(cfg)
 	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))

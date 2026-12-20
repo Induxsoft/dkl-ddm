@@ -12,5 +12,19 @@ OK     GET de lo borrado: 404
 OK     POST operación nowrite sin documento
 OK     elemento no expuesto: 404
 OK     JSON mal formado no tumba el endpoint
-Pasan: 14  Fallan: 0
+OK     GET _report/top (limit 1; count antes del límite)
+OK     GET _report con p.<param> (range y eq)
+OK     GET _report con params=<json> y nombre con punto
+OK     _report inexistente: 404 (213)
+OK     periodo inválido: 400 (218)
+OK     POST _report con la definición en JSON
+OK     GET _dashboard/tablero: plan con el periodo pedido
+OK     GET _dashboard/tablero/k1: valor del indicador
+OK     indicador inexistente: 404
+OK     formato=xml en un informe
+OK     formato=xml del tablero (plan, ejecuciones y valores), muestra=1
+OK     formato=xml de un indicador
+OK     formato=xml en list
+OK     formato=xml en read (muestra=1, con campos nulos)
+Pasan: 28  Fallan: 0
 

@@ -148,7 +148,7 @@ declaracion      = [ "abstract" ] ( "element" | "document" ) cadena
 
 bloque_elemento  = "{" NL { ( miembro | clave | parte | coleccion | entrada
                             | protegidos | perspectiva | fijo | borrado | calculo | virtual
-                            | folio | operacion | total | orden | informe ) } "}" NL ;
+                            | folio | operacion | total | orden ) } "}" NL ;
 
 (* Miembro: alias de columna y, si es referencia, objeto con campos *)
 miembro          = "@" cadena ( "as" cadena [ ":" cadena ] | ":" cadena ) NL
@@ -172,22 +172,8 @@ folio            = "folio" cadena [ "prefix" cadena "digits" numero ] [ "by" cad
 total            = "summary" cadena "=" cadena [ "by" cadena ] NL ;   (* fn(campo), count(), count(campo = valor) *)
 orden            = "order" cadena NL ;                                 (* "-campo, otro" *)
 
-(* Informe y tablero declarados, solo a nivel de elemento (§11.5–§11.7) *)
-informe          = "report" cadena [ "title" cadena ] NL "{" NL { informe_miembro } "}" NL ;
-informe_miembro  = "group" cadena [ "by" ( "day" | "week" | "month" | "year" ) ] [ "title" cadena ] NL
-                 | "measure" cadena "=" cadena [ "title" cadena ] NL       (* como summary *)
-                 | "where" cadena "=" ( cadena | numero ) NL
-                 | "where" cadena "in" "(" lista ")" NL
-                 | "where" cadena NL                                          (* expresión *)
-                 | "filter" cadena [ "range" [ "default" cadena ] ] [ "title" cadena ] NL
-                 | "order" cadena NL                                          (* "-medida, group" *)
-                 | "limit" numero NL
-                 | "note" cadena NL ;                                         (* nota visible en la pantalla *)
-tablero          = "dashboard" cadena [ "title" cadena ] NL "{" NL { tablero_miembro } "}" NL ;
-tablero_miembro  = "kpi" cadena "measure" cadena [ "compare" ] [ "title" cadena ] NL
-                 | "chart" cadena [ "measure" cadena ] "type" cadena [ "title" cadena ] NL   (* "bar" | "line" *)
-                 | "table" cadena [ "title" cadena ] NL
-                 | "note" cadena NL ;
+(* Informe y tablero: desde dkl-ddm 1.3 van fuera de element, al nivel de model (ESPEC-report-dashboard.md §9.1).
+   Dentro de un elemento son error 111. *)
 
 (* Cálculos declarados; expr = cadena con una expresión del §4 *)
 calculo          = "compute" cadena "=" ( expr | numero ) NL ;
@@ -1165,173 +1151,9 @@ element "fuera" of "hmc2_dprestamo"
 - Solo en el elemento (en otro lugar: **111**). Lista de rutas de listado separadas por coma; `-` delante = descendente (`order "-total, folio"`), como `?sort=`.
 - Se usa en `list` **solo si la petición no trae `order`** (ni `sort`); la petición siempre gana. Una ruta desconocida: **303** al listar.
 
-### 11.5 `report`: informe declarado (aprobado el 2026-12-19 01:11)
+### 11.5 Informes y tableros
 
-Un informe agrupa y agrega los documentos del elemento **sobre la misma capa de consultas que `list`** (§10; las
-uniones salen de las referencias del modelo, nunca de joins escritos a mano). La pantalla sale sin código: filtros con
-su control, tabla con un renglón por grupo, totales, impresión del navegador y CSV.
-
-```dkl
-element "venta" of "vt2_venta"
-{
-	report "por_cliente" title "Ventas netas por cliente"
-	{
-		group "cliente" title "Cliente"
-		where "estado" in (2)
-		filter "fecha" range title "Fecha"
-		filter "cliente" title "Cliente"
-		measure "ventas" = "count()" title "Ventas"
-		measure "total" = "sum(total)" title "Total"
-	}
-}
-```
-
-| Construcción | Efecto |
-|---|---|
-| `report "nombre" [title "…"]` | Solo en el elemento (en otro lugar: **111**). Varios por elemento; se heredan como los demás miembros |
-| `group "ruta" [title "…"]` | Un renglón por valor de la ruta (campo, `producto.codigo`, o referencia, `cliente`); con una referencia, la llave trae su identidad y sus campos declarados (como `summary … by`, §11.3). Varios: un nivel por cada uno, y `by day|week|month|year` (§11.6). Sin `group`: solo totales |
-| `measure "nombre" = "fn(campo)" [title "…"]` | `sum`, `count`, `min`, `max`, `avg`, `count()` y `count(campo = valor)`, con las reglas y los códigos de `summary` (**124**, **104**). Al menos uno (**124**). Se calcula por grupo y en total sobre todo el filtro |
-| `measure "nombre" = "fn(expresión)"` | `sum`, `min`, `max` o `avg` de una **expresión** que se traduce a SQL: campos o rutas (`cliente.limite`), números, cadenas con comillas simples (van como parámetro enlazado), `+ - * /`, comparaciones, `and`/`or`/`not`, `if(c, a, b)`, `ifnull(a, b)`, `round(a, n)` y `abs(a)`. Otra función: **124**; campo desconocido: **104** (rutas con punto: **303** al consultar). Vale también en `summary` |
-| `where "campo" = valor` / `where "campo" in (…)` | Condición fija del informe (AND), además de `fixed` y `sys_deleted`. Campo desconocido: **104** |
-| `filter "ruta" [title "…"]` | Control de filtro en la pantalla. Referencia con elemento de búsqueda: lista con «(Todos)» y «código — nombre» (hasta 500 registros; si hay más, texto que busca por código **o** nombre con el filtro «o», §11.1). Campo: texto con igualdad |
-| `filter "campo" range [title "…"]` | Rango de fechas «desde / hasta» (`f.campo__gte`, `f.campo__lte`; «hasta» incluye todo el día) |
-
-- **Motor:** `elem.run(cfg, elemento, "report", {"report": "nombre", "filter": […]})` devuelve
-  `{"report", "title", "by", "bytitle", "measures": [{name, title, fn, field}], "rows": [{"key": …, <medida>: …}], "totals": {…}, "count": n}`.
-  Usa la autorización y los ganchos `pre`/`pos` de `list` (sin `list` en el elemento: **202**); informe inexistente: **202**.
-  Los renglones salen ordenados por la llave del grupo (el primer campo declarado de la referencia).
-- **Enlace CRUD-L** (§12.5): `GET ./?_view=informe-<nombre>` da la página (el sitio V12 la envuelve con su plantilla y sus
-  estilos); los filtros llegan como `f.<ruta>[__op]=valor` y los `select` y fechas se envían al cambiar. «Imprimir» usa
-  la impresión del navegador (se ocultan filtros y botones); «CSV» arma el archivo en el navegador desde la tabla (UTF-8
-  con BOM, números sin separador de miles), porque el sitio V12 envuelve cualquier respuesta pedida como HTML.
-  `&formato=json` y `&formato=csv` sirven a quien no pide HTML (`Accept` distinto de `text/html`).
-- **Sin SQL a mano** para lo que cabe aquí; el SQL escrito a mano sigue permitido para lo que no quepa. Ejemplo: la receta
-  canónica «ventas netas por cliente» de V12 (`ejemplos/significado-datos-0118`, tarea 0118) resta las devoluciones y
-  convierte a pesos; sobre un elemento de la tabla de documentos de V12 se declararía
-  `measure "ventas" = "sum(subtotal * ifnull(tipocambio, 1) * if(documento = 5, -1, 1))"` más
-  los `where` de tipos de documento y estados que fija la receta; lo que todavía no cabe está en «Pendiente».
-- **Segunda vuelta (2026-12-19, tarea 20261219-0245):** periodos, varios niveles, orden por medida con límite, periodo
-  por omisión, `max`/`min` de una fecha, `where` con expresión (§11.6) y tableros (§11.7).
-- **Hallazgos de la prueba con Vika** (solicitud `34eedfa8`, `ejemplos/tablero-cobranza-0245/`): (1) el filtro del
-  tablero llegaba a todos sus informes → corregido (§11.7); (2) el saldo de cxc «al día de hoy» de la receta también
-  devuelve lo aplicado con fecha **posterior** a hoy (`aplcxc`, subconsulta) → no cabe, Vika lo corrigió con un gancho
-  `pos` de solo lectura; (3) Vika vio en vika1 que los ganchos definidos en `controller.dk` no se encuentran bajo
-  FastCGI (214) y apuntó `@list` a un envoltorio; en clon3 (Devkron 2.0.4) un gancho `pos` así sí corre, y en la v2
-  (solicitud `7f1ea37b`, trab-1.20) Vika quitó el envoltorio y el gancho corrió bajo FastCGI en vika1 → no se
-  reproduce; si vuelve a salir, anotar la versión de Devkron y la forma del `controller.dk`.
-- **Pendiente (no implementado):** medidas sobre las colecciones (renglones) desde el documento, `count(distinct …)`,
-  saldo **a una fecha de corte** distinta de hoy (la receta de cxc suma lo aplicado después del corte con una
-  subconsulta: no cabe en una expresión), agrupar por una expresión (rangos de antigüedad como renglones; hoy son
-  medidas) e informes sobre otra entidad sin elemento propio. Lo que no cabe sigue con SQL a mano de solo lectura que
-  copia la receta (`v12-paquetes`, `references/significado/recetas.json`). Un informe por renglones se declara en un
-  elemento cuya raíz es la tabla de renglones (`partida` de ventas2 sobre `dventa`, con rutas `venta.cliente`).
-
-### 11.6 `report`, segunda vuelta: periodos, niveles, «los N mejores» y fechas
-
-```dkl
-element "partida" of "dventa"
-{
-	@"fk_venta_detalle" as "venta" : "fecha, documento, statusadministrativo, statusfinanciero, aplicadoa, tipocambio, sys_deleted"
-	{
-		@"icliente" as "cliente" : "codigo, nombre"
-		{
-			key "codigo"
-		}
-	}
-	delete logical
-	report "top_clientes" title "Los 10 mejores clientes del año"
-	{
-		group "venta.cliente" title "Cliente"
-		where "ifnull(venta.sys_deleted, 0) = 0 and venta.statusadministrativo = 3"
-		where "not (not isnull(venta.aplicadoa) and venta.documento = 5)"
-		filter "venta.fecha" range default "year" title "Fecha"
-		measure "ventas" = "sum(ifnull(venta.tipocambio, 1) * if(venta.documento = 5, -1, 1) * precio * cantidad)" title "Ventas netas"
-		measure "ultima" = "max(venta.fecha)" title "Última compra"
-		order "-ventas"
-		limit 10
-	}
-	report "cliente_mes" title "Ventas por cliente y mes"
-	{
-		group "venta.cliente" title "Cliente"
-		group "venta.fecha" by month title "Mes"
-		filter "venta.fecha" range default "last 90 days"
-		measure "ventas" = "sum(precio * cantidad)"
-	}
-}
-```
-
-| Construcción | Efecto |
-|---|---|
-| `group "fecha" by day\|week\|month\|year [title "…"]` | Agrupa por el periodo de un campo `date`/`datetime` (otro tipo: **124**). Llave ordenable: `2026-12-19`, `2026-12-14` (lunes de la semana), `2026-12`, `2026`; etiqueta legible en `label`: `19/12/2026`, `Semana del 14/12/2026`, `Diciembre 2026`, `2026` |
-| Varios `group` | Un nivel por cada uno, en el orden declarado. Los renglones del último nivel van seguidos del **subtotal** de cada nivel de arriba al cerrar su grupo (`"subtotal": true`, `level` = profundidad). Cada subtotal se calcula en SQL (también `min`, `max` y `avg`) |
-| `order "-medida, group"` | Orden del último nivel por medidas del informe o rutas de sus `group` (`-` = descendente); dentro de los niveles de arriba. Desempate: la llave del último nivel. Nombre desconocido: **104** |
-| `limit n` | Solo los primeros `n` renglones («los 10 mejores»); con más de un `group`: **111**. Los totales siguen siendo de **todo** el filtro |
-| `filter "fecha" range default "…"` | Periodo cuando la petición no filtra ese campo: `today`, `week`, `month` (mes en curso, completo), `year` (año en curso), `last N days`. Las fechas salen del servidor de base de datos (`CURDATE()`). Otro valor: **124**; `default` sin `range`: **124** |
-| `measure "x" = "max(fecha)"` / `min` | De un campo `date`/`datetime`: el valor viaja como texto `aaaa-mm-dd` (o ISO con hora), con `"type": "date"` en `measures`; la pantalla lo muestra `dd/mm/aaaa` |
-| `where "expresión"` | Condición fija escrita con el lenguaje de las medidas (va entre paréntesis, AND con las demás). Además de §11.5: `isnull(a)`, `datediff(a, b)` (días), `today()`, `year(a)`, `month(a)`. Función no admitida: **124**; campo desconocido: **104** al cargar, **303** al consultar |
-| `sys_deleted` en rutas | `venta.sys_deleted` (y `sys_deleted` de la raíz) se puede usar en `where` y filtros, aunque no se declare: lo agrega el plan si la tabla tiene borrado lógico. No viaja en las llaves |
-
-- **Respuesta** (además de §11.5): `"groups": [{by, title, period, cols}]`, `"rows": [{level, keys, labels, key, label,
-  <medidas>, count, [subtotal]}]`, `"range": {field, from, to, default}` (el rango efectivo del primer `filter range`),
-  `"order"`, `"limit"`. `key`/`label` = la llave del último nivel (compatible con la primera vuelta).
-  `params.range_default = "0"` no aplica el periodo por omisión.
-- **`compare`:** `elem.run(…, "report", {"report": …, "compare": "1"})` agrega `"previous": {from, to, totals}`: los
-  totales del **periodo anterior** del rango (mes completo → mes anterior; año completo → año anterior; otro rango →
-  los mismos días inmediatamente antes).
-- **Pantalla** (`?_view=informe-<nombre>`): una columna por nivel (los campos declarados de una referencia, sin `sys_*`;
-  la etiqueta en un periodo), renglones de subtotal resaltados, fechas del rango prefijadas con el periodo por omisión;
-  CSV con las mismas columnas y los subtotales.
-- **Cuadre** (ventas2 0.2.8, `pruebas/ventas2/src/ventas2/analisis/analisis.ddm`): «ventas netas por mes» y «los 10
-  mejores clientes del año» dan lo mismo que las recetas `ventas_netas_por_mes` y `ventas_netas_por_cliente` y que los
-  informes oficiales VD24 (total, los 10 primeros, fecha de última venta) y VD21 (mes por mes);
-  `pruebas/v12/cuadre-informes.py`.
-
-### 11.7 `dashboard`: tablero declarado
-
-```dkl
-element "cxc" of "dcxc"
-{
-	report "saldos" … { group "cliente" … measure "vencido" = "…" order "-vencido" }
-	report "antiguedad" … { measure "porvencer" … measure "d30" … measure "dmas" … }
-	report "cobros" … { filter "fecha" range default "month" measure "cobrado" = "…" }
-	report "cobros_mes" … { group "fecha" by month filter "fecha" range default "year" measure "cobrado" = "…" }
-	dashboard "cobranza" title "Tablero de cobranza"
-	{
-		kpi "saldos" measure "vencido" title "Saldo vencido"
-		kpi "cobros" measure "cobrado" compare title "Cobrado en el mes"
-		chart "antiguedad" type "bar" title "Saldo por antigüedad"
-		chart "cobros_mes" measure "cobrado" type "line" title "Cobranza por mes"
-		table "saldos" title "Clientes con saldo"
-	}
-}
-```
-
-| Construcción | Efecto |
-|---|---|
-| `dashboard "nombre" [title "…"]` | Solo en el elemento (otro lugar: **111**). Se arma con los `report` del mismo elemento, declarados antes o después. Vacío: **124** |
-| `kpi "report" measure "m" [compare] [title "…"]` | Indicador: el total de la medida. Con `compare`, contra el periodo anterior del rango (§11.6, `compare`): «▲ 12.5 % contra 850.00 (01/11/2026 a 30/11/2026)». `compare` sin `filter range` en el informe: **124** |
-| `chart "report" [measure "m"] type "bar"\|"line" [title "…"]` | Gráfica del informe: con `group`, una etiqueta por renglón del último nivel y una serie por medida (o solo `measure`); sin `group`, una barra por medida con su total (p. ej. los rangos de antigüedad). Otro tipo: **124** |
-| `table "report" [title "…"]` | La tabla del informe (con su `order` y `limit`: «los 10 mejores») |
-| `note "texto"` (también en `report`) | Nota visible bajo el título de la pantalla y en la impresión: la «De dónde salen los datos» que exige `v12-paquetes`, en lenguaje de negocio |
-| Informe o medida inexistente | **104**; otro nodo dentro del tablero: **111** |
-
-- **Pantalla** (`GET ./?_view=tablero-<nombre>`): los filtros son los de **todos** sus informes, sin repetir (mismo
-  campo y modo), con los mismos controles del informe; cada informe recibe **solo los filtros que declara** (el rango
-  de fecha de los cobros no toca un informe de saldos al día de hoy; visto por Vika en la prueba de la tarea 0245). Las fechas
-  se prefijan con el rango efectivo del primer informe que lo usa; los demás informes aplican su propio periodo por
-  omisión mientras el usuario no filtre (ej.: «cobrado en el mes» y «cobranza por mes» del año).
-  Indicadores en una fila de tarjetas y gráficas y tablas en tarjetas de media página, como `ventas/analysis` de V12
-  (Bootstrap y la plantilla del sitio). `&formato=json` devuelve el resultado de cada informe.
-- **Gráficas:** Chart.js 4.4.6 (MIT), la misma biblioteca de `ventas/analysis` (V12, por CDN) y de la suite fiscal
-  (factudesk.v12 y mx-nomina, empotrada). El motor la lleva en `_elem/chart.umd.min.js` y la sirve en
-  `?_view=chart.js` (no depende de un CDN). Los datos de cada gráfica viajan en un atributo `data-el-chart` (no en un
-  `<script>`).
-- **Entidad solo de análisis:** `do elem.crudl.bind_analisis("cxc")` en el `controller.dk`: `GET` sin `_view` da un
-  índice con sus tableros e informes. CRUD-L de V12 exige que existan las vistas `lista` y `documento`: basta un
-  `<elemento>.jsnwm` mínimo (ventas2: `cobranza/cxc.jsnwm`).
-- **Cuadre** (ventas2 0.2.8): el tablero de cobranza (saldo vencido por antigüedad, cobrado en el mes contra el mes
-  anterior) da lo mismo que GB33, GB30 (cada rango) y GB32 por HTTP; `pruebas/ventas2/pruebas/tablero.py` compara la
-  pantalla con `&formato=json`.
+Desde dkl-ddm 1.3 (D107 y D108) `report` y `dashboard` son modelos de vista al nivel de `model`, fuera de `element`: [ESPEC-report-dashboard.md](ESPEC-report-dashboard.md). Esa especificación reemplaza las antiguas §11.5–§11.7 (informe dentro del elemento, `filter`, `compare` y `kpi … measure … compare`). Lo que se conservó del informe (medidas, grupos por periodo con subtotales, `where`, `order`, `limit`, `note`) se describe ahí. `summary` y `order` de la lista (§11.3, §11.4) no cambian.
 
 ---
 
@@ -1363,6 +1185,12 @@ element "cxc" of "dcxc"
 | `DELETE /<e>/<id>` | `delete` | `sys_recver` en el cuerpo (opcional) |
 | `POST /<e>/<id>/<op>` | operación propia | cuerpo = entrada |
 | `POST /<e>/-/<op>` | operación `nowrite` sin documento (borrador, §6.5) | cuerpo = entrada |
+| `GET /_report/<informe>` | informe (dkl-ddm 1.3) | `p.<param>=valor` o `params=<json>` ([ESPEC-report-dashboard.md](ESPEC-report-dashboard.md) §9.5) |
+| `POST /_report` | informe dado como JSON | `{"report": {…}, "params": {…}}` |
+| `GET /_dashboard/<tablero>` | plan del tablero | `period=…` |
+| `GET /_dashboard/<tablero>/<kpi>` | valor de un indicador | `period=…` |
+
+En cualquier `GET`, `formato=xml` responde el XML de vocabulario cerrado (ESPEC-report-dashboard.md §6; con `muestra=1`, XML de muestra para diseñar).
 
 `blank`, `sample` y `key` (en `GET`) y `-` (en `POST`) son segmentos reservados (provisional, E14); cualquier otro segmento de `GET`, `PUT` o `DELETE` se toma como número (`sys_pk`). `POST /<e>/<id>` sin operación es `create`. Otro método: **405** con el código 202.
 
@@ -1428,8 +1256,8 @@ module "venta"
 | `GET ./?_view=buscar-<elemento>` | arreglo JSON de registros (`items` de `list` de ese elemento, `size` 50) para `input-key` (`data-source`) |
 | `GET ./?_view=lista-<elemento>` | `list` de otro elemento (catálogos) |
 | `GET ./?_view=meta` | descripción del elemento para el cliente (`elem.client_meta`, §14.2) |
-| `GET ./?_view=informe-<nombre>` | Informe declarado (`report`, §11.5): página con filtros, totales, impresión y CSV; `&formato=json\|csv` sin plantilla |
-| `GET ./?_view=tablero-<nombre>` | Tablero declarado (`dashboard`, §11.7): indicadores, gráficas y tablas con los filtros de sus informes; `&formato=json` |
+| `GET ./?_view=informe-<nombre>` | Informe (`report`, ESPEC-report-dashboard.md): página mínima con sus parámetros (`p.<param>.from`/`.to`, `p.<param>`), totales, impresión y CSV; `&formato=json\|csv` sin plantilla |
+| `GET ./?_view=tablero-<nombre>` | Tablero (`dashboard`): plan, indicadores (`elem.kpi`), gráficas y tablas con el periodo del tablero (`period.from`/`period.to`); `&formato=json` (plan, resultados y valores) |
 | `GET ./?_view=chart.js` | Chart.js 4.4.6 que lleva el motor (`_elem/chart.umd.min.js`) |
 | `GET ./?_view=client.js` | `element.client.js` + `ElementClient.register(<descripción>)`, como `application/javascript` |
 | `GET ./<id>/`, `GET ./_new/` | `read`, `blank` |
@@ -1551,7 +1379,9 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 121 | — | Nombre (campo o colección) desconocido en una expresión |
 | 122 | — | `compute`/`set`/`folio` sobre un campo inexistente o de sistema; `folio` numérico con `prefix` |
 | 123 | — | `default` con fuente que no es `referencia.campo`, referencia inexistente o campo no declarado en ella |
-| 124 | — | `summary` que no es `sum`/`count`/`min`/`max`/`avg` de un campo |
+| 124 | — | `summary` que no es `sum`/`count`/`min`/`max`/`avg` de un campo; en un informe, `param range` sobre una ruta que no es fecha o usado como valor |
+| 118 | — | Informe o tablero repetido (cita los dos archivos) |
+| 125 | — | Expresión de `kpi` o de periodo inválida; tipos de periodo que no casan; informe con dos parámetros de tiempo sin enlace por nombre |
 | 130 | — | Función de gancho no encontrada en los archivos de código (`codigo=` del validador) |
 | 140 | — | Bases ajenas: `map` fuera de una entidad externa, campo de control desconocido o repetido, `map` sin columna, varias columnas fuera de `sys_pk`, política desconocida ([ESPEC-externo.md](ESPEC-externo.md)) |
 | 141 | — | Tabla propia con `ref:` (llave foránea) hacia una tabla externa: se usa `link "col" to "tabla"` |
@@ -1568,7 +1398,11 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 210 | 422 | Entrada inválida: tipo, `required`, `require`, `check`, `sys_recver` faltante en `update` |
 | 211 | 422 | Rechazado por un gancho (devolvió 0 o lanzó un error) |
 | 212 | 409 | `create` con una clave que ya existe |
+| 213 | 404 | Informe, tablero o `kpi` inexistente |
 | 214 | 500 | La función de un gancho no existe en el programa |
+| 216 | 504 | Un informe tardó más que `report_timeout` |
+| 217 | 422 | Un informe pasó de `report_max_rows` renglones |
+| 218 | 400 | Parámetro o periodo de informe o tablero inválido |
 | 215 | 403 | Escritura en una tabla externa de solo lectura (política `readonly`, sin llave primaria, o llave de texto o compuesta) |
 | 301 | 500 | Motor de base de datos sin implementación en la capa de consultas |
 | 302 | 400 | Operador de filtro desconocido |
@@ -1580,7 +1414,7 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 142 | — | Advertencia del validador: la tabla externa raíz del elemento es de solo lectura (y por qué) |
 | 143 | — | Advertencia del validador: campos de control ausentes en la tabla externa y qué función se apaga |
 
-Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 118–119, 125–129 y 213 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
+Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 119 y 126–129 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
 
 ### 15.2 Errores del cargador
 

@@ -118,22 +118,41 @@ module "Enlace CRUD-L de elementos:"
 	elem.crudl.indice::&db
 	{
 		@elem_cfg<"db*">: db
-		ref S = elem.model(@elem_cfg)
-		ref E = elem.element(S, @elem_name)
+		ref V = elem.views(@elem_cfg)
 		h = elem.crudl.__estilos() + "<div class=\"el-inf-pag\"><div class=\"row g-3\">"
-		ref ds = @@(E, "&dashboards")
+		// informes de este elemento (report … of element) y tableros que usan alguno de ellos (dkl-ddm 1.3, D107)
+		ref rs = @@(V, "&reports")
+		ref rk = list.create_from_fields(rs)
+		ref mios = record.create()
+		for i = 0; i < list.count(rk)
+		{
+			rn = list.str(rk, i)
+			if @@(rs, "$" + rn + "/source") == "element" && tolower(@@(rs, "$" + rn + "/of")) == tolower(@elem_name) { mios<"r" + md5(rn)>: 1 }
+		}
+		ref ds = @@(V, "&dashboards")
 		ref dk = list.create_from_fields(ds)
 		for i = 0; i < list.count(dk)
 		{
 			dn = list.str(dk, i)
-			h = h + "<div class=\"col-sm-6 col-lg-4\"><a class=\"card shadow-sm text-decoration-none h-100\" href=\"?_view=tablero-" + elem.crudl.__h(dn) + "\"><div class=\"card-body\"><div class=\"text-muted small\">Tablero</div><div class=\"h6 m-0\">" + elem.crudl.__h(@@(ds, "$" + dn + "/title")) + "</div></div></a></div>"
+			usa = 0
+			ref D = @@(ds, "&" + dn)
+			ref pl = list.create()
+			do list.add(pl, @@(D, "&charts"))
+			do list.add(pl, @@(D, "&tables"))
+			for j = 0; j < list.count(pl)
+			{
+				ref pz = list.obj(pl, j)
+				for k = 0; k < list.count(pz)
+				{
+					if field.exist(mios, "r" + md5(@@(list.obj(pz, k), "$report"))) { usa = 1 }
+				}
+			}
+			if usa { h = h + "<div class=\"col-sm-6 col-lg-4\"><a class=\"card shadow-sm text-decoration-none h-100\" href=\"?_view=tablero-" + elem.crudl.__h(dn) + "\"><div class=\"card-body\"><div class=\"text-muted small\">Tablero</div><div class=\"h6 m-0\">" + elem.crudl.__h(@@(D, "$title")) + "</div></div></a></div>" }
 		}
-		ref rs = @@(E, "&reports")
-		ref rk = list.create_from_fields(rs)
 		for i = 0; i < list.count(rk)
 		{
 			rn = list.str(rk, i)
-			h = h + "<div class=\"col-sm-6 col-lg-4\"><a class=\"card shadow-sm text-decoration-none h-100\" href=\"?_view=informe-" + elem.crudl.__h(rn) + "\"><div class=\"card-body\"><div class=\"text-muted small\">Informe</div><div class=\"h6 m-0\">" + elem.crudl.__h(@@(rs, "$" + rn + "/title")) + "</div></div></a></div>"
+			if field.exist(mios, "r" + md5(rn)) { h = h + "<div class=\"col-sm-6 col-lg-4\"><a class=\"card shadow-sm text-decoration-none h-100\" href=\"?_view=informe-" + elem.crudl.__h(rn) + "\"><div class=\"card-body\"><div class=\"text-muted small\">Informe</div><div class=\"h6 m-0\">" + elem.crudl.__h(@@(rs, "$" + rn + "/title")) + "</div></div></a></div>" }
 		}
 		h = h + "</div></div>"
 		return elem.crudl.__raw(h, "text/html;charset=utf-8")
@@ -549,109 +568,6 @@ module "Enlace CRUD-L de elementos:"
 		return elem.crudl.__txt(list.obj(ks, g), k)
 	}
 
-	// controles de filtro de una lista de filter (los del informe o, en un tablero, los de todos sus informes)
-	// rng: rango efectivo por campo (el que usó el motor, con su periodo por omisión) para mostrarlo en las fechas
-	elem.crudl.__filtros_html::&meta, &fl, &params, &rng
-	{
-		fh = ""
-		for i = 0; i < list.count(fl)
-		{
-			ref fi = list.obj(fl, i)
-			ff = @@(fi, "$field")
-			ft = elem.crudl.__h(@@(fi, "$title"))
-			if @@(fi, "$mode") == "range"
-			{
-				v1 = elem.crudl.__p10(field.dstr(params, "f." + ff + "__gte", ""))
-				v2 = elem.crudl.__p10(field.dstr(params, "f." + ff + "__lte", ""))
-				if v1 == "" && v2 == "" && field.exist(rng, ff)
-				{
-					v1 = @@(rng, "$" + ff + "/from")
-					v2 = @@(rng, "$" + ff + "/to")
-				}
-				fh = fh + "<div><label>" + ft + " desde</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"f." + ff + "__gte\" value=\"" + elem.crudl.__h(v1) + "\"></div>"
-				fh = fh + "<div><label>hasta</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"f." + ff + "__lte\" value=\"" + elem.crudl.__h(v2) + "\"></div>"
-			}
-			if @@(fi, "$mode") != "range" && field.exist(@@(meta, "&refs"), ff) && @@(meta, "$refs/" + ff + "/lookup") != ""
-			{
-				// catálogo: lista con «(Todos)», texto «código — descripción»; si es muy grande, búsqueda por código o descripción
-				// clave = primer campo declarado de la referencia (no sys_*); texto = el siguiente
-				rk = ""
-				rtx = ""
-				ref rfl = @@(meta, "&refs/" + ff + "/fields")
-				for j = 0; j < list.count(rfl)
-				{
-					rf = list.str(rfl, j)
-					if not(elem.__starts(rf, "sys_"))
-					{
-						if rk != "" && rtx == "" { rtx = rf }
-						if rk == "" { rk = rf }
-					}
-				}
-				new cp {}
-				cp<"size">: 500
-				cp<"page">: 1
-				ref cr = elem.run(@elem_cfg, @@(meta, "$refs/" + ff + "/lookup"), "list", cp, @null)
-				if @@(cr, "#ok") == 1 && @@(cr, "#data/total") <= 500
-				{
-					pk = "f." + ff + "." + rk
-					cur = field.dstr(params, pk, "")
-					fh = fh + "<div><label>" + ft + "</label><select class=\"form-select form-select-sm\" name=\"" + pk + "\"><option value=\"\">(Todos)</option>"
-					ref ci = @@(cr, "&data/items")
-					for j = 0; j < list.count(ci)
-					{
-						ref it = list.obj(ci, j)
-						kv = elem.crudl.__txt(it, rk)
-						fh = fh + "<option value=\"" + elem.crudl.__h(kv) + "\"" + ifstr(kv == cur, " selected", "") + ">" + elem.crudl.__h(kv + ifstr(rtx != "", " — " + elem.crudl.__txt(it, rtx), "")) + "</option>"
-					}
-					fh = fh + "</select></div>"
-				}
-				else
-				{
-					pk = "f." + ff + "." + rk + ifstr(rtx != "", "|" + ff + "." + rtx, "") + "__like"
-					fh = fh + "<div><label>" + ft + " (código o nombre)</label><input class=\"form-control form-control-sm\" name=\"" + pk + "\" value=\"" + elem.crudl.__h(field.dstr(params, pk, "")) + "\"></div>"
-				}
-			}
-			if @@(fi, "$mode") != "range" && not(field.exist(@@(meta, "&refs"), ff))
-			{
-				pk = "f." + ff
-				fh = fh + "<div><label>" + ft + "</label><input class=\"form-control form-control-sm\" name=\"" + pk + "\" value=\"" + elem.crudl.__h(field.dstr(params, pk, "")) + "\"></div>"
-			}
-		}
-		return fh
-	}
-
-	// Filtros de la petición que declara un informe (en un tablero cada informe recibe solo los suyos): la ruta del
-	// filtro es la del filter o empieza con ella («cliente» → «cliente.codigo»; el filtro «o» por su primera ruta)
-	elem.crudl.__filtro_de::&filtro, &rfl
-	{
-		ref out = list.create()
-		for i = 0; i < list.count(filtro)
-		{
-			ref f = list.obj(filtro, i)
-			fp = list.str(split(@@(f, "$field"), "|"), 0)
-			ok = 0
-			for j = 0; j < list.count(rfl)
-			{
-				ff = @@(list.obj(rfl, j), "$field")
-				if fp == ff || elem.__starts(fp, ff + ".") { ok = 1 }
-			}
-			if ok { do list.add(out, f) }
-		}
-		return out
-	}
-
-	// «hasta» incluye todo el día
-	elem.crudl.__hasta::&fl, &params
-	{
-		for i = 0; i < list.count(fl)
-		{
-			ref fi = list.obj(fl, i)
-			kh = "f." + @@(fi, "$field") + "__lte"
-			if @@(fi, "$mode") == "range" && length(field.dstr(params, kh, "")) == 10 { params<kh>: field.dstr(params, kh, "") + " 23:59:59" }
-		}
-		return 1
-	}
-
 	// tabla HTML de un resultado de report (renglones, subtotales y total); csvcls: clase para el CSV del navegador
 	elem.crudl.__tabla::&d, cls
 	{
@@ -749,20 +665,80 @@ module "Enlace CRUD-L de elementos:"
 		return @null
 	}
 
+	// Parámetros de un informe desde el formulario: p.<rango>.from / p.<rango>.to, p.<fecha>, p.<igualdad>
+	elem.crudl.__rparams::&R, &params
+	{
+		new p {}
+		ref pl = @@(R, "&params")
+		for i = 0; i < list.count(pl)
+		{
+			ref pa = list.obj(pl, i)
+			pn = @@(pa, "$name")
+			if @@(pa, "$kind") == "range"
+			{
+				a = elem.crudl.__p10(field.dstr(params, "p." + pn + ".from", ""))
+				b = elem.crudl.__p10(field.dstr(params, "p." + pn + ".to", ""))
+				if a != "" || b != ""
+				{
+					new rr {}
+					rr<"from">: a
+					rr<"to">: b
+					p<pn + "*">: rr
+				}
+			}
+			else
+			{
+				v = field.dstr(params, "p." + pn, "")
+				if v != "" { p<pn>: v }
+			}
+		}
+		return p
+	}
+
+	// Controles de los parámetros de un informe, con los valores efectivos que usó el motor
+	elem.crudl.__params_html::&R, &eff
+	{
+		fh = ""
+		ref pl = @@(R, "&params")
+		for i = 0; i < list.count(pl)
+		{
+			ref pa = list.obj(pl, i)
+			pn = @@(pa, "$name")
+			ft = elem.crudl.__h(@@(pa, "$title"))
+			if @@(pa, "$kind") == "range"
+			{
+				v1 = ""
+				v2 = ""
+				if elem.__has(eff, pn)
+				{
+					v1 = @@(eff, "$" + pn + "/from")
+					v2 = @@(eff, "$" + pn + "/to")
+				}
+				fh = fh + "<div><label>" + ft + " desde</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"p." + elem.crudl.__h(pn) + ".from\" value=\"" + elem.crudl.__h(v1) + "\"></div>"
+				fh = fh + "<div><label>hasta</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"p." + elem.crudl.__h(pn) + ".to\" value=\"" + elem.crudl.__h(v2) + "\"></div>"
+			}
+			if @@(pa, "$kind") == "date"
+			{
+				fh = fh + "<div><label>" + ft + "</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"p." + elem.crudl.__h(pn) + "\" value=\"" + elem.crudl.__h(field.dstr(eff, pn, "")) + "\"></div>"
+			}
+			if @@(pa, "$kind") == "eq"
+			{
+				cur = ""
+				if elem.__has(eff, pn) { cur = elem.crudl.__txt(eff, pn) }
+				fh = fh + "<div><label>" + ft + "</label><input class=\"form-control form-control-sm\" name=\"p." + elem.crudl.__h(pn) + "\" value=\"" + elem.crudl.__h(cur) + "\"></div>"
+			}
+		}
+		return fh
+	}
+
+	// Informe (dkl-ddm 1.3): el report del modelo con sus parámetros; pantalla, impresión, CSV y JSON
 	elem.crudl.informe::&db, &params, rn
 	{
 		@elem_cfg<"db*">: db
-		ref S = elem.model(@elem_cfg)
-		ref E = elem.element(S, @elem_name)
-		if not(field.exist(@@(E, "&reports"), rn)) { do rise_error(404, "(202) El informe '" + rn + "' no existe") }
-		ref RP = @@(E, "&reports/" + rn)
-		ref meta = elem.client_meta(S, @elem_name)
-		ref fl = @@(RP, "&filters")
-		do elem.crudl.__hasta(fl, params)
-		ref p = record.create()
-		p<"filter*">: elem.crudl.filtros(params)
-		p<"report">: rn
-		ref res = elem.run(@elem_cfg, @elem_name, "report", p, @null)
+		ref V = elem.views(@elem_cfg)
+		ref RP = elem.__views_find(V, "reports", rn)
+		rn = @@(RP, "$name")
+		ref res = elem.report(@elem_cfg, rn, elem.crudl.__rparams(RP, params))
 		if @@(res, "#ok") != 1 { return elem.crudl.respuesta(res) }
 		ref d = @@(res, "&data")
 		fmt = tolower(field.dstr(params, "formato", ""))
@@ -812,9 +788,7 @@ module "Enlace CRUD-L de elementos:"
 			@http_context<"response/headers/Content-Disposition">: "attachment; filename=\"" + rn + ".csv\""
 			return elem.crudl.__raw(c, "text/csv;charset=utf-8")
 		}
-		new rng {}
-		if field.exist(d, "range") { rng<@@(d, "$range/field") + "*">: @@(d, "&range") }
-		fh = elem.crudl.__filtros_html(meta, fl, params, rng)
+		fh = elem.crudl.__params_html(RP, @@(d, "&params"))
 		// cuerpo de la página: el sitio V12 lo envuelve con su plantilla (cabecera con los estilos de V12)
 		h = elem.crudl.__estilos() + "<div class=\"el-inf-pag\">"
 		h = h + "<div class=\"d-flex align-items-center gap-2\"><h1 class=\"h5 m-0 me-auto\">" + elem.crudl.__h(@@(d, "$title")) + "</h1>"
@@ -831,62 +805,92 @@ module "Enlace CRUD-L de elementos:"
 		return elem.crudl.__raw(h, "text/html;charset=utf-8")
 	}
 
-	// Tablero declarado (ESPEC §11.7): indicadores, gráficas (Chart.js, ?_view=chart.js) y tablas de los report del
-	// elemento, con los filtros de esos informes. &formato=json devuelve los resultados de cada informe.
+	// Valor de un indicador con su formato (number, money, percent); sin dato: —
+	elem.crudl.__kfmt::&kd
+	{
+		if isnull(@@(kd, "&value")) { return "—" }
+		v = @@(kd, "#value")
+		if @@(kd, "$format") == "money" { return "$" + format(v, "#,0.00") }
+		if @@(kd, "$format") == "percent" { return format(v * 100, "#,0.0") + " %" }
+		return format(v, "#,0.##")
+	}
+
+	// Tablero (dkl-ddm 1.3, D108): el plan, cada ejecución y cada indicador; el periodo del tablero en el formulario
 	elem.crudl.tablero::&db, &params, tn
 	{
 		@elem_cfg<"db*">: db
-		ref S = elem.model(@elem_cfg)
-		ref E = elem.element(S, @elem_name)
-		if not(field.exist(@@(E, "&dashboards"), tn)) { do rise_error(404, "(202) El tablero '" + tn + "' no existe") }
-		ref TB = @@(E, "&dashboards/" + tn)
-		ref meta = elem.client_meta(S, @elem_name)
-		ref items = @@(TB, "&items")
-		// filtros: los de todos sus informes, sin repetir (campo y modo)
-		ref fl = list.create()
-		ref vistos = record.create()
-		for i = 0; i < list.count(items)
+		new vp {}
+		a = elem.crudl.__p10(field.dstr(params, "period.from", ""))
+		b = elem.crudl.__p10(field.dstr(params, "period.to", ""))
+		if a != "" && b != ""
 		{
-			ref rfl = @@(E, "&reports/" + @@(list.obj(items, i), "$report") + "/filters")
-			for j = 0; j < list.count(rfl)
-			{
-				ref fi = list.obj(rfl, j)
-				fk = replace(@@(fi, "$field"), ".", "_") + "_" + @@(fi, "$mode")
-				if not(field.exist(vistos, fk))
-				{
-					vistos<fk>: 1
-					do list.add(fl, fi)
-				}
-			}
+			new pr {}
+			pr<"from">: a
+			pr<"to">: b
+			vp<"period*">: pr
 		}
-		do elem.crudl.__hasta(fl, params)
-		ref filtro = elem.crudl.filtros(params)
-		// un resultado por informe (con el periodo anterior si algún indicador lo compara)
+		ref pres = elem.dashboard(@elem_cfg, tn, vp)
+		if @@(pres, "#ok") != 1 { return elem.crudl.respuesta(pres) }
+		ref plan = @@(pres, "&data")
 		new res {}
-		new rng {}
-		for i = 0; i < list.count(items)
+		ref ex = @@(plan, "&executions")
+		for i = 0; i < list.count(ex)
 		{
-			ref it = list.obj(items, i)
-			rn = @@(it, "$report")
-			ck = rn + ifstr(@@(it, "$compare") != "", "__cmp", "")
-			if not(field.exist(res, ck))
-			{
-				new p {}
-				p<"filter*">: elem.crudl.__filtro_de(filtro, @@(E, "&reports/" + rn + "/filters"))
-				p<"report">: rn
-				if @@(it, "$compare") != "" { p<"compare">: "1" }
-				ref rr = elem.run(@elem_cfg, @elem_name, "report", p, @null)
-				if @@(rr, "#ok") != 1 { return elem.crudl.respuesta(rr) }
-				res<ck + "*">: @@(rr, "&data")
-				if field.exist(@@(rr, "&data"), "range")
-				{
-					rf = @@(rr, "$data/range/field")
-					if not(field.exist(rng, rf)) { rng<rf + "*">: @@(rr, "&data/range") }
-				}
-			}
+			ref e = list.obj(ex, i)
+			ref rr = elem.report(@elem_cfg, @@(e, "$report"), @@(e, "&params"))
+			if @@(rr, "#ok") != 1 { return elem.crudl.respuesta(rr) }
+			res<@@(e, "$id") + "*">: @@(rr, "&data")
 		}
-		if tolower(field.dstr(params, "formato", "")) == "json" { return elem.crudl.__raw(to.json(res), "application/json;charset=utf-8") }
-		fh = elem.crudl.__filtros_html(meta, fl, params, rng)
+		new kv {}
+		ref kl = @@(plan, "&kpis")
+		for i = 0; i < list.count(kl)
+		{
+			ref kr = elem.kpi(@elem_cfg, tn, @@(list.obj(kl, i), "$id"), vp)
+			if @@(kr, "#ok") != 1 { return elem.crudl.respuesta(kr) }
+			kv<@@(list.obj(kl, i), "$id") + "*">: @@(kr, "&data")
+		}
+		new TB {}
+		TB<"title">: @@(plan, "$title")
+		TB<"note">: @@(plan, "$note")
+		// piezas en el orden de antes: indicadores; luego gráficas y tablas (uses = id de la ejecución)
+		ref items = list.create()
+		for i = 0; i < list.count(kl)
+		{
+			new it {}
+			it<"kind">: "kpi"
+			it<"id">: @@(list.obj(kl, i), "$id")
+			it<"title">: @@(list.obj(kl, i), "$title")
+			do list.add(items, it)
+		}
+		ref cl = @@(plan, "&charts")
+		for i = 0; i < list.count(cl)
+		{
+			ref c = list.obj(cl, i)
+			new it {}
+			it<"kind">: "chart"
+			it<"report">: @@(c, "$uses")
+			it<"title">: @@(c, "$title")
+			it<"type">: @@(c, "$type")
+			it<"measure">: field.dstr(c, "measure", "")
+			do list.add(items, it)
+		}
+		ref tl = @@(plan, "&tables")
+		for i = 0; i < list.count(tl)
+		{
+			new it {}
+			it<"kind">: "table"
+			it<"report">: @@(list.obj(tl, i), "$uses")
+			it<"title">: @@(list.obj(tl, i), "$title")
+			do list.add(items, it)
+		}
+		if tolower(field.dstr(params, "formato", "")) == "json"
+		{
+			plan<"results*">: res
+			plan<"values*">: kv
+			return elem.crudl.__raw(to.json(plan), "application/json;charset=utf-8")
+		}
+		fh = "<div><label>Periodo desde</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"period.from\" value=\"" + elem.crudl.__h(@@(plan, "$period/from")) + "\"></div>"
+		fh = fh + "<div><label>hasta</label><input type=\"date\" class=\"form-control form-control-sm\" name=\"period.to\" value=\"" + elem.crudl.__h(@@(plan, "$period/to")) + "\"></div>"
 		h = elem.crudl.__estilos() + "<div class=\"el-inf-pag el-tab\">"
 		h = h + "<div class=\"d-flex align-items-center gap-2\"><h1 class=\"h5 m-0 me-auto\">" + elem.crudl.__h(@@(TB, "$title")) + "</h1>"
 		h = h + "<button type=\"button\" class=\"btn btn-sm btn-outline-secondary el-inf-noimp\" onclick=\"window.print()\">Imprimir</button></div>"
@@ -903,24 +907,9 @@ module "Enlace CRUD-L de elementos:"
 			ref it = list.obj(items, i)
 			if @@(it, "$kind") == "kpi"
 			{
-				ref d = @@(res, "&" + @@(it, "$report") + ifstr(@@(it, "$compare") != "", "__cmp", ""))
-				ref m = @@(E, "&reports/" + @@(it, "$report") + "/measures/" + @@(it, "$measure"))
-				mn = @@(it, "$measure")
-				v = @@(d, "#totals/" + mn)
-				dh = ""
-				if field.exist(d, "previous")
-				{
-					pv = @@(d, "#previous/totals/" + mn)
-					pt = elem.crudl.__dmy(@@(d, "$previous/from")) + " a " + elem.crudl.__dmy(@@(d, "$previous/to"))
-					if pv != 0
-					{
-						pc = (v - pv) / abs(pv) * 100
-						dh = "<span class=\"" + ifstr(pc >= 0, "text-success", "text-danger") + "\">" + ifstr(pc >= 0, "▲ ", "▼ ") + format(abs(pc), "#,0.0") + " %</span> contra " + elem.crudl.__num(pv, @@(m, "$fn")) + " (" + elem.crudl.__h(pt) + ")"
-					}
-					else { dh = "Periodo anterior (" + elem.crudl.__h(pt) + "): " + elem.crudl.__num(pv, @@(m, "$fn")) }
-				}
+				ref kd = @@(kv, "&" + @@(it, "$id"))
 				h = h + "<div class=\"col-sm-6 col-lg-4\"><div class=\"card shadow-sm\"><div class=\"card-body\"><div class=\"text-muted small\">" + elem.crudl.__h(@@(it, "$title")) + "</div>"
-				h = h + "<div class=\"el-kpi-v\" data-el-kpi=\"" + elem.crudl.__h(mn) + "\">" + elem.crudl.__mval(@@(d, "&totals"), elem.crudl.__mdesc(d, mn)) + "</div><div class=\"el-kpi-d text-muted\">" + dh + "</div></div></div></div>"
+				h = h + "<div class=\"el-kpi-v\" data-el-kpi=\"" + elem.crudl.__h(@@(it, "$id")) + "\">" + elem.crudl.__h(elem.crudl.__kfmt(kd)) + "</div></div></div></div>"
 			}
 		}
 		h = h + "</div><div class=\"row g-3\">"

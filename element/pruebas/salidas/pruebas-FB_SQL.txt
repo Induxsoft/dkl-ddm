@@ -157,22 +157,22 @@ OK     order "-total" por omisión: primero el mayor (70)
 OK     order de la petición gana
 OK     order de la petición reemplaza el declarado
 OK     summary by cliente: 2 grupos
-OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"1e7cde057a014e23a285d546fb5f1865","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
+OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"7af263da69ea4916b3d2b99001c2b41d","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
 OK     grupo C2: 70
 OK     summary sin by: total general 105.99 y count(documento = 7) = 3
 OK     virtual hours/days viajan en list
 OK     hours/days con fecha fija
 OK     days(today(), fecha) = 352 (obtuvo 352)
-OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8454.635555555555555555555556)
+OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8455.939722222222222222222222)
 OK     list de renglones con summary by ruta de referencia
 OK     summary by venta.cliente: 2 grupos
-OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"1e7cde057a014e23a285d546fb5f1865","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"96344f4a90ae421db5495c179f1daeed","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
+OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"7af263da69ea4916b3d2b99001c2b41d","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"2737caa603694a0ba39b3b06b9f503a5","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
 OK     summary by campo escalar (producto.codigo): llave P1
 OK     hours() con ruta venta.fecha en list
 OK     order por omisión producto.codigo
 OK     summary by con fields acotados
 OK     summary by une sus referencias aunque fields no las pida
-== report: periodo, order/limit, niveles con subtotales, periodo por omisión, compare
+== report: periodo, order/limit, niveles con subtotales, param, of entity, @param
 OK     report por mes
 OK     por mes: suma de los meses = total = SQL (197.99)
 OK     por mes: llave aaaa-mm y etiqueta «Mes aaaa» (2026-12, Diciembre 2026)
@@ -181,12 +181,47 @@ OK     report con order -importe y limit 1
 OK     limit 1: el producto que más vende (103.00)
 OK     report de dos niveles
 OK     dos niveles: un subtotal por cliente (2) y subtotales = renglones = total
-OK     periodo por omisión aplicado (1927-01-15)
-OK     report con compare
-OK     compare: totales del periodo anterior (sin datos: 0)
-OK     report inexistente [202]
-OK     dashboard cargado: 3 elementos, kpi con compare y su nota
-OK     dashboard: corren los 3 informes del tablero (3 bien)
+OK     param range con default aplicado (1927-01-15) y el de igualdad ausente no filtra
+OK     report con un rango explícito sin datos
+OK     rango explícito: totales en 0
+OK     report con param de igualdad
+OK     param de igualdad: solo el cliente C1 (95.49)
+OK     report of entity (sin elemento)
+OK     of entity: total = SQL (197.99) y un renglón por cliente (2)
+OK     of entity: la referencia sale como objeto con las columnas de la entidad referida (C1 — Distribuidora del Sur)
+OK     report con param date usado como @corte
+OK     @corte en where: antes de las ventas no hay nada
+OK     report con param date sin valor (hoy)
+OK     param date sin valor = hoy (2026-12-20, 165.49)
+OK     report inexistente [213]
+OK     periodo inválido [218]
+OK     el elemento ya no tiene report (D107) [202]
+OK     límite de renglones [217]
+OK     report como JSON = mismo resultado que en el .ddm
+OK     report como JSON con un campo inexistente: 104 [104]
+== dashboard: plan, ejecuciones únicas, kpi, periodos
+OK     plan del tablero
+OK     plan: periodo, 9 kpi, 2 gráficas y 2 tablas
+OK     plan: 9 ejecuciones únicas (cli_prod{"fecha":{"from":"2026-03-01","to":"2026-03-31"}};cli_prod{"fecha":{"from":"2026-02-01","to":"2026-02-28"}};ventas.por_cliente{"periodo":{"from":"2026-03-01","to":"2026-03-31"}};ventas.al_corte{"corte":"2026-03-01"};ventas.dos_tiempos{"periodo":{"from":"2026-01-01","to":"2026-03-31"},"corte":"2026-03-31"};top{};por_mes{};ventas.por_cliente{"periodo":{"from":"2026-01-01","to":"2026-03-31"}};ventas.por_cliente{"periodo":{"from":"2026-02-01","to":"2026-02-28"}};)
+OK     prev(periodo) de un mes completo = mes anterior completo
+OK     start(periodo) a un param date
+OK     dos parámetros de tiempo con nombre: ytd(end(periodo)) y end(periodo)
+OK     tabla con prev(periodo) y gráfica con ytd(end(periodo))
+OK     informes sin parámetros de tiempo: su valor
+OK     kpi con [prev(periodo)]: usa dos ejecuciones
+OK     report del año
+OK     kpi total(informe.medida) = total del informe (165.49)
+OK     kpi count(informe) por título = renglones (2)
+OK     kpi avg sobre los renglones (82.745)
+OK     kpi max(top.importe) respeta el limit del informe
+OK     división entre cero: sin dato, no error
+OK     kpi comparativo sin datos en ninguno de los dos periodos: sin dato
+OK     kpi inexistente: 213
+OK     action del tablero: sin privilegio 204
+OK     informe sin action no revisa privilegios
+OK     report para la caché
+OK     report desde la caché
+OK     caché: misma llave, mismo resultado
 OK     confirm queda en la operación
 == expose y hide (perspectivas)
 OK     read de un elemento con expose
@@ -233,5 +268,5 @@ OK     elemento inexistente [201]
 OK     elemento abstracto [201]
 OK     operación inexistente [202]
 
-Pasan: 216  Fallan: 0
+Pasan: 250  Fallan: 0
 

@@ -190,36 +190,6 @@ model "ddmelem_prueba"
 		summary "renglones" = "count()" by "venta.cliente"
 		summary "por_producto" = "sum(cantidad)" by "producto.codigo"
 		order "producto.codigo"
-		// informes y tablero (ESPEC §11.6-§11.7)
-		report "por_mes" title "Importe por mes"
-		{
-			group "venta.fecha" by month title "Mes"
-			measure "importe" = "sum(importe)" title "Importe"
-			measure "ultima" = "max(venta.fecha)" title "Última"
-		}
-		report "top" title "Producto que más vende"
-		{
-			group "producto.codigo" title "Producto"
-			where "cantidad > 0 and importe >= 0"
-			measure "importe" = "sum(importe)"
-			order "-importe"
-			limit 1
-		}
-		report "cli_prod" title "Cliente y producto"
-		{
-			group "venta.cliente" title "Cliente"
-			group "producto.codigo" title "Producto"
-			filter "venta.fecha" range default "last 36500 days" title "Fecha"
-			measure "importe" = "sum(importe)"
-			measure "renglones" = "count()"
-		}
-		dashboard "tablero" title "Tablero"
-		{
-			note "Importe de los renglones de venta."
-			kpi "cli_prod" measure "importe" compare title "Importe"
-			chart "por_mes" measure "importe" type "bar"
-			table "top"
-		}
 		operation "create" none
 		operation "update" none
 		operation "delete" none
@@ -325,5 +295,75 @@ model "ddmelem_prueba"
 		}
 		operation "create" none
 		operation "delete" none
+	}
+
+	// Informes y tableros: modelos de vista al nivel del modelo (dkl-ddm 1.3, D107/D108)
+	report "por_mes" of element "PartidaVenta" title "Importe por mes"
+	{
+		group "venta.fecha" by month title "Mes"
+		measure "importe" = "sum(importe)" title "Importe"
+		measure "ultima" = "max(venta.fecha)" title "Última"
+	}
+	report "top" of element "PartidaVenta" title "Producto que más vende"
+	{
+		group "producto.codigo" title "Producto"
+		where "cantidad > 0 and importe >= 0"
+		where "ifnull(venta.sys_deleted, 0) = 0"
+		measure "importe" = "sum(importe)"
+		order "-importe"
+		limit 1
+	}
+	report "cli_prod" of element "PartidaVenta" title "Cliente y producto"
+	{
+		param "fecha" range on "venta.fecha" default "last 36500 days" title "Fecha"
+		param "cliente" on "venta.cliente.codigo" title "Cliente"
+		group "venta.cliente" title "Cliente"
+		group "producto.codigo" title "Producto"
+		measure "importe" = "sum(importe)"
+		measure "renglones" = "count()"
+	}
+	// sobre la entidad (sin elemento): columnas por su nombre, referencias por la columna
+	report "ventas.por_cliente" of entity "venta" title "Ventas por cliente (entidad)"
+	{
+		param "periodo" range on "fecha" title "Fecha"
+		group "icliente" title "Cliente"
+		measure "total" = "sum(total)" title "Total"
+		measure "ventas" = "count()"
+		order "-total"
+	}
+	// parámetro date usado en las expresiones (@corte) y en una condición
+	report "ventas.al_corte" of entity "venta" title "Ventas hasta el corte"
+	{
+		param "corte" date on "fecha" title "Corte"
+		where "datediff(@corte, fecha) >= 0"
+		measure "total" = "sum(total)"
+		measure "dias" = "max(datediff(@corte, fecha))" title "Días desde la más antigua"
+	}
+	// dos parámetros de tiempo: el tablero debe decir cuál recibe qué
+	report "ventas.dos_tiempos" of entity "venta" title "Dos tiempos"
+	{
+		param "periodo" range on "fecha"
+		param "corte" date on "fecha"
+		where "datediff(@corte, fecha) >= 0"
+		measure "total" = "sum(total)"
+	}
+
+	dashboard "tablero" title "Tablero" action "V9001"
+	{
+		period default "year"
+		note "Importe de los renglones de venta."
+		kpi "Importe" = "total(cli_prod.importe)" format money
+		kpi "Importe vs. periodo anterior" = "total(cli_prod.importe) / total(cli_prod.importe[prev(periodo)]) - 1" format percent
+		kpi "Clientes" = "count(ventas.por_cliente)"
+		kpi "Promedio por cliente" = "avg(ventas.por_cliente.total)"
+		kpi "Ventas al inicio" = "total(ventas.al_corte.total[start(periodo)])"
+		kpi "Dos tiempos" = "ventas.dos_tiempos.total[periodo: ytd(end(periodo)), corte: end(periodo)]"
+		kpi "Mejor producto" = "max(top.importe)"
+		kpi "Sin dato" = "total(cli_prod.importe) / 0"
+		kpi "ventas.por_cliente" measure "total"
+		chart "por_mes" measure "importe" type bar
+		chart "ventas.por_cliente" type "line" period "ytd(end(periodo))"
+		table "top"
+		table "ventas.por_cliente" period "prev(periodo)"
 	}
 }

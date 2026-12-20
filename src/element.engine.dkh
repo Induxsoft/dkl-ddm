@@ -1924,6 +1924,29 @@ module "Motor de elementos:"
 			nt = ""
 			if i + 1 < list.count(tk) { nt = @@(list.obj(tk, i + 1), "$t") }
 			if tt == "num" { out = out + tv }
+			if tt == "param"
+			{
+				// @parametro de un informe (D107): valor enlazado; sin valor, NULL
+				ref rpv = @@(env, "&rparams")
+				if not(elem.__has(rpv, tv)) { out = out + "NULL" }
+				else
+				{
+					n = @@(env, "#pc")
+					env<"pc">: n + 1
+					pn = "w" + str(n)
+					if field.typeof(rpv, tv) == 2
+					{
+						qp<pn>: @@(rpv, "#" + tv)
+						out = out + "@" + pn
+					}
+					else
+					{
+						qp<pn>: @@(rpv, "$" + tv)
+						if elem.__isodate(@@(rpv, "$" + tv)) { out = out + elem.q.dateparam(eng, pn) }
+						else { out = out + elem.q.strparam(eng, pn) }
+					}
+				}
+			}
 			if tt == "str"
 			{
 				n = @@(env, "#pc")
@@ -2388,75 +2411,56 @@ module "Motor de elementos:"
 		return list.obj(r, 0)
 	}
 
-	// Informe declarado (ESPEC §11.5 y §11.6): medidas agrupadas por uno o varios group (campo, referencia o periodo
-	// de una fecha), con subtotales por nivel, orden por medida y límite, sobre el filtro de la petición más sus where.
-	// Usa la autorización y los ganchos de list. params: report, filter, [range_default: 0 para no aplicar el periodo
-	// por omisión]
-	elem.__op_report::&env, &E, &params
+	// ================================================================ informes y tableros (D107, D108; ESPEC-report-dashboard)
+	elem.__ticks::
 	{
-		rn = @@(params, "$report")
-		if not(field.exist(@@(E, "&reports"), rn)) { do elem.__err(202, "El informe '" + rn + "' no existe en '" + @@(E, "$name") + "'") }
-		if not(field.exist(@@(E, "&operations"), "list")) { do elem.__err(202, "El elemento '" + @@(E, "$name") + "' no tiene list") }
-		ref R = @@(E, "&reports/" + rn)
-		ref op = @@(E, "&operations/list")
-		ref ctx = elem.__ctx(env, E, "list", params, @null)
-		do elem.__authorize(env, ctx, op)
-		do elem.__hooks(env, ctx, op, "pre")
+		n = ndatetime.now()
+		return ndatetime.diff(trun(n), 20000101, "d") * 86400 + elem.__secs(n)
+	}
+
+	// Ejecuta un informe ya resuelto. E = fuente (elemento o pseudoelemento de la entidad), R = forma canónica,
+	// eff = parámetros efectivos ({nombre: {from, to}} range, "aaaa-mm-dd" date, valor de igualdad; ausente = no filtra)
+	elem.__report_exec::&env, &E, &R, &eff
+	{
 		eng = @@(env, "$eng")
 		ref dbx = @@(env, "&db")
+		env<"rparams*">: eff
+		maxr = @@(env, "#max_rows")
+		tmax = @@(env, "#timeout")
+		t0 = elem.__ticks()
 		ref filter = list.create()
-		if elem.__has(params, "filter")
+		ref rpl = @@(R, "&params")
+		for i = 0; i < list.count(rpl)
 		{
-			ref pf = @@(params, "&filter")
-			for i = 0; i < list.count(pf)
+			ref rpa = list.obj(rpl, i)
+			pn = @@(rpa, "$name")
+			if elem.__has(eff, pn) && @@(rpa, "$kind") == "range"
 			{
-				do list.add(filter, list.obj(pf, i))
-			}
-		}
-		// rango: periodo por omisión si la petición no filtra ese campo
-		new rng {}
-		ref rfl = @@(R, "&filters")
-		for i = 0; i < list.count(rfl)
-		{
-			ref fi = list.obj(rfl, i)
-			if @@(fi, "$mode") == "range"
-			{
-				ff = @@(fi, "$field")
-				d1 = ""
-				d2 = ""
-				for j = 0; j < list.count(filter)
+				ref rv = @@(eff, "&" + pn)
+				if @@(rv, "$from") != ""
 				{
-					ref pf1 = list.obj(filter, j)
-					if @@(pf1, "$field") == ff
-					{
-						if isanyword(@@(pf1, "$op"), ">=,gte") { d1 = substring(@@(pf1, "$value") + "          ", 0, 10) }
-						if isanyword(@@(pf1, "$op"), "<=,lte") { d2 = substring(@@(pf1, "$value") + "          ", 0, 10) }
-					}
-				}
-				usado = d1 != "" || d2 != ""
-				if not(usado) && @@(fi, "$default") != "" && field.dstr(params, "range_default", "1") != "0"
-				{
-					ref pr = elem.period_range(env, @@(fi, "$default"))
-					d1 = @@(pr, "$d1")
-					d2 = @@(pr, "$d2")
 					new fa {}
-					fa<"field">: ff
+					fa<"field">: @@(rpa, "$on")
 					fa<"op">: ">="
-					fa<"value">: d1
+					fa<"value">: @@(rv, "$from")
 					do list.add(filter, fa)
+				}
+				if @@(rv, "$to") != ""
+				{
 					new fb {}
-					fb<"field">: ff
+					fb<"field">: @@(rpa, "$on")
 					fb<"op">: "<="
-					fb<"value">: d2 + " 23:59:59"
+					fb<"value">: @@(rv, "$to") + " 23:59:59"
 					do list.add(filter, fb)
 				}
-				if not(field.exist(rng, "field"))
-				{
-					rng<"field">: ff
-					rng<"from">: trim(d1)
-					rng<"to">: trim(d2)
-					rng<"default">: @@(fi, "$default")
-				}
+			}
+			if elem.__has(eff, pn) && @@(rpa, "$kind") == "eq"
+			{
+				new fe {}
+				fe<"field">: @@(rpa, "$on")
+				fe<"op">: "="
+				do elem.__cp(eff, pn, fe, "value")
+				do list.add(filter, fe)
 			}
 		}
 		ref wl = @@(R, "&where")
@@ -2715,8 +2719,18 @@ module "Motor de elementos:"
 				qs<"order*">: ox
 			}
 			if k == n && n > 0 && @@(R, "#limit") > 0 { qs<"limit">: @@(R, "#limit") }
+			// límite de renglones por ejecución (§5.2): se piden maxr + 1 para saber si se excede
+			if k == n && n > 0 && maxr > 0
+			{
+				if @@(R, "#limit") == 0 || @@(R, "#limit") > maxr { qs<"limit">: maxr + 1 }
+			}
 			qs<"columns*">: scl
 			ref srows = dbr.list(dbx, elem.q.select(eng, qs), qp)
+			if k == n && n > 0 && maxr > 0 && list.count(srows) > maxr { do elem.__err(217, "El informe '" + @@(R, "$name") + "' tiene demasiados renglones (más de " + str(maxr) + ")") }
+			if tmax > 0
+			{
+				if elem.__ticks() - t0 > tmax { do elem.__err(216, "El informe '" + @@(R, "$name") + "' tardó demasiado (más de " + str(tmax) + " s)") }
+			}
 			// renglones de salida
 			ref outl = list.create()
 			for ri = 0; ri < list.count(srows)
@@ -2753,12 +2767,18 @@ module "Motor de elementos:"
 						{
 							new ko {}
 							lab = ""
+							nlab = 0
 							for i = 0; i < list.count(kn)
 							{
 								do elem.__cp(sr, "g" + str(g) + "_" + str(i), ko, list.str(kn, i))
 								tv = ""
 								if not(isnull(@@(sr, "&g" + str(g) + "_" + str(i)))) { tv = @@(sr, "$g" + str(g) + "_" + str(i)) }
-								if i < 2 && tv != "" { lab = lab + ifstr(lab != "", " — ", "") + tv }
+								// etiqueta: los dos primeros campos que no son sys_ (en of entity la referencia trae sys_pk y sys_guid)
+								if nlab < 2 && tv != "" && not(elem.__starts(list.str(kn, i), "sys_"))
+								{
+									lab = lab + ifstr(lab != "", " — ", "") + tv
+									nlab = nlab + 1
+								}
 							}
 							kh<"v*">: ko
 							do list.addstr(labels, lab)
@@ -2886,10 +2906,8 @@ module "Motor de elementos:"
 		}
 		if not(isnull(totrow)) { cnt = @@(totrow, "#count") }
 		new out {}
-		out<"report">: rn
+		out<"report">: @@(R, "$name")
 		out<"title">: @@(R, "$title")
-		out<"by">: @@(R, "$by")
-		out<"bytitle">: @@(R, "$bytitle")
 		ref glo = list.create()
 		for g = 0; g < n
 		{
@@ -2906,49 +2924,926 @@ module "Motor de elementos:"
 		out<"rows*">: rows
 		out<"totals*">: totals
 		out<"count">: cnt
+		out<"params*">: eff
 		out<"order">: @@(R, "$order")
 		out<"limit">: @@(R, "#limit")
-		if field.exist(rng, "field") { out<"range*">: rng }
-		// compare: los totales del periodo anterior del rango (indicadores del tablero, ESPEC §11.7)
-		if field.dstr(params, "compare", "") != "" && field.exist(rng, "field")
+		out<"note">: @@(R, "$note")
+		return out
+	}
+
+	// ---------------------------------------------------------------- fechas y aritmética de periodos (§4.3)
+	// Días desde 1970-01-01 de una fecha aaaa-mm-dd (calendario gregoriano; solo años positivos)
+	elem.d.n::s
+	{
+		y = val(substring(s, 0, 4))
+		m = val(substring(s, 5, 2))
+		d = val(substring(s, 8, 2))
+		if m <= 2 { y = y - 1 }
+		era = trun(y / 400)
+		yoe = y - era * 400
+		mm = m + 9
+		if m > 2 { mm = m - 3 }
+		doy = trun((153 * mm + 2) / 5) + d - 1
+		doe = yoe * 365 + trun(yoe / 4) - trun(yoe / 100) + doy
+		return era * 146097 + doe - 719468
+	}
+
+	elem.d.s::z
+	{
+		zz = z + 719468
+		era = trun(zz / 146097)
+		doe = zz - era * 146097
+		yoe = trun((doe - trun(doe / 1460) + trun(doe / 36524) - trun(doe / 146096)) / 365)
+		y = yoe + era * 400
+		doy = doe - (365 * yoe + trun(yoe / 4) - trun(yoe / 100))
+		mp = trun((5 * doy + 2) / 153)
+		d = doy - trun((153 * mp + 2) / 5) + 1
+		m = mp + 3
+		if mp >= 10 { m = mp - 9 }
+		if m <= 2 { y = y + 1 }
+		return elem.__pad(y, 4) + "-" + elem.__pad(m, 2) + "-" + elem.__pad(d, 2)
+	}
+
+	elem.d.days::s, k
+	{
+		return elem.d.s(elem.d.n(s) + k)
+	}
+
+	elem.d.first::s
+	{
+		return substring(s, 0, 8) + "01"
+	}
+
+	elem.d.months::s, k
+	{
+		y = val(substring(s, 0, 4))
+		m = val(substring(s, 5, 2))
+		d = val(substring(s, 8, 2))
+		t = y * 12 + m - 1 + k
+		y2 = trun(t / 12)
+		m2 = t - y2 * 12 + 1
+		f = elem.__pad(y2, 4) + "-" + elem.__pad(m2, 2) + "-01"
+		dim = elem.d.n(elem.d.next_month(f)) - elem.d.n(f)
+		if d > dim { d = dim }
+		return elem.__pad(y2, 4) + "-" + elem.__pad(m2, 2) + "-" + elem.__pad(d, 2)
+	}
+
+	elem.d.next_month::f
+	{
+		y = val(substring(f, 0, 4))
+		m = val(substring(f, 5, 2)) + 1
+		if m > 12
 		{
-			if @@(rng, "$from") != "" && @@(rng, "$to") != ""
+			m = 1
+			y = y + 1
+		}
+		return elem.__pad(y, 4) + "-" + elem.__pad(m, 2) + "-01"
+	}
+
+	elem.d.last::s
+	{
+		return elem.d.days(elem.d.next_month(elem.d.first(s)), -1)
+	}
+
+	// Rango de meses completos (del día 1 al último día de un mes)
+	elem.d.__fullm::&r
+	{
+		return substring(@@(r, "$from"), 8, 2) == "01" && @@(r, "$to") == elem.d.last(@@(r, "$to"))
+	}
+
+	elem.d.__rng::a, b
+	{
+		new r {}
+		r<"type">: "range"
+		r<"from">: a
+		r<"to">: b
+		return r
+	}
+
+	elem.d.__date::a
+	{
+		new r {}
+		r<"type">: "date"
+		r<"d">: a
+		return r
+	}
+
+	elem.__today::&env
+	{
+		if @@(env, "$today") == ""
+		{
+			ref tr = elem.period_range(env, "today")
+			env<"today">: @@(tr, "$d1")
+		}
+		return @@(env, "$today")
+	}
+
+	// Evalúa una expresión de periodo (forma compilada por elem.k.__p) con el periodo del tablero per
+	elem.__pev::&env, &p, &per
+	{
+		t = @@(p, "$t")
+		if t == "periodo" { return elem.d.__rng(@@(per, "$from"), @@(per, "$to")) }
+		if t == "date" { return elem.d.__date(@@(p, "$v")) }
+		nm = @@(p, "$name")
+		if nm == "today" { return elem.d.__date(elem.__today(env)) }
+		ref args = @@(p, "&args")
+		ref a = elem.__pev(env, list.obj(args, 0), per)
+		if nm == "start" { return elem.d.__date(@@(a, "$from")) }
+		if nm == "end" { return elem.d.__date(@@(a, "$to")) }
+		if nm == "month" { return elem.d.__rng(elem.d.first(@@(a, "$d")), elem.d.last(@@(a, "$d"))) }
+		if nm == "year" { return elem.d.__rng(substring(@@(a, "$d"), 0, 4) + "-01-01", substring(@@(a, "$d"), 0, 4) + "-12-31") }
+		if nm == "ytd" { return elem.d.__rng(substring(@@(a, "$d"), 0, 4) + "-01-01", @@(a, "$d")) }
+		if nm == "range"
+		{
+			ref b = elem.__pev(env, list.obj(args, 1), per)
+			if elem.d.n(@@(b, "$d")) < elem.d.n(@@(a, "$d")) { do elem.__err(218, "range(a, b): la fecha final es anterior a la inicial") }
+			return elem.d.__rng(@@(a, "$d"), @@(b, "$d"))
+		}
+		if nm == "prev"
+		{
+			fr = @@(a, "$from")
+			pto = @@(a, "$to")
+			if elem.d.__fullm(a)
 			{
-				ref cpv = elem.period_prev(env, @@(rng, "$from"), @@(rng, "$to"))
-				new cpp {}
-				cpp<"report">: rn
-				cpp<"range_default">: "0"
-				ref pfl = list.create()
-				if elem.__has(params, "filter")
-				{
-					ref of = @@(params, "&filter")
-					for i = 0; i < list.count(of)
-					{
-						if @@(list.obj(of, i), "$field") != @@(rng, "$field") { do list.add(pfl, list.obj(of, i)) }
-					}
-				}
-				new cpa {}
-				cpa<"field">: @@(rng, "$field")
-				cpa<"op">: ">="
-				cpa<"value">: @@(cpv, "$d1")
-				do list.add(pfl, cpa)
-				new cpb {}
-				cpb<"field">: @@(rng, "$field")
-				cpb<"op">: "<="
-				cpb<"value">: @@(cpv, "$d2") + " 23:59:59"
-				do list.add(pfl, cpb)
-				cpp<"filter*">: pfl
-				ref prv = elem.__op_report(env, E, cpp)
-				new cpo {}
-				cpo<"from">: @@(cpv, "$d1")
-				cpo<"to">: @@(cpv, "$d2")
-				cpo<"totals*">: @@(prv, "&totals")
-				out<"previous*">: cpo
+				k = val(substring(pto, 0, 4)) * 12 + val(substring(pto, 5, 2)) - val(substring(fr, 0, 4)) * 12 - val(substring(fr, 5, 2)) + 1
+				return elem.d.__rng(elem.d.months(fr, 0 - k), elem.d.last(elem.d.months(elem.d.first(pto), 0 - k)))
+			}
+			dur = elem.d.n(pto) - elem.d.n(fr) + 1
+			return elem.d.__rng(elem.d.days(fr, 0 - dur), elem.d.days(fr, -1))
+		}
+		if nm == "shift"
+		{
+			k = @@(p, "#n")
+			un = @@(p, "$unit")
+			if un == "year" { k = k * 12 }
+			if @@(a, "$type") == "date"
+			{
+				if un == "day" { return elem.d.__date(elem.d.days(@@(a, "$d"), k)) }
+				return elem.d.__date(elem.d.months(@@(a, "$d"), k))
+			}
+			fr = @@(a, "$from")
+			pto = @@(a, "$to")
+			if un == "day" { return elem.d.__rng(elem.d.days(fr, k), elem.d.days(pto, k)) }
+			if elem.d.__fullm(a) { return elem.d.__rng(elem.d.months(fr, k), elem.d.last(elem.d.months(elem.d.first(pto), k))) }
+			return elem.d.__rng(elem.d.months(fr, k), elem.d.months(pto, k))
+		}
+		do elem.__err(218, "Función de periodo desconocida: " + nm)
+		return @null
+	}
+
+	// ---------------------------------------------------------------- parámetros, caché y límites (§3.2, §5.2)
+	elem.__isperiod::p
+	{
+		if isanyword(p, "today,week,month,year") { return @true }
+		ref pw = split(p, " ")
+		if list.count(pw) == 3
+		{
+			if list.str(pw, 0) == "last" && list.str(pw, 2) == "days" && val(list.str(pw, 1)) > 0 { return @true }
+		}
+		return @false
+	}
+
+	// Valor de un periodo que llega de fuera: {from, to}, "month"/"last 30 days"/…, o "aaaa-mm-dd,aaaa-mm-dd"
+	elem.__range_in::&env, &src, k, quien
+	{
+		new r {}
+		r<"from">: ""
+		r<"to">: ""
+		if field.typeof(src, k) == 3
+		{
+			ref o = @@(src, "&" + k)
+			if field.exist(o, "from") { r<"from">: substring(@@(o, "$from") + "          ", 0, 10) }
+			if field.exist(o, "to") { r<"to">: substring(@@(o, "$to") + "          ", 0, 10) }
+			r<"from">: trim(@@(r, "$from"))
+			r<"to">: trim(@@(r, "$to"))
+		}
+		else
+		{
+			v = tolower(trim(@@(src, "$" + k)))
+			if elem.__isperiod(v)
+			{
+				ref pr = elem.period_range(env, v)
+				r<"from">: @@(pr, "$d1")
+				r<"to">: @@(pr, "$d2")
+			}
+			else
+			{
+				ref pv = split(v, ",")
+				if list.count(pv) != 2 { do elem.__err(218, quien + ": periodo '" + v + "' (today, week, month, year, 'last N days', 'aaaa-mm-dd,aaaa-mm-dd' o {from, to})") }
+				r<"from">: trim(list.str(pv, 0))
+				r<"to">: trim(list.str(pv, 1))
 			}
 		}
-		ctx<"eventdata/output*">: out
-		do elem.__hooks(env, ctx, op, "pos")
-		return @@(ctx, "&eventdata/output")
+		if @@(r, "$from") != "" && not(elem.__isodate(@@(r, "$from"))) { do elem.__err(218, quien + ": fecha inicial '" + @@(r, "$from") + "' no es aaaa-mm-dd") }
+		if @@(r, "$to") != "" && not(elem.__isodate(@@(r, "$to"))) { do elem.__err(218, quien + ": fecha final '" + @@(r, "$to") + "' no es aaaa-mm-dd") }
+		return r
+	}
+
+	// Parámetros efectivos de un informe (§3.2): default solo si nadie pasa el parámetro; sin parámetro ni default,
+	// un range no filtra y un date vale hoy (fecha del servidor de base de datos)
+	elem.__rparams_eff::&env, &R, &params
+	{
+		new eff {}
+		ref rpl = @@(R, "&params")
+		for i = 0; i < list.count(rpl)
+		{
+			ref pa = list.obj(rpl, i)
+			pn = @@(pa, "$name")
+			pk = @@(pa, "$kind")
+			quien = "report '" + @@(R, "$name") + "' param '" + pn + "'"
+			has = elem.__has(params, pn)
+			if pk == "range"
+			{
+				if has { eff<pn + "*">: elem.__range_in(env, params, pn, quien) }
+				if not(has) && @@(pa, "$default") != ""
+				{
+					new dsrc {}
+					dsrc<"v">: @@(pa, "$default")
+					eff<pn + "*">: elem.__range_in(env, dsrc, "v", quien)
+				}
+			}
+			if pk == "date"
+			{
+				dv = ""
+				if has { dv = tolower(trim(@@(params, "$" + pn))) }
+				if dv == "" { dv = @@(pa, "$default") }
+				if dv == "" || dv == "today" { dv = elem.__today(env) }
+				dv = substring(dv + "          ", 0, 10)
+				if not(elem.__isodate(dv)) { do elem.__err(218, quien + ": fecha '" + dv + "' no es aaaa-mm-dd ni today") }
+				eff<pn>: dv
+			}
+			if pk == "eq" && has { do elem.__cp(params, pn, eff, pn) }
+		}
+		return eff
+	}
+
+	// Caché de resultados del proceso (Devkron.Ext.Threads, como cache.* de threads.dkh); sin esa biblioteca, solo
+	// por ejecución. Llave: conexión + informe + parámetros + firma del modelo
+	elem.__rc_init::
+	{
+		if isset("@elem__rc_mode") { return @elem__rc_mode }
+		@elem__rc_mode = 0
+		ref @elem__rc_mem = record.create()
+		ref lib = _import_library("Devkron.Ext.Threads.dll")
+		do _map_function(lib, "Devkron.Ext.Threads.Cache", "SetStr", "elem.__rc_setstr", "System.String, System.String, System.Decimal", "void")
+		do _map_function(lib, "Devkron.Ext.Threads.Cache", "TypeOf", "elem.__rc_type", "System.String", "#")
+		do _map_function(lib, "Devkron.Ext.Threads.Cache", "Str", "elem.__rc_str", "System.String", "$")
+		@elem__rc_mode = 1
+		return 1
+		exception
+		{
+			do pop_exception()
+			@elem__rc_mode = 0
+			return 0
+		}
+	}
+
+	elem.__rc_get::k
+	{
+		if elem.__rc_init() == 1
+		{
+			if elem.__rc_type(k) != 1 { return @null }
+			return from.json(elem.__rc_str(k))
+		}
+		if field.exist(@elem__rc_mem, k) { return from.json(@@(@elem__rc_mem, "$" + k)) }
+		return @null
+	}
+
+	elem.__rc_set::k, &o, ttl
+	{
+		if elem.__rc_init() == 1
+		{
+			do elem.__rc_setstr(k, to.json(o), ttl)
+			return 1
+		}
+		@elem__rc_mem<k>: to.json(o)
+		return 1
+	}
+
+	// Tiempo máximo en la base (MySQL, PostgreSQL y Firebird 4; SQL Server solo con la medición del motor)
+	elem.__rtimeout::&env, s
+	{
+		eng = @@(env, "$eng")
+		q = ""
+		if eng == "MY_SQL" { q = "SET SESSION MAX_EXECUTION_TIME = " + str(trun(s * 1000)) }
+		if eng == "POSTGRE_SQL" { q = "SET statement_timeout = " + str(trun(s * 1000)) }
+		if eng == "FB_SQL" { q = "SET STATEMENT TIMEOUT " + str(trun(s)) + " SECOND" }
+		if q == "" { return 0 }
+		do dbr.execute(@@(env, "&db"), q, @null)
+		return 1
+		exception
+		{
+			do pop_exception()
+			return 0
+		}
+	}
+
+	elem.__env::&cfg, &warnings
+	{
+		new env {}
+		env<"db*">: @@(cfg, "&db")
+		env<"eng">: ifstr(@@(cfg, "$engine") == "", "MY_SQL", @@(cfg, "$engine"))
+		env<"authorize">: @@(cfg, "$authorize")
+		env<"user">: @@(cfg, "$user")
+		env<"warnings*">: warnings
+		env<"pc">: 0
+		env<"now">: ""
+		env<"today">: ""
+		env<"tx_own">: @false
+		env<"collections_loaded">: @true
+		env<"max_rows">: 10000
+		env<"timeout">: 30
+		env<"cache_ttl">: 60
+		if field.exist(cfg, "report_max_rows") { env<"max_rows">: @@(cfg, "#report_max_rows") }
+		if field.exist(cfg, "report_timeout") { env<"timeout">: @@(cfg, "#report_timeout") }
+		if field.exist(cfg, "report_cache") { env<"cache_ttl">: @@(cfg, "#report_cache") }
+		return env
+	}
+
+	// Informes y tableros del modelo (compilados aparte y solo cuando se piden)
+	elem.views::&cfg
+	{
+		ref S = elem.model(cfg)
+		return elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
+	}
+
+	elem.__views_find::&V, kind, name
+	{
+		ref rs = @@(V, "&" + kind)
+		if field.exist(rs, name) { return @@(rs, "&" + name) }
+		// el enrutador web puede entregar la ruta en minúsculas
+		ref ks = list.create_from_fields(rs)
+		for i = 0; i < list.count(ks)
+		{
+			if tolower(list.str(ks, i)) == tolower(name) { return @@(rs, "&" + list.str(ks, i)) }
+		}
+		do elem.__err(213, ifstr(kind == "reports", "El informe '", "El tablero '") + name + "' no existe")
+		return @null
+	}
+
+	elem.__view_auth::&env, &S, action, kind, name
+	{
+		if action == "" { return 1 }
+		new pseudo {}
+		pseudo<"name">: name
+		new op {}
+		op<"name">: kind + " " + name
+		op<"action">: action
+		ref ctx = elem.__ctx(env, pseudo, kind, @null, @null)
+		do elem.__authorize(env, ctx, op)
+		return 1
+	}
+
+	// Ejecuta (o toma de la caché) un informe con sus parámetros efectivos
+	elem.__report_run::&env, &cfg, &S, &V, &R, &eff
+	{
+		hayto = 0
+		ttl = @@(env, "#cache_ttl")
+		ck = ""
+		if ttl > 0
+		{
+			ck = "elem.rpt:" + md5(@@(cfg, "$qname") + "|" + @@(env, "$eng") + "|" + @@(V, "$signature") + "|" + @@(R, "$name") + "|" + to.json(eff))
+			ref hit = elem.__rc_get(ck)
+			if not(isnull(hit)) { return hit }
+		}
+		ref E = elem.__report_source(S, @@(R, "$source"), @@(R, "$of"), "report '" + @@(R, "$name") + "'")
+		if @@(env, "#timeout") > 0 { hayto = elem.__rtimeout(env, @@(env, "#timeout")) }
+		ref out = elem.__report_exec(env, E, R, eff)
+		if hayto { do elem.__rtimeout(env, 0) }
+		if ttl > 0 { do elem.__rc_set(ck, out, ttl) }
+		return out
+		exception
+		{
+			m = last_error()
+			do pop_exception()
+			if hayto { do elem.__rtimeout(env, 0) }
+			lm = tolower(m)
+			if contains(lm, "maximum statement execution time") || contains(lm, "statement timeout") || contains(lm, "timeout") { do elem.__err(216, "El informe '" + @@(R, "$name") + "' tardó demasiado (más de " + str(@@(env, "#timeout")) + " s)") }
+			do rise_error(0, m)
+			return @null
+		}
+	}
+
+	elem.__envelope_err::&res, &warnings, &env
+	{
+		msg = last_error()
+		do pop_exception()
+		new er {}
+		er<"code">: elem.__errcode(msg)
+		er<"message">: elem.__errmsg(msg)
+		res<"ok">: 0
+		res<"error*">: er
+		res<"warnings*">: warnings
+		return res
+	}
+
+	// elem.report(cfg, nombre, params): {report, title, groups, measures, rows, totals, count, params} en el sobre de elem.run
+	elem.report::&cfg, name, &params
+	{
+		new res {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		ref S = elem.model(cfg)
+		env<"entities*">: @@(S, "&entities")
+		do elem.q.tables(@@(S, "&entities"))
+		ref V = elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
+		ref R = elem.__views_find(V, "reports", name)
+		do elem.__view_auth(env, S, @@(R, "$action"), "report", @@(R, "$name"))
+		ref eff = elem.__rparams_eff(env, R, params)
+		res<"ok">: 1
+		res<"data*">: elem.__report_run(env, cfg, S, V, R, eff)
+		res<"warnings*">: warnings
+		return res
+		exception
+		{
+			return elem.__envelope_err(res, warnings, env)
+		}
+	}
+
+	// Informe que llega como JSON en tiempo de ejecución (§3.6): misma estructura que en el .ddm, validado igual.
+	// def: {name, of: {element|entity}, title, action, params: [{name, kind, on, default, title}], groups: [{by,
+	// period, title}], measures: [{name, expr, title}], where: ["expr"], order, limit, note}
+	elem.report_json::&cfg, &def, &params
+	{
+		hayto = 0
+		new res {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		ref S = elem.model(cfg)
+		env<"entities*">: @@(S, "&entities")
+		do elem.q.tables(@@(S, "&entities"))
+		ref R = elem.__reportdef(S, elem.__report_node(def), "json")
+		do elem.__view_auth(env, S, @@(R, "$action"), "report", @@(R, "$name"))
+		ref eff = elem.__rparams_eff(env, R, params)
+		ref E = elem.__report_source(S, @@(R, "$source"), @@(R, "$of"), "report '" + @@(R, "$name") + "'")
+		if @@(env, "#timeout") > 0 { hayto = elem.__rtimeout(env, @@(env, "#timeout")) }
+		res<"ok">: 1
+		res<"data*">: elem.__report_exec(env, E, R, eff)
+		if hayto { do elem.__rtimeout(env, 0) }
+		res<"warnings*">: warnings
+		return res
+		exception
+		{
+			if hayto { do elem.__rtimeout(env, 0) }
+			return elem.__envelope_err(res, warnings, env)
+		}
+	}
+
+	elem.__nd::name, &attrs
+	{
+		new n {}
+		n<"name">: name
+		n<"attributes*">: attrs
+		n<"nodes*">: list.create()
+		return n
+	}
+
+	// Forma JSON de un informe → los mismos nodos que produce el .ddm
+	elem.__report_node::&def
+	{
+		new at {}
+		at<"name">: field.dstr(def, "name", "json")
+		ref of = @@(def, "&of")
+		if isnull(of) { ref of = record.create() }
+		if field.exist(of, "element")
+		{
+			at<"source">: "element"
+			at<"of">: @@(of, "$element")
+		}
+		if field.exist(of, "entity")
+		{
+			at<"source">: "entity"
+			at<"of">: @@(of, "$entity")
+		}
+		at<"title">: field.dstr(def, "title", "")
+		at<"action">: field.dstr(def, "action", "")
+		ref d = elem.__nd("report", at)
+		ref nl = @@(d, "&nodes")
+		ref src = @@(def, "&params")
+		if not(isnull(src))
+		{
+			for i = 0; i < list.count(src)
+			{
+				ref o = list.obj(src, i)
+				new a {}
+				a<"name">: field.dstr(o, "name", "")
+				a<"kind">: field.dstr(o, "kind", "eq")
+				a<"on">: field.dstr(o, "on", "")
+				a<"default">: field.dstr(o, "default", "")
+				a<"title">: field.dstr(o, "title", "")
+				do list.add(nl, elem.__nd("param", a))
+			}
+		}
+		ref src = @@(def, "&groups")
+		if not(isnull(src))
+		{
+			for i = 0; i < list.count(src)
+			{
+				ref o = list.obj(src, i)
+				new a {}
+				a<"by">: field.dstr(o, "by", "")
+				a<"period">: field.dstr(o, "period", "")
+				a<"title">: field.dstr(o, "title", "")
+				do list.add(nl, elem.__nd("group", a))
+			}
+		}
+		ref src = @@(def, "&measures")
+		if not(isnull(src))
+		{
+			for i = 0; i < list.count(src)
+			{
+				ref o = list.obj(src, i)
+				new a {}
+				a<"name">: field.dstr(o, "name", "")
+				a<"expr">: field.dstr(o, "expr", "")
+				a<"title">: field.dstr(o, "title", "")
+				do list.add(nl, elem.__nd("measure", a))
+			}
+		}
+		ref src = @@(def, "&where")
+		if not(isnull(src))
+		{
+			for i = 0; i < list.count(src)
+			{
+				new a {}
+				a<"expr">: list.str(src, i)
+				do list.add(nl, elem.__nd("where", a))
+			}
+		}
+		if field.dstr(def, "order", "") != ""
+		{
+			new a {}
+			a<"fields">: field.dstr(def, "order", "")
+			do list.add(nl, elem.__nd("order", a))
+		}
+		if field.exist(def, "limit")
+		{
+			new a {}
+			a<"n">: @@(def, "#limit")
+			do list.add(nl, elem.__nd("limit", a))
+		}
+		if field.dstr(def, "note", "") != ""
+		{
+			new a {}
+			a<"text">: field.dstr(def, "note", "")
+			do list.add(nl, elem.__nd("note", a))
+		}
+		return d
+	}
+
+	// ---------------------------------------------------------------- tableros: plan (§5.1) e indicadores (§5.3)
+	// Periodo del tablero: params.period ({from, to}, "month", "aaaa-mm-dd,aaaa-mm-dd") o su period default
+	elem.__dash_period::&env, &D, &params
+	{
+		if elem.__has(params, "period") { ref r = elem.__range_in(env, params, "period", "dashboard '" + @@(D, "$name") + "'") }
+		else
+		{
+			new dsrc {}
+			dsrc<"v">: @@(D, "$period")
+			ref r = elem.__range_in(env, dsrc, "v", "dashboard '" + @@(D, "$name") + "'")
+		}
+		if @@(r, "$from") == "" || @@(r, "$to") == "" { do elem.__err(218, "El periodo del tablero necesita fecha inicial y final") }
+		return r
+	}
+
+	// Parámetros de una ejecución: el enlace ya revisado al cargar, evaluado con el periodo del tablero
+	elem.__bind_params::&env, &R, &bind, &per
+	{
+		new p {}
+		ref rpl = @@(R, "&params")
+		for i = 0; i < list.count(rpl)
+		{
+			pn = @@(list.obj(rpl, i), "$name")
+			if field.exist(bind, pn)
+			{
+				ref v = elem.__pev(env, @@(bind, "&" + pn), per)
+				if @@(v, "$type") == "range"
+				{
+					new rr {}
+					rr<"from">: @@(v, "$from")
+					rr<"to">: @@(v, "$to")
+					p<pn + "*">: rr
+				}
+				else { p<pn>: @@(v, "$d") }
+			}
+		}
+		return p
+	}
+
+	// Registra una ejecución única (informe + parámetros) y devuelve su id
+	elem.__exec_id::&plan, &idx, rname, &p
+	{
+		k = rname + "|" + to.json(p)
+		kk = "x" + md5(k)
+		if field.exist(idx, kk) { return @@(idx, "$" + kk) }
+		ref ex = @@(plan, "&executions")
+		id = "e" + str(list.count(ex) + 1)
+		new e {}
+		e<"id">: id
+		e<"report">: rname
+		e<"params*">: p
+		do list.add(ex, e)
+		idx<kk>: id
+		return id
+	}
+
+	// Recorre la expresión de un kpi: registra sus ejecuciones y anota en cada nodo agg su id (campo "use")
+	elem.__kpi_walk::&env, &V, &node, &per, &plan, &idx, &uses
+	{
+		t = @@(node, "$t")
+		if t == "agg"
+		{
+			ref R = @@(V, "&reports/" + @@(node, "$report"))
+			ref p = elem.__bind_params(env, R, @@(node, "&bind"), per)
+			id = elem.__exec_id(plan, idx, @@(node, "$report"), p)
+			node<"use">: id
+			if not(elem.__inlist(uses, id)) { do list.addstr(uses, id) }
+			return 1
+		}
+		if t == "neg" { do elem.__kpi_walk(env, V, @@(node, "&a"), per, plan, idx, uses) }
+		if t == "bin"
+		{
+			do elem.__kpi_walk(env, V, @@(node, "&a"), per, plan, idx, uses)
+			do elem.__kpi_walk(env, V, @@(node, "&b"), per, plan, idx, uses)
+		}
+		if t == "fn"
+		{
+			ref fa = @@(node, "&args")
+			for i = 0; i < list.count(fa)
+			{
+				do elem.__kpi_walk(env, V, list.obj(fa, i), per, plan, idx, uses)
+			}
+		}
+		return 1
+	}
+
+	// Plan del tablero (§5.1): ejecuciones únicas con parámetros resueltos, indicadores, gráficas y tablas.
+	// No ejecuta informes. kasts: si no es nulo, recibe las expresiones anotadas de cada kpi (para elem.kpi)
+	elem.__dash_plan::&env, &V, &D, &params, &kasts
+	{
+		ref per = elem.__dash_period(env, D, params)
+		new plan {}
+		plan<"dashboard">: @@(D, "$name")
+		plan<"title">: @@(D, "$title")
+		plan<"note">: @@(D, "$note")
+		new pp {}
+		pp<"from">: @@(per, "$from")
+		pp<"to">: @@(per, "$to")
+		plan<"period*">: pp
+		plan<"executions*">: list.create()
+		ref idx = record.create()
+		ref ks = list.create()
+		ref kl = @@(D, "&kpis")
+		for i = 0; i < list.count(kl)
+		{
+			ref K = list.obj(kl, i)
+			ref ast = elem.__copy(@@(K, "&ast"))
+			ref uses = list.create()
+			do elem.__kpi_walk(env, V, ast, per, plan, idx, uses)
+			new k {}
+			k<"id">: @@(K, "$id")
+			k<"title">: @@(K, "$title")
+			k<"expr">: @@(K, "$expr")
+			k<"format">: @@(K, "$format")
+			k<"uses*">: uses
+			do list.add(ks, k)
+			if not(isnull(kasts)) { kasts<@@(K, "$id") + "*">: ast }
+		}
+		plan<"kpis*">: ks
+		ref cs = list.create()
+		ref cl = @@(D, "&charts")
+		for i = 0; i < list.count(cl)
+		{
+			ref C = list.obj(cl, i)
+			ref R = @@(V, "&reports/" + @@(C, "$report"))
+			new c {}
+			c<"id">: @@(C, "$id")
+			c<"title">: @@(C, "$title")
+			c<"type">: @@(C, "$type")
+			c<"report">: @@(C, "$report")
+			c<"uses">: elem.__exec_id(plan, idx, @@(C, "$report"), elem.__bind_params(env, R, @@(C, "&bind"), per))
+			if @@(C, "$measure") == "" { c<"measure*">: @null }
+			else { c<"measure">: @@(C, "$measure") }
+			do list.add(cs, c)
+		}
+		plan<"charts*">: cs
+		ref ts = list.create()
+		ref tl = @@(D, "&tables")
+		for i = 0; i < list.count(tl)
+		{
+			ref T = list.obj(tl, i)
+			ref R = @@(V, "&reports/" + @@(T, "$report"))
+			new t {}
+			t<"id">: @@(T, "$id")
+			t<"title">: @@(T, "$title")
+			t<"report">: @@(T, "$report")
+			t<"uses">: elem.__exec_id(plan, idx, @@(T, "$report"), elem.__bind_params(env, R, @@(T, "&bind"), per))
+			do list.add(ts, t)
+		}
+		plan<"tables*">: ts
+		return plan
+	}
+
+	// elem.dashboard(cfg, nombre, params): responde de inmediato con el plan (no ejecuta informes)
+	elem.dashboard::&cfg, name, &params
+	{
+		new res {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		ref S = elem.model(cfg)
+		env<"entities*">: @@(S, "&entities")
+		do elem.q.tables(@@(S, "&entities"))
+		ref V = elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
+		ref D = elem.__views_find(V, "dashboards", name)
+		do elem.__view_auth(env, S, @@(D, "$action"), "dashboard", @@(D, "$name"))
+		res<"ok">: 1
+		res<"data*">: elem.__dash_plan(env, V, D, params, @null)
+		res<"warnings*">: warnings
+		return res
+		exception
+		{
+			return elem.__envelope_err(res, warnings, env)
+		}
+	}
+
+	// Número de una ejecución para un nodo agg; @null = sin dato
+	elem.__agg_val::&node, &out
+	{
+		fn = @@(node, "$fn")
+		mn = @@(node, "$measure")
+		if fn == "total"
+		{
+			if not(field.exist(@@(out, "&totals"), mn)) { return @null }
+			ref nv = record.create()
+			nv<"v">: @@(out, "#totals/" + mn)
+			return nv
+		}
+		// renglones del último nivel (sin subtotales), con el limit del informe ya aplicado
+		ref rows = @@(out, "&rows")
+		nl = list.count(@@(out, "&groups"))
+		cnt = 0
+		acc = 0
+		for i = 0; i < list.count(rows)
+		{
+			ref r = list.obj(rows, i)
+			if @@(r, "#level") == nl && not(@@(r, "#subtotal"))
+			{
+				v = 0
+				if fn != "count" { v = @@(r, "#" + mn) }
+				if cnt == 0 { acc = v }
+				if fn == "sum" || fn == "avg" { if cnt > 0 { acc = acc + v } }
+				if fn == "min" && cnt > 0 && v < acc { acc = v }
+				if fn == "max" && cnt > 0 && v > acc { acc = v }
+				cnt = cnt + 1
+			}
+		}
+		ref nv = record.create()
+		if fn == "count"
+		{
+			if nl == 0 { cnt = @@(out, "#count") }
+			nv<"v">: cnt
+			return nv
+		}
+		if nl == 0
+		{
+			// sin group: un solo renglón, el total
+			nv<"v">: @@(out, "#totals/" + mn)
+			return nv
+		}
+		if cnt == 0 { return @null }
+		if fn == "avg" { acc = acc / cnt }
+		nv<"v">: acc
+		return nv
+	}
+
+	// Evalúa un nodo de kpi: devuelve {v} o @null («sin dato»: división entre cero o sin renglones)
+	elem.__kpi_eval::&node, &res
+	{
+		t = @@(node, "$t")
+		new r {}
+		if t == "num"
+		{
+			r<"v">: @@(node, "#v")
+			return r
+		}
+		if t == "agg" { return elem.__agg_val(node, @@(res, "&" + @@(node, "$use"))) }
+		if t == "neg"
+		{
+			ref a = elem.__kpi_eval(@@(node, "&a"), res)
+			if isnull(a) { return @null }
+			r<"v">: 0 - @@(a, "#v")
+			return r
+		}
+		if t == "bin"
+		{
+			op = @@(node, "$op")
+			ref a = elem.__kpi_eval(@@(node, "&a"), res)
+			ref b = elem.__kpi_eval(@@(node, "&b"), res)
+			if isnull(a) || isnull(b) { return @null }
+			x = @@(a, "#v")
+			y = @@(b, "#v")
+			if op == "+" { r<"v">: x + y }
+			if op == "-" { r<"v">: x - y }
+			if op == "*" { r<"v">: x * y }
+			if op == "/"
+			{
+				if y == 0 { return @null }
+				r<"v">: x / y
+			}
+			if isanyword(op, "=,==") { r<"v">: if(x == y, 1, 0) }
+			if isanyword(op, "!=,<>") { r<"v">: if(x != y, 1, 0) }
+			if op == "<" { r<"v">: if(x < y, 1, 0) }
+			if op == ">" { r<"v">: if(x > y, 1, 0) }
+			if op == "<=" { r<"v">: if(x <= y, 1, 0) }
+			if op == ">=" { r<"v">: if(x >= y, 1, 0) }
+			return r
+		}
+		if t == "fn"
+		{
+			nm = @@(node, "$name")
+			ref fa = @@(node, "&args")
+			ref a = elem.__kpi_eval(list.obj(fa, 0), res)
+			if nm == "ifnull"
+			{
+				if not(isnull(a)) { return a }
+				return elem.__kpi_eval(list.obj(fa, 1), res)
+			}
+			if nm == "if"
+			{
+				if isnull(a) { return @null }
+				if @@(a, "#v") != 0 { return elem.__kpi_eval(list.obj(fa, 1), res) }
+				return elem.__kpi_eval(list.obj(fa, 2), res)
+			}
+			if nm == "round"
+			{
+				if isnull(a) { return @null }
+				dd = 0
+				if list.count(fa) > 1
+				{
+					ref b = elem.__kpi_eval(list.obj(fa, 1), res)
+					if not(isnull(b)) { dd = @@(b, "#v") }
+				}
+				r<"v">: elem.round(@@(a, "#v"), dd)
+				return r
+			}
+		}
+		return @null
+	}
+
+	// elem.kpi(cfg, tablero, kpi, params): {id, title, value, format, executions: [{id, report, params}]}. Ejecuta (o
+	// toma de la caché) solo las ejecuciones que usa ese indicador; la expresión se evalúa solo aquí
+	elem.kpi::&cfg, dname, kid, &params
+	{
+		new res {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		ref S = elem.model(cfg)
+		env<"entities*">: @@(S, "&entities")
+		do elem.q.tables(@@(S, "&entities"))
+		ref V = elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
+		ref D = elem.__views_find(V, "dashboards", dname)
+		do elem.__view_auth(env, S, @@(D, "$action"), "dashboard", @@(D, "$name"))
+		ref kasts = record.create()
+		ref plan = elem.__dash_plan(env, V, D, params, kasts)
+		ref K = @null
+		ref kl = @@(plan, "&kpis")
+		for i = 0; i < list.count(kl)
+		{
+			if @@(list.obj(kl, i), "$id") == kid || @@(list.obj(kl, i), "$title") == kid { ref K = list.obj(kl, i) }
+		}
+		if isnull(K) { do elem.__err(213, "El indicador '" + kid + "' no existe en el tablero '" + @@(D, "$name") + "'") }
+		ref results = record.create()
+		ref exl = list.create()
+		ref uses = @@(K, "&uses")
+		ref ex = @@(plan, "&executions")
+		for i = 0; i < list.count(ex)
+		{
+			ref e = list.obj(ex, i)
+			if elem.__inlist(uses, @@(e, "$id"))
+			{
+				ref R = @@(V, "&reports/" + @@(e, "$report"))
+				do elem.__view_auth(env, S, @@(R, "$action"), "report", @@(R, "$name"))
+				ref eff = elem.__rparams_eff(env, R, @@(e, "&params"))
+				results<@@(e, "$id") + "*">: elem.__report_run(env, cfg, S, V, R, eff)
+				do list.add(exl, e)
+			}
+		}
+		ref v = elem.__kpi_eval(@@(kasts, "&" + @@(K, "$id")), results)
+		new out {}
+		out<"id">: @@(K, "$id")
+		out<"title">: @@(K, "$title")
+		if isnull(v) { out<"value*">: @null }
+		else { out<"value">: @@(v, "#v") }
+		out<"format">: @@(K, "$format")
+		out<"executions*">: exl
+		res<"ok">: 1
+		res<"data*">: out
+		res<"warnings*">: warnings
+		return res
+		exception
+		{
+			return elem.__envelope_err(res, warnings, env)
+		}
 	}
 
 	// key del renglón = la llave del último nivel (número, texto u objeto de la referencia)
@@ -3249,13 +4144,7 @@ module "Motor de elementos:"
 		do elem.q.tables(@@(S, "&entities"))
 		ref E = elem.element(S, ename)
 		if @@(E, "#abstract") { do elem.__err(201, "El elemento '" + ename + "' es abstracto") }
-		if opname == "report"
-		{
-			res<"ok">: 1
-			res<"data*">: elem.__op_report(env, E, params)
-			res<"warnings*">: warnings
-			return res
-		}
+		if opname == "report" { do elem.__err(202, "Los informes ya no cuelgan del elemento (dkl-ddm 1.3, D107): usa elem.report(cfg, nombre, params)") }
 		if not(field.exist(@@(E, "&operations"), opname)) { do elem.__err(202, "La operación '" + opname + "' no existe en '" + ename + "'") }
 		// tabla externa de solo lectura (política, sin llave o llave aún no escribible): nada que escriba
 		if @@(E, "#readonly") && not(isanyword(opname, "read,list,blank")) { do elem.__err(215, "La tabla '" + @@(E, "$entity") + "' es de solo lectura" + ifstr(@@(E, "$readonly_reason") == "", "", " (" + @@(E, "$readonly_reason") + ")")) }
@@ -3302,6 +4191,10 @@ module "Motor de elementos:"
 		if isanyword(str(c), "201,202,205") { return 404 }
 		if isanyword(str(c), "203,206,212") { return 409 }
 		if c == 204 || c == 215 { return 403 }
+		if c == 213 { return 404 }
+		if c == 216 { return 504 }
+		if c == 217 { return 422 }
+		if c == 218 { return 400 }
 		if isanyword(str(c), "207,208,210,211") { return 422 }
 		if isanyword(str(c), "209,302,303") { return 400 }
 		return 500
