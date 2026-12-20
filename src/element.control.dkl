@@ -45,7 +45,8 @@ program "element-control"
 		return "ALTER TABLE " + elem.q.ident(eng, table) + " DROP COLUMN " + elem.q.ident(eng, col)
 	}
 
-	// 1 si el usuario de la conexión puede alterar la tabla
+	// 1 si el usuario de la conexión puede alterar la tabla. En MySQL el grant de una base puede ser un patrón (`v12\_%`.*):
+	// se compara con LIKE, como lo evalúa el servidor.
 	ctl.alter::&db, eng, table, schema
 	{
 		new p {}
@@ -53,7 +54,7 @@ program "element-control"
 		p<"s">: schema
 		if eng == "MY_SQL"
 		{
-			sql = "SELECT (SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g) + (SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g AND TABLE_SCHEMA=DATABASE()) + (SELECT COUNT(*) FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g AND TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@t)"
+			sql = "SELECT (SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g) + (SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g AND DATABASE() LIKE TABLE_SCHEMA) + (SELECT COUNT(*) FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='ALTER' AND GRANTEE=@g AND TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@t)"
 			cu = dbr.str(db, "SELECT CURRENT_USER()", @null)
 			k = findstr(cu, "@")
 			p<"g">: "'" + substring(cu, 0, k) + "'@'" + substring(cu, k + 1, length(cu) - k - 1) + "'"
