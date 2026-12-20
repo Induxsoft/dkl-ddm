@@ -469,7 +469,7 @@ operation "create" replace
 | `when "campo" in (…)` | Compuerta: la operación procede solo si el valor **guardado** (`previous`) está en la lista (P17). En `create` no aplica. No se cumple: **203**. Campo inexistente: **104** |
 | `nowrite` | Corre `set`, cálculos y ganchos y devuelve el documento sin guardarlo |
 | `none` | Quita una operación heredada o estándar (pedirla: **202**) |
-| `replace` | Los ganchos de esta declaración **sustituyen** a los heredados de la misma operación (§9) |
+| `replace` | Esta declaración **sustituye** a lo heredado de la misma operación: ganchos, `set`, `require` y `check` (§9). `action`, `when` y `confirm` heredados se conservan si no se redeclaran |
 
 - Las operaciones estándar existen sin declararse; se declaran para agregar acción, compuerta o ganchos.
 - Una operación **propia sin `nowrite`** es una actualización del documento guardado: requiere identidad (§3.4.2).
@@ -656,7 +656,7 @@ operation "cancelar" action "VD14" when "estado" in (1, 2)
 - Se aplica **después de `pre` y antes de `folio` e `init`, dentro de la transacción** (después de comprobar `sys_recver` y resolver referencias), sobre `ctx.doc`, en el orden escrito. Cada `set` ve el resultado de los anteriores.
 - Puede asignar campos protegidos (es el modelo, no el cliente).
 - Con `when` permite cambios de estado sin ganchos: la compuerta revisa el estado guardado y `set` pone el nuevo.
-- Herencia: los `set` de una operación se suman como los ganchos (ancestro primero). (prototipo: `replace` hoy solo sustituye los ganchos; los `set`, `require` y `check` heredados se conservan.)
+- Herencia: los `set` de una operación se suman como los ganchos (ancestro primero). Con `replace`, los `set`, `require` y `check` heredados de esa operación se descartan junto con los ganchos (`element.loader.dkh`, desde 1.0.x).
 
 ### 4.4 Mini lenguaje
 
@@ -890,7 +890,7 @@ Provisional:
 | `ext` | Después de confirmar | Fuera | Avisar, enviar, llamar servicios | El documento queda guardado; éxito con advertencia **401** (P1) |
 
 - Puede haber varias líneas del mismo gancho; corren en el orden escrito.
-- **Herencia**: primero los del ancestro (en el orden de la lista de ancestros, recursivamente), luego los del descendiente. Con `replace`, los ganchos de esa operación declarados en el descendiente sustituyen **todos** los heredados de la misma operación (todas las fases).
+- **Herencia**: primero los del ancestro (en el orden de la lista de ancestros, recursivamente), luego los del descendiente. Con `replace`, los ganchos de esa operación declarados en el descendiente sustituyen **todos** los heredados de la misma operación (todas las fases), y también sus `set`, `require` y `check`.
 - En `read`, `list` y `blank` solo se admiten `pre` y `pos` (P4); `init` o `ext` ahí es error de carga **115**. `delete` admite las cuatro fases.
 - «Falla» = la función devuelve `0`/`@false` (**211**), lanza un error (**211**, con el mensaje original dentro del mensaje) o no existe (**214**). Un error lanzado con el formato del motor (`elem.__err(código, mensaje)`) conserva su código (provisional, §8.3).
 
@@ -1013,7 +1013,7 @@ ventas.validar_credito::&ctx
 | `expose` | El del descendiente sustituye al del ancestro. Nombrar algo que un ancestro ocultó con `hide`: **113** (§3.17) |
 | Claves (`key`) | Se unen, ancestros primero, sin repetir (provisional) |
 | Alias, referencias, partes, colecciones, entradas, `fixed`, `compute`, `virtual` | Se identifican por nombre expuesto; el descendiente completa o redefine |
-| `set`, `require` y `check` de una misma operación | Se suman: ancestro primero (prototipo: `replace` no los sustituye, solo a los ganchos) |
+| `set`, `require` y `check` de una misma operación | Se suman: ancestro primero; `replace` los sustituye (como a los ganchos) |
 | `folio` | Se identifica por nombre del campo; el descendiente redefine |
 | `delete` | Gana el más cercano |
 | Operación: `action`, `when`, modo | Se identifican por nombre de operación; lo que el descendiente declara reemplaza |
@@ -1580,13 +1580,13 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 142 | — | Advertencia del validador: la tabla externa raíz del elemento es de solo lectura (y por qué) |
 | 143 | — | Advertencia del validador: campos de control ausentes en la tabla externa y qué función se apaga |
 
-Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 112–114, 116, 118–119, 123–129 y 213 quedan reservados. 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
+Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 118–119, 125–129 y 213 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
 
 ### 15.2 Errores del cargador
 
 El cargador (`elem.load`/`elem.compile`) valida al cargar y **se detiene en el primer error** (lo lanza como `[ddm-element <código>] mensaje`). La carga ocurre en la primera `elem.run` (o `elem.model`) de la configuración, así que `elem.run` responde ese error en su sobre (`ok: 0`, HTTP 500 en el endpoint). El mensaje cita el elemento o el nombre afectado, sin línea; la línea la da el validador.
 
-### 15.3 Validador (`src/validar.dkl`)
+### 15.3 Validador (`src/element.validar.dkl`)
 
 Pieza de primera clase, determinista, para usar **antes de instalar** (Vika, App Builder, el entorno):
 
