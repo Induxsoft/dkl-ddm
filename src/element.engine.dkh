@@ -3809,7 +3809,7 @@ module "Motor de elementos:"
 		ref kl = @@(plan, "&kpis")
 		for i = 0; i < list.count(kl)
 		{
-			if @@(list.obj(kl, i), "$id") == kid || @@(list.obj(kl, i), "$title") == kid { ref K = list.obj(kl, i) }
+			if tolower(@@(list.obj(kl, i), "$id")) == tolower(kid) || tolower(@@(list.obj(kl, i), "$title")) == tolower(kid) { ref K = list.obj(kl, i) }
 		}
 		if isnull(K) { do elem.__err(213, "El indicador '" + kid + "' no existe en el tablero '" + @@(D, "$name") + "'") }
 		ref results = record.create()

@@ -135,6 +135,8 @@ program "pruebas-api"
 	do verifica(ok, "GET _dashboard/tablero: plan con el periodo pedido")
 	ref r = pide(cfg, "GET", "_dashboard", "tablero", "k1", '{"period":"2000-01-01,2099-12-31"}', "")
 	do verifica(@@(r, "#status") == 200 && @@(r, "$body/data/id") == "k1" && @@(r, "#body/data/value") > 0, "GET _dashboard/tablero/k1: valor del indicador")
+	ref r = pide(cfg, "GET", "_dashboard", "tablero", "importe vs. periodo anterior", '{"period":"2000-01-01,2099-12-31"}', "")
+	do verifica(@@(r, "#status") == 200 && @@(r, "$body/data/id") == "k2", "indicador por título en minúsculas (como lo entrega el enrutador)")
 	ref r = pide(cfg, "GET", "_dashboard", "tablero", "k99", "{}", "")
 	do verifica(@@(r, "#status") == 404, "indicador inexistente: 404")
 	ref r = pide(cfg, "GET", "_report", "top", "", '{"formato":"xml"}', "")
