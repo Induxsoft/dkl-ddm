@@ -916,13 +916,13 @@ module "Enlace CRUD-L de elementos:"
 		for i = 0; i < list.count(items)
 		{
 			ref it = list.obj(items, i)
-			kd = @@(it, "$kind")
-			if kd != "kpi"
+			pkind = @@(it, "$kind")
+			if pkind != "kpi"
 			{
 				ref d = @@(res, "&" + @@(it, "$report"))
 				h = h + "<div class=\"col-lg-6\"><div class=\"card shadow-sm\"><h5 class=\"card-header bg-white h6\">" + elem.crudl.__h(@@(it, "$title")) + "</h5><div class=\"card-body\">"
-				if kd == "table" { h = h + elem.crudl.__tabla(d, "el-inf mb-0") }
-				if kd == "chart"
+				if pkind == "table" { h = h + elem.crudl.__tabla(d, "el-inf mb-0") }
+				if pkind == "chart"
 				{
 					// datos de la gráfica en un atributo (no en un <script>): etiquetas y una serie por medida
 					new cd {}

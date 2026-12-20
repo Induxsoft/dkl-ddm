@@ -3188,6 +3188,8 @@ module "Motor de elementos:"
 		do _map_function(lib, "Devkron.Ext.Threads.Cache", "SetStr", "elem.__rc_setstr", "System.String, System.String, System.Decimal", "void")
 		do _map_function(lib, "Devkron.Ext.Threads.Cache", "TypeOf", "elem.__rc_type", "System.String", "#")
 		do _map_function(lib, "Devkron.Ext.Threads.Cache", "Str", "elem.__rc_str", "System.String", "$")
+		// la biblioteca puede «cargarse» y fallar al primer uso (ruta relativa bajo FastCGI): se prueba aquí
+		prueba = elem.__rc_type("elem.__rc_prueba")
 		@elem__rc_mode = 1
 		return 1
 		exception
