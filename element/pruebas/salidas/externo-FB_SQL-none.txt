@@ -19,7 +19,7 @@ OK     bitácora sin llave primaria [215]
 OK     alta de cliente (autonumérico)
 OK     id_cliente nuevo = 11
 OK     fecha_alta (sys_dtcreated mapeado) se llenó
-OK     fecha_mod (sys_recver mapeado) viaja en el documento: 2026-12-19T17:17:17
+OK     fecha_mod (sys_recver mapeado) viaja en el documento: 2026-12-20T14:09:50
 OK     concurrencia por fecha de modificación: versión vieja [206]
 OK     update con la fecha leída
 OK     baja lógica

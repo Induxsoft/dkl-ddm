@@ -3301,7 +3301,7 @@ module "Motor de elementos:"
 		if field.exist(@@(res, "&error"), "http") { return @@(res, "#error/http") }
 		if isanyword(str(c), "201,202,205") { return 404 }
 		if isanyword(str(c), "203,206,212") { return 409 }
-		if c == 204 { return 403 }
+		if c == 204 || c == 215 { return 403 }
 		if isanyword(str(c), "207,208,210,211") { return 422 }
 		if isanyword(str(c), "209,302,303") { return 400 }
 		return 500

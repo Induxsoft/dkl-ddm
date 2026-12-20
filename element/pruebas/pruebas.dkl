@@ -441,6 +441,8 @@ program "pruebas-element"
 	notas0 = dbr.str(db, "SELECT notas FROM venta WHERE sys_pk = " + str(id1), @null)
 	ref r = exito(cfg, "VentaResumen", "update", '{"id":' + str(id1) + '}', '{"sys_recver":' + str(@@(pd_, "#sys_recver")) + ',"notas":"desde la perspectiva","serie":"A"}', "update con una columna oculta en el cuerpo")
 	do verifica(dbr.str(db, "SELECT notas FROM venta WHERE sys_pk = " + str(id1), @null) == notas0, "la columna oculta no se escribe en update")
+	ref r = exito(cfg, "FacturaPublica", "read", '{"id":' + str(id1) + '}', "{}", "read de una perspectiva heredada con virtual y compute")
+	do verifica(not(field.exist(@@(r, "&data"), "notas")) && @@(r, "#data/articulos") == 2 && field.exist(@@(r, "&data"), "domicilio"), "hide junto a virtual heredado: notas oculto, articulos calculado")
 	ref r = exito(cfg, "Factura", "read", '{"id":' + str(id1) + '}', "{}", "la Factura completa sigue igual")
 	do verifica(@@(r, "$data/notas") == notas0 && field.exist(@@(r, "&data"), "domicilio"), "Factura sigue exponiendo notas y domicilio")
 

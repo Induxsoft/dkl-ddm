@@ -720,19 +720,19 @@ module "Cargador de elementos DDM:"
 		for i = 0; i < list.count(vdecls)
 		{
 			ref d = list.obj(vdecls, i)
-			vf = @@(d, "$__from")
+			vfrom = @@(d, "$__from")
 			ref vw = elem.__words(@@(d, "$attributes/fields"))
-			if list.count(vw) == 0 { do elem.__err(104, @@(d, "$name") + " sin campos en " + kind + " (en '" + vf + "')") }
+			if list.count(vw) == 0 { do elem.__err(104, @@(d, "$name") + " sin campos en " + kind + " (en '" + vfrom + "')") }
 			if @@(d, "$name") == "hide"
 			{
-				if not(@@(d, "#__inherited")) { vmark<vf + "|h">: 1 }
+				if not(@@(d, "#__inherited")) { vmark<vfrom + "|h">: 1 }
 				for j = 0; j < list.count(vw)
 				{
 					hn = list.str(vw, j)
 					if not(field.exist(vhid, hn))
 					{
 						new hv {}
-						hv<"from">: vf
+						hv<"from">: vfrom
 						hv<"idx">: i
 						vhid<hn + "*">: hv
 					}
@@ -740,16 +740,16 @@ module "Cargador de elementos DDM:"
 			}
 			else
 			{
-				vmark<vf + "|e">: 1
+				vmark<vfrom + "|e">: 1
 				ref vexp = record.create()
 				for j = 0; j < list.count(vw)
 				{
 					vexp<list.str(vw, j)>: 1
 				}
-				vexpfrom = vf
+				vexpfrom = vfrom
 				vexpidx = i
 			}
-			if field.exist(vmark, vf + "|h") && field.exist(vmark, vf + "|e") { do elem.__err(112, "expose y hide no pueden declararse juntos en " + kind + " de '" + vf + "': use uno de los dos") }
+			if field.exist(vmark, vfrom + "|h") && field.exist(vmark, vfrom + "|e") { do elem.__err(112, "expose y hide no pueden declararse juntos en " + kind + " de '" + vfrom + "': use uno de los dos") }
 		}
 		if not(isnull(vexp))
 		{

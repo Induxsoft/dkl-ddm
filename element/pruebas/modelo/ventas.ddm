@@ -300,6 +300,13 @@ model "ddmelem_prueba"
 		hide "activo"
 	}
 
+	// perspectiva sobre un elemento con virtual (raíz y parte) y compute: hide de lo que no usan
+	element "FacturaPublica" : "Factura"
+	{
+		hide "notas"
+		operation "create" none
+	}
+
 	element "VentaResumen" of "venta"
 	{
 		fixed "documento" = 4
