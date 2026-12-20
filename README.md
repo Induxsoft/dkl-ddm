@@ -265,7 +265,7 @@ Los archivos incluidos son:
 * `dbm.external.dkl` - Ingeniería inversa como modelo **externo** de `element` para bases ajenas: `dbgen db=<conexión> out=<archivo.ddm> external=add|none|readonly` (desde 1.1.0; ver `element/ESPEC-externo.md`)
 * `element.dkh`, `ddm-element.dkh`, `element.*.dkh`, `element.client.js`, `chart.umd.min.js`, `element.validar.dkl` - La extensión `element` (ver más abajo)
 * `element.control.dkl` - Campos de control para una base ajena: propone (y con `aplicar=1` agrega) las columnas `sys_` que falten, solo con nulos, tras verificar el permiso de `ALTER`; genera la reversa sin aplicarla (desde 1.1.0)
-* `dkl-ddm.version` - Versión de esta distribución (1.1.0) (la revisa la consola del entorno de desarrollo, DevEnv)
+* `dkl-ddm.version` - Versión de esta distribución (1.2.0) (la revisa la consola del entorno de desarrollo, DevEnv)
 * `pack.manifest` - Manifiesto para la distribución de V12 (id `dkl-ddm`, sin `installable`). `deployv12` lo guarda como `_deployed/<md5 de la fuente>/dkl-ddm.manifest` y no lo deja en la raíz
 
 ### Versiones y distribución con V12
@@ -274,6 +274,12 @@ dkl-ddm se distribuye con V12 como parte de `core` (`dkl-ddm.zip`, armado de `sr
 Cada cambio publicado sube **juntos** `version` de `src/pack.manifest` y `src/dkl-ddm.version` (mismo número, V.x.y). Si no sube, el empaquetador no lo publica y las raíces existentes no lo reciben. Después de copiarlo hay que reiniciar los FastCGI de la raíz, que guardan en caché lo incluido.
 
 Los paquetes no deben llevar copias de estos archivos (ni `_elem/`): declaran `dkl-ddm` en `requires` con la versión mínima que necesitan.
+
+| Versión | Qué trae |
+|---|---|
+| 1.2.0 | `element`: `expose` y `hide` para declarar perspectivas de una misma tabla (por ejemplo, una API) sin exponer columnas internas ([ESPEC §3.17](element/ESPEC.md)); errores 112 y 113. Aditiva: `install-model` y `dbgen` no cambian. |
+| 1.1.0 | `element` sobre bases ajenas (`external`, `control`, `readonly`, `map`, `link`), `dbgen external=` y `element.control.dkl` ([ESPEC-externo.md](element/ESPEC-externo.md)). |
+| 1.0.1 | `pack.manifest`: se distribuye con el núcleo de V12. |
 
 ## Motores de base de datos
 

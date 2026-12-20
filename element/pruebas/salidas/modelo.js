@@ -288,3 +288,103 @@ export class Producto {
     return this;
   }
 }
+
+export class ClienteApi {
+  static schema = {"entity":"cliente","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0},"nombre":{"type":"string","size":100,"required":1,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{},"name":"ClienteApi","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(ClienteApi.schema), _copy(data || {}));
+  }
+  static blank() { return new ClienteApi(); }
+  static from(json) { return new ClienteApi(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return ClienteApi.schema.protected.slice(); }
+  get protectedFields() { return ClienteApi.protectedFields; }
+  toJSON() { return _plain(this, ClienteApi.schema); }
+  canDo(op) {
+    const o = ClienteApi.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, ClienteApi.calc);
+    _virtuals(this, ClienteApi.calc);
+    return this;
+  }
+}
+
+export class ClienteSinLimite {
+  static schema = {"entity":"cliente","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0},"nombre":{"type":"string","size":100,"required":1,"protected":0},"activo":{"type":"bool","required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"zona":{"entity":"zona","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"clave":{"type":"string","size":10,"required":1,"protected":0},"nombre":{"type":"string","size":60,"required":0,"protected":0}},"protected":["sys_pk","sys_guid"],"keys":[["clave"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{},"name":"ClienteSinLimite","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(ClienteSinLimite.schema), _copy(data || {}));
+  }
+  static blank() { return new ClienteSinLimite(); }
+  static from(json) { return new ClienteSinLimite(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return ClienteSinLimite.schema.protected.slice(); }
+  get protectedFields() { return ClienteSinLimite.protectedFields; }
+  toJSON() { return _plain(this, ClienteSinLimite.schema); }
+  canDo(op) {
+    const o = ClienteSinLimite.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, ClienteSinLimite.calc);
+    _virtuals(this, ClienteSinLimite.calc);
+    return this;
+  }
+}
+
+export class ClienteBreve {
+  static schema = {"entity":"cliente","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0},"nombre":{"type":"string","size":100,"required":1,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"zona":{"entity":"zona","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"clave":{"type":"string","size":10,"required":1,"protected":0},"nombre":{"type":"string","size":60,"required":0,"protected":0}},"protected":["sys_pk","sys_guid"],"keys":[["clave"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{},"name":"ClienteBreve","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(ClienteBreve.schema), _copy(data || {}));
+  }
+  static blank() { return new ClienteBreve(); }
+  static from(json) { return new ClienteBreve(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return ClienteBreve.schema.protected.slice(); }
+  get protectedFields() { return ClienteBreve.protectedFields; }
+  toJSON() { return _plain(this, ClienteBreve.schema); }
+  canDo(op) {
+    const o = ClienteBreve.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, ClienteBreve.calc);
+    _virtuals(this, ClienteBreve.calc);
+    return this;
+  }
+}
+
+export class VentaResumen {
+  static schema = {"entity":"venta","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"serie":{"type":"string","size":10,"required":0,"protected":0},"folio":{"type":"int","required":0,"protected":0},"fecha":{"type":"datetime","required":0,"protected":0},"documento":{"type":"int","required":0,"protected":1},"total":{"type":"decimal","scale":2,"required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver","documento"],"keys":[["sys_guid"]],"fixed":{"documento":4},"virtuals":{},"computes":{},"refs":{"cliente":{"entity":"cliente","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0}},"protected":["sys_pk","sys_guid"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{"partidas":{"entity":"dventa","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"cantidad":{"type":"decimal","scale":4,"required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"producto":{"entity":"producto","fields":{"sys_pk":{"type":"int","required":1,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0}},"protected":["sys_pk","sys_guid"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{}}},"name":"VentaResumen","operations":{"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {'partidas': {computes: [], virtuals: [], collections: {}}}};
+  constructor(data) {
+    Object.assign(this, _blank(VentaResumen.schema), _copy(data || {}));
+  }
+  static blank() { return new VentaResumen(); }
+  static from(json) { return new VentaResumen(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return VentaResumen.schema.protected.slice(); }
+  get protectedFields() { return VentaResumen.protectedFields; }
+  toJSON() { return _plain(this, VentaResumen.schema); }
+  canDo(op) {
+    const o = VentaResumen.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, VentaResumen.calc);
+    _virtuals(this, VentaResumen.calc);
+    return this;
+  }
+}

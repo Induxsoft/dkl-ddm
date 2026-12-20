@@ -536,6 +536,94 @@ module "Cargador de elementos DDM:"
 		return 1
 	}
 
+	// Perspectiva (expose/hide, ESPEC §3.17): columnas que siempre viajan (identidad y control).
+	// Propias: sys_pk, sys_guid y sys_recver. Externas: además la llave y toda columna mapeada con map.
+	elem.__always::&t
+	{
+		ref a = record.create()
+		ref w = elem.__words(@ELEM_SYS_VISIBLE)
+		for i = 0; i < list.count(w)
+		{
+			a<list.str(w, i)>: 1
+		}
+		if not(@@(t, "#external")) { return a }
+		pk = elem.__pkcol(t)
+		if pk != "" { a<pk>: 1 }
+		ref maps = @@(t, "&maps")
+		if isnull(maps) { return a }
+		ref mk = list.create_from_fields(maps)
+		for i = 0; i < list.count(mk)
+		{
+			ref m = @@(maps, "&" + list.str(mk, i))
+			if @@(m, "$column") != "" { a<@@(m, "$column")>: 1 }
+			ref mc = @@(m, "&columns")
+			if not(isnull(mc))
+			{
+				for j = 0; j < list.count(mc)
+				{
+					a<list.str(mc, j)>: 1
+				}
+			}
+		}
+		return a
+	}
+
+	// hide heredados de un bloque (part/collection) que un descendiente vuelve a declarar: "campo|elemento,…"
+	elem.__inhhides::&decl
+	{
+		s = @@(decl, "$__inh_hide")
+		ref nodes = @@(decl, "&nodes")
+		if isnull(nodes) { return s }
+		for i = 0; i < list.count(nodes)
+		{
+			ref o = list.obj(nodes, i)
+			if @@(o, "$name") == "hide"
+			{
+				ref hw = elem.__words(@@(o, "$attributes/fields"))
+				for j = 0; j < list.count(hw)
+				{
+					if s != "" { s = s + "," }
+					s = s + list.str(hw, j) + "|" + ifstr(@@(o, "$__from") == "", @@(decl, "$__from"), @@(o, "$__from"))
+				}
+			}
+		}
+		return s
+	}
+
+	// Nodos de un bloque con los hide heredados al principio (como si los hubiera declarado el ancestro)
+	elem.__blocknodes::&decl
+	{
+		ref sub = @@(decl, "&nodes")
+		ih = @@(decl, "$__inh_hide")
+		if ih == ""
+		{
+			if isnull(sub) { return list.create() }
+			return sub
+		}
+		ref out = list.create()
+		ref hw = elem.__words(ih)
+		for i = 0; i < list.count(hw)
+		{
+			ref pp = split(list.str(hw, i), "|")
+			new h {}
+			h<"name">: "hide"
+			h<"__from">: list.str(pp, 1)
+			h<"__inherited">: 1
+			new ha {}
+			ha<"fields">: list.str(pp, 0)
+			h<"attributes*">: ha
+			do list.add(out, h)
+		}
+		if not(isnull(sub))
+		{
+			for i = 0; i < list.count(sub)
+			{
+				do list.add(out, list.obj(sub, i))
+			}
+		}
+		return out
+	}
+
 	// only: registro de columnas permitidas (nulo = todas); exclude: columna que no viaja (enlace)
 	elem.__struct::&S, entity, &decls, exclude, &only, kind, from
 	{
@@ -551,6 +639,7 @@ module "Cargador de elementos DDM:"
 		ref xdecl = list.create()
 		ref pdecls = list.create()
 		ref ddecls = list.create()
+		ref vdecls = list.create()
 
 		for i = 0; i < list.count(decls)
 		{
@@ -565,6 +654,9 @@ module "Cargador de elementos DDM:"
 				if dn == "part"
 				{
 					if @@(cols, "$" + col + "/reference") == "" { do elem.__err(105, "La parte '" + col + "' de '" + entity + "' no es una referencia") }
+					ih = ""
+					if field.exist(pdecl, col) { ih = elem.__inhhides(@@(pdecl, "&" + col)) }
+					d<"__inh_hide">: ih
 					pdecl<col + "*">: d
 					do field.remove(mdecl, col)
 				}
@@ -576,7 +668,11 @@ module "Cargador de elementos DDM:"
 			}
 			if dn == "collection"
 			{
-				cdecl<@@(d, "$attributes/name") + "*">: d
+				cnm = @@(d, "$attributes/name")
+				ih = ""
+				if field.exist(cdecl, cnm) { ih = elem.__inhhides(@@(cdecl, "&" + cnm)) }
+				d<"__inh_hide">: ih
+				cdecl<cnm + "*">: d
 			}
 			if dn == "compute" || dn == "virtual"
 			{
@@ -590,11 +686,15 @@ module "Cargador de elementos DDM:"
 			{
 				do list.add(ddecls, d)
 			}
+			if dn == "expose" || dn == "hide"
+			{
+				do list.add(vdecls, d)
+			}
 			if elem.__starts(kind, "referencia") && not(isanyword(dn, "member,key"))
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida dentro de " + kind + " (solo miembros y key; en '" + dfrom + "')")
 			}
-			if kind != "elemento" && not(isanyword(dn, "member,part,collection,key,compute,virtual,protected,default"))
+			if kind != "elemento" && not(isanyword(dn, "member,part,collection,key,compute,virtual,protected,default,expose,hide"))
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida dentro de " + kind + " (en '" + dfrom + "')")
 			}
@@ -609,6 +709,63 @@ module "Cargador de elementos DDM:"
 				}
 			}
 		}
+
+		// perspectiva (ESPEC §3.17): hide se une; el último expose sustituye; ambos en un mismo bloque: 112;
+		// expose de un descendiente que nombra algo que un ancestro ocultó: 113
+		ref vhid = record.create()
+		ref vexp = @null
+		vexpfrom = ""
+		vexpidx = -1
+		ref vmark = record.create()
+		for i = 0; i < list.count(vdecls)
+		{
+			ref d = list.obj(vdecls, i)
+			vf = @@(d, "$__from")
+			ref vw = elem.__words(@@(d, "$attributes/fields"))
+			if list.count(vw) == 0 { do elem.__err(104, @@(d, "$name") + " sin campos en " + kind + " (en '" + vf + "')") }
+			if @@(d, "$name") == "hide"
+			{
+				if not(@@(d, "#__inherited")) { vmark<vf + "|h">: 1 }
+				for j = 0; j < list.count(vw)
+				{
+					hn = list.str(vw, j)
+					if not(field.exist(vhid, hn))
+					{
+						new hv {}
+						hv<"from">: vf
+						hv<"idx">: i
+						vhid<hn + "*">: hv
+					}
+				}
+			}
+			else
+			{
+				vmark<vf + "|e">: 1
+				ref vexp = record.create()
+				for j = 0; j < list.count(vw)
+				{
+					vexp<list.str(vw, j)>: 1
+				}
+				vexpfrom = vf
+				vexpidx = i
+			}
+			if field.exist(vmark, vf + "|h") && field.exist(vmark, vf + "|e") { do elem.__err(112, "expose y hide no pueden declararse juntos en " + kind + " de '" + vf + "': use uno de los dos") }
+		}
+		if not(isnull(vexp))
+		{
+			ref vek = list.create_from_fields(vexp)
+			for i = 0; i < list.count(vek)
+			{
+				en = list.str(vek, i)
+				if field.exist(vhid, en)
+				{
+					if @@(vhid, "#" + en + "/idx") < vexpidx { do elem.__err(113, "expose '" + en + "' en " + kind + " de '" + vexpfrom + "': el ancestro '" + @@(vhid, "$" + en + "/from") + "' lo ocultó con hide y un descendiente no puede volver a mostrarlo") }
+				}
+			}
+		}
+		ref valways = elem.__always(t)
+		ref vseen = record.create()
+		ref vhidden = record.create()
 
 		new st {}
 		ref fields = record.create()
@@ -643,27 +800,45 @@ module "Cargador de elementos DDM:"
 					if @@(pd, "$attributes/alias") != "" { exposed = @@(pd, "$attributes/alias") }
 					dfrom = @@(pd, "$__from")
 				}
-				if field.exist(seen, exposed) { do elem.__err(107, "El nombre expuesto '" + exposed + "' se repite en '" + entity + "' (" + kind + " en '" + from + "')") }
-				seen<exposed>: 1
-				if field.exist(pdecl, col)
+				// perspectiva: una columna oculta no entra en la forma (no se lee, no se escribe, no se filtra)
+				voculto = @false
+				if not(isnull(vexp))
 				{
-					parts<exposed + "*">: elem.__part(S, c, @@(pdecl, "&" + col), exposed, dfrom)
+					if not(field.exist(vexp, exposed)) { voculto = @true }
+					if field.exist(vexp, exposed) { vseen<exposed>: 1 }
 				}
-				else
+				if field.exist(vhid, exposed)
 				{
-					if @@(c, "$reference") != "" && not(@@(c, "#enumref"))
+					vseen<exposed>: 1
+					if field.exist(valways, col) { do elem.__err(112, "hide '" + exposed + "' en " + kind + " de '" + @@(vhid, "$" + exposed + "/from") + "': las columnas de identidad y control (sys_pk, sys_guid, sys_recver y las mapeadas con map) no se pueden ocultar") }
+					voculto = @true
+				}
+				if field.exist(valways, col) { voculto = @false }
+				if voculto { vhidden<exposed>: 1 }
+				if not(voculto)
+				{
+					if field.exist(seen, exposed) { do elem.__err(107, "El nombre expuesto '" + exposed + "' se repite en '" + entity + "' (" + kind + " en '" + from + "')") }
+					seen<exposed>: 1
+					if field.exist(pdecl, col)
 					{
-						ref rdecl = @null
-						if field.exist(mdecl, col) { ref rdecl = @@(mdecl, "&" + col) }
-						refs<exposed + "*">: elem.__ref(S, c, rdecl, exposed, dfrom)
+						parts<exposed + "*">: elem.__part(S, c, @@(pdecl, "&" + col), exposed, dfrom)
 					}
 					else
 					{
-						if field.exist(mdecl, col)
+						if @@(c, "$reference") != "" && not(@@(c, "#enumref"))
 						{
-							if @@(mdecl, "$" + col + "/attributes/fields") != "" && @@(c, "$reference") == "" { do elem.__err(105, "La columna '" + col + "' de '" + entity + "' no es una referencia y declara campos") }
+							ref rdecl = @null
+							if field.exist(mdecl, col) { ref rdecl = @@(mdecl, "&" + col) }
+							refs<exposed + "*">: elem.__ref(S, c, rdecl, exposed, dfrom)
 						}
-						fields<exposed + "*">: elem.__field(c, exposed, dfrom)
+						else
+						{
+							if field.exist(mdecl, col)
+							{
+								if @@(mdecl, "$" + col + "/attributes/fields") != "" && @@(c, "$reference") == "" { do elem.__err(105, "La columna '" + col + "' de '" + entity + "' no es una referencia y declara campos") }
+							}
+							fields<exposed + "*">: elem.__field(c, exposed, dfrom)
+						}
 					}
 				}
 			}
@@ -677,6 +852,25 @@ module "Cargador de elementos DDM:"
 			if field.exist(seen, cname) { do elem.__err(107, "El nombre expuesto '" + cname + "' se repite en '" + entity + "'") }
 			seen<cname>: 1
 			colls<cname + "*">: elem.__collection(S, entity, cd, ifstr(@@(cd, "$__from") == "", from, @@(cd, "$__from")))
+		}
+		// expose/hide con un nombre que no es campo, referencia ni parte de este nivel: 104
+		ref vchk = list.create()
+		if not(isnull(vexp)) { ref vchk = list.create_from_fields(vexp) }
+		ref vhk = list.create_from_fields(vhid)
+		for i = 0; i < list.count(vhk)
+		{
+			do list.addstr(vchk, list.str(vhk, i))
+		}
+		for i = 0; i < list.count(vchk)
+		{
+			vn = list.str(vchk, i)
+			if not(field.exist(vseen, vn))
+			{
+				vcual = "expose"
+				if field.exist(vhid, vn) { vcual = "hide" }
+				if field.exist(colls, vn) { do elem.__err(104, vcual + " '" + vn + "' es una colección: expose y hide solo aplican a columnas (campos, referencias y partes) de " + kind) }
+				do elem.__err(104, vcual + " '" + vn + "' no es un campo, referencia ni parte de " + kind + " sobre '" + entity + "' (use el nombre expuesto)")
+			}
 		}
 
 		// claves: por omisión sys_guid si la entidad lo tiene
@@ -705,6 +899,7 @@ module "Cargador de elementos DDM:"
 		}
 		st<"keys*">: keys
 		st<"fields*">: fields
+		if list.count(list.create_from_fields(vhidden)) > 0 { st<"hidden*">: vhidden }
 		st<"refs*">: refs
 		st<"parts*">: parts
 		st<"collections*">: colls
@@ -729,6 +924,7 @@ module "Cargador de elementos DDM:"
 					ref pr = @@(refs, "&" + pn)
 					pr<"protected">: @true
 				}
+				if field.exist(vhidden, pn) { hay = @true }
 				if not(hay) && kind != "elemento" { do elem.__err(104, "protected '" + pn + "' no es un campo de " + kind + " (en '" + from + "')") }
 			}
 		}
@@ -803,6 +999,7 @@ module "Cargador de elementos DDM:"
 			if @@(d, "$name") == "compute"
 			{
 				xn = @@(d, "$attributes/name")
+				if field.exist(vhidden, xn) { do elem.__err(122, "compute '" + xn + "' es un campo oculto con expose/hide en " + kind + " (en '" + @@(d, "$__from") + "')") }
 				if not(field.exist(fields, xn)) { do elem.__err(122, "compute '" + xn + "' no es un campo de '" + entity + "' (en '" + @@(d, "$__from") + "')") }
 				if @@(fields, "#" + xn + "/system") { do elem.__err(122, "compute '" + xn + "' es un campo de sistema") }
 				new cf {}
@@ -917,8 +1114,7 @@ module "Cargador de elementos DDM:"
 
 	elem.__part::&S, &c, &decl, exposed, from
 	{
-		ref sub = @@(decl, "&nodes")
-		if isnull(sub) { ref sub = list.create() }
+		ref sub = elem.__blocknodes(decl)
 		ref p = elem.__struct(S, @@(c, "$reference"), sub, "", @null, "parte '" + exposed + "'", from)
 		p<"name">: exposed
 		p<"column">: @@(c, "$name")
@@ -955,8 +1151,7 @@ module "Cargador de elementos DDM:"
 			if not(field.exist(ccols, link)) { do elem.__err(104, "La columna de enlace '" + link + "' no existe en '" + ce + "'") }
 			if @@(ccols, "$" + link + "/reference") != parent { do elem.__err(106, "La columna de enlace '" + link + "' de '" + ce + "' no referencia a '" + parent + "'") }
 		}
-		ref sub = @@(decl, "&nodes")
-		if isnull(sub) { ref sub = list.create() }
+		ref sub = elem.__blocknodes(decl)
 		ref co = elem.__struct(S, ce, sub, link, @null, "colección '" + cname + "'", from)
 		co<"name">: cname
 		co<"entity">: ce
@@ -1503,12 +1698,14 @@ module "Cargador de elementos DDM:"
 						ref pr = @@(E, "&refs/" + pn)
 						pr<"protected">: @true
 					}
+					if field.exist(E, "hidden") { if field.exist(@@(E, "&hidden"), pn) { hay = @true } }
 					if not(hay) { do elem.__err(104, "protected '" + pn + "' no es un campo ni una referencia de '" + name + "' (declarado en '" + dfrom + "')") }
 				}
 			}
 			if dn == "fixed"
 			{
 				fn = @@(d, "$attributes/name")
+				if field.exist(E, "hidden") { if field.exist(@@(E, "&hidden"), fn) { do elem.__err(104, "fixed '" + fn + "' es un campo oculto con expose/hide en '" + name + "': el discriminador debe quedar expuesto") } }
 				if not(field.exist(@@(E, "&fields"), fn)) { do elem.__err(104, "fixed '" + fn + "' no es un campo de '" + name + "'") }
 				new fx {}
 				fx<"name">: fn
@@ -1525,6 +1722,7 @@ module "Cargador de elementos DDM:"
 			if dn == "folio"
 			{
 				fon = @@(d, "$attributes/name")
+				if field.exist(E, "hidden") { if field.exist(@@(E, "&hidden"), fon) { do elem.__err(122, "folio '" + fon + "' es un campo oculto con expose/hide en '" + name + "'") } }
 				if not(field.exist(@@(E, "&fields"), fon)) { do elem.__err(122, "folio '" + fon + "' no es un campo de '" + name + "'") }
 				if @@(E, "#fields/" + fon + "/system") { do elem.__err(122, "folio '" + fon + "' es un campo de sistema") }
 				new fo {}
@@ -1576,7 +1774,7 @@ module "Cargador de elementos DDM:"
 				E<"order">: trim(@@(d, "$attributes/fields"))
 				if @@(E, "$order") == "" { do elem.__err(124, "order vacío en '" + dfrom + "'") }
 			}
-			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard"))
+			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard,expose,hide"))
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida en el elemento '" + name + "' (declarada en '" + dfrom + "')")
 			}

@@ -282,4 +282,41 @@ model "ddmelem_prueba"
 	{
 		key "codigo"
 	}
+
+	// Perspectivas (1.2, ESPEC §3.17): expose y hide sobre las mismas tablas
+	element "ClienteApi" of "cliente"
+	{
+		key "codigo"
+		expose "codigo, nombre"
+	}
+
+	element "ClienteSinLimite" : "Cliente"
+	{
+		hide "limite"
+	}
+
+	element "ClienteBreve" : "ClienteSinLimite"
+	{
+		hide "activo"
+	}
+
+	element "VentaResumen" of "venta"
+	{
+		fixed "documento" = 4
+		@"icliente" as "cliente" : "codigo"
+		{
+			key "codigo"
+		}
+		hide "notas, idomicilio, statusadministrativo"
+		collection "partidas" : "dventa"
+		{
+			@"iproducto" as "producto" : "codigo"
+			{
+				key "codigo"
+			}
+			expose "producto, cantidad"
+		}
+		operation "create" none
+		operation "delete" none
+	}
 }

@@ -1,6 +1,6 @@
 # DDM extendido: dialecto `element` (sinónimo `document`). Especificación
 
-**Fuente de verdad del dialecto.** Versión 0.2, prototipo del 2026-12-17 (motor implementado y probado con `pruebas/pruebas.dkl`). **Nada de esto va a producción.**
+**Fuente de verdad del dialecto.** Vive en `Induxsoft/dkl-ddm` (D80); la versión del motor está en `src/dkl-ddm.version` (1.2.0: `expose` y `hide`, §3.17). Nació como la versión 0.2, prototipo del 2026-12-17 (motor implementado y probado con `pruebas/pruebas.dkl`). Desde la 1.0.1 se distribuye con el núcleo de V12 (D96).
 
 - Parte de `../docs/diseno-motor-v2.md` (diseño v2) y de `../docs/resumen.md` §6.
 - Coincide con el contrato interno del motor (`notas/contrato.md`). Si el código cambia, se corrigen los dos.
@@ -147,7 +147,7 @@ declaracion      = [ "abstract" ] ( "element" | "document" ) cadena
                    [ "of" cadena ] [ ":" cadena ] NL [ bloque_elemento ] ;
 
 bloque_elemento  = "{" NL { ( miembro | clave | parte | coleccion | entrada
-                            | protegidos | fijo | borrado | calculo | virtual
+                            | protegidos | perspectiva | fijo | borrado | calculo | virtual
                             | folio | operacion | total | orden | informe ) } "}" NL ;
 
 (* Miembro: alias de columna y, si es referencia, objeto con campos *)
@@ -159,11 +159,11 @@ clave            = "key" cadena NL ;
 
 parte            = "part" "@" cadena [ "as" cadena [ ":" cadena ] ] NL [ bloque_parte ] ;
 bloque_parte     = "{" NL { ( miembro | clave | parte | coleccion | calculo | virtual
-                            | protegidos ) } "}" NL ;
+                            | protegidos | perspectiva ) } "}" NL ;
 
 coleccion        = "collection" cadena ":" cadena [ "by" "@" cadena ] NL [ bloque_col ] ;
 bloque_col       = "{" NL { ( miembro | clave | parte | coleccion | calculo | virtual
-                            | protegidos ) } "}" NL ;
+                            | protegidos | perspectiva ) } "}" NL ;
 
 (* Folio declarado, solo a nivel de elemento *)
 folio            = "folio" cadena [ "prefix" cadena "digits" numero ] [ "by" cadena ] NL ;
@@ -197,6 +197,7 @@ expr             = cadena ;
 
 entrada          = "input" cadena palabra NL ;              (* palabra = tipo *)
 protegidos       = "protected" cadena NL ;
+perspectiva      = ( "expose" | "hide" ) cadena NL ;          (* uno de los dos por bloque, §3.17 *)
 fijo             = "fixed" cadena "=" ( numero | cadena ) NL ;
 borrado          = "delete" ( "logical" | "physical" ) NL ;
 
@@ -228,6 +229,7 @@ gancho           = ( "pre" | "init" | "pos" | "ext" ) "do" palabra NL ;  (* pala
 | `parte` | `part(name)` → `<part name alias fields>` | `part @'@name'`, `… as '@alias'`, `… as '@alias' : '@fields'` |
 | `entrada` | `input(name)` → `<input name type>` | `input '@name' '$type'` |
 | `protegidos` | `protected(fields)` → `<protected fields>` | `protected '@fields'` |
+| `perspectiva` | `expose(fields)` → `<expose fields>`; `hide(fields)` → `<hide fields>` | `expose '@fields'`, `hide '@fields'` |
 | `fijo` | `fixed(name)` → `<fixed name value>` | `= '#value'` (número) y `= '@value'` (cadena) |
 | `borrado` | `deletion(mode)` → `<deletion mode>` | `delete '$mode'` |
 | `operacion` | `operation(name)` → `<operation name action field states mode>` | 8 combinaciones de `action`, `when … in (…)` y `'$mode'` |
@@ -250,6 +252,7 @@ gancho           = ( "pre" | "init" | "pos" | "ext" ) "do" palabra NL ;  (* pala
 | `@"col" as …` / `@"col" : …` | sí | sí | sí | sí | — | sí, solo si `col` es referencia |
 | `key` | sí | sí | sí | sí | — | no |
 | `protected` | sí | sí | sí | sí | — | no |
+| `expose`, `hide` (uno de los dos) | sí | — | sí | sí | — | no |
 | `part` | sí | — | sí | sí | — | sí |
 | `collection` | sí | — | sí | sí | — | sí |
 | `input`, `fixed`, `delete`, `folio`, `summary`, `order` | sí | — | — | — | — | no |
@@ -284,9 +287,10 @@ document "NotaCredito" : "DocVenta"
 **Exposición por omisión.** Un elemento concreto expone **todas las columnas de su entidad raíz** con su propio nombre, salvo:
 - las columnas `sys_*` que no son `sys_pk`, `sys_guid` y `sys_recver` (P14; esas tres solo si la entidad las tiene);
 - las columnas renombradas, que salen con su alias;
-- las columnas de referencia, que salen como objeto (§3.3).
+- las columnas de referencia, que salen como objeto (§3.3);
+- las que el elemento oculta con `expose` o `hide` (§3.17, dkl-ddm 1.2).
 
-`protected` y `fixed` no ocultan campos: los vuelven de solo lectura.
+`protected` y `fixed` no ocultan campos: los vuelven de solo lectura. Para no exponer una columna se usa `expose` o `hide`.
 
 ### 3.2 Miembro con alias
 
@@ -556,6 +560,50 @@ operation "cancelar" action "V214" when "estado" in (1, 2)
 ```
 
 - Solo dentro de un bloque `operation`. El motor no la usa: viaja en la descripción del cliente (`operations.<op>.confirm`) y `element.client.js` la pide con `confirm()` antes de enviar el formulario de esa operación. Herencia: la del descendiente reemplaza.
+
+### 3.17 `expose` y `hide`: perspectiva (dkl-ddm 1.2)
+
+```dkl
+element "ventas.cliente_api" : "ventas.cliente"
+{
+	expose "codigo, nombre, rfc, telefono"
+}
+
+element "ventas.cliente_sin_costos" : "ventas.cliente"
+{
+	hide "limite, notas"
+}
+```
+
+Sirven para declarar otra **perspectiva** de la misma tabla (por ejemplo, la que publica una API) sin exponer columnas internas.
+
+- `expose "a, b"`: el bloque expone **solo** esos campos.
+- `hide "a, b"`: el bloque expone **todos menos** esos.
+- Siempre viajan, aunque no se nombren en `expose`, las columnas de identidad: `sys_pk`, `sys_guid` y `sys_recver` (P14; las que tenga la entidad). En una tabla externa ([ESPEC-externo.md](ESPEC-externo.md)) siempre viajan, además, su llave y toda columna mapeada con `map` (campos de control).
+- **Dónde:** en la raíz del elemento y dentro del bloque de una `part` o una `collection` (se aplica a las columnas de esa parte o de esas filas). Dentro del bloque de una referencia no se admiten (**111**): la referencia ya elige sus campos con `: "campos"`.
+- **Nombres:** los nombres **expuestos** (P6): el alias si la columna lo tiene (`@"icliente" as "cliente"` se oculta con `hide "cliente"`, no con `hide "icliente"`). Aplican a columnas: campos, referencias y partes. Las colecciones, los `virtual` y los `input` no se ocultan con `hide` (una colección no se declara si no se quiere). Un nombre que no es campo, referencia ni parte de ese nivel: **104**.
+- **Mutuamente excluyentes:** `expose` y `hide` en un mismo bloque (o en la raíz de un mismo elemento): **112**. Ocultar `sys_pk`, `sys_guid`, `sys_recver` o una columna de control de una tabla externa: **112**.
+- **Efecto.** Una columna oculta **no existe para el elemento**; no entra en la forma canónica:
+  - **lectura:** `read`, `list` y `blank` no la devuelven; no se puede filtrar ni ordenar por ella (**303**); en `fields=` se ignora, como cualquier nombre desconocido;
+  - **escritura:** si llega en el cuerpo de `create`, `update` o `save` se ignora en silencio, como un campo `protected`. Al crear, la base le pone su valor predeterminado (o `NULL`); por eso una columna obligatoria en la base (`NOT NULL` sin valor predeterminado) no conviene ocultarla en un elemento que crea: el `INSERT` falla en la base. En ese caso, `operation "create" none` en la perspectiva, o déjela expuesta y `protected`;
+  - **OpenAPI** (APIs de DevEnv), **clase JS**, descripción del cliente (`elem.client_meta`), **CRUD-L** y **formularios** generados: no aparece, porque todos salen de la forma canónica.
+  - **Declaraciones:** una columna oculta no se puede usar en `fixed`, `folio`, `compute`, `default`, `key`, `when`, `set`, `require`, `check`, `summary`, `report` ni en expresiones (104, 121 o 122, con «es un campo oculto» cuando el motor lo sabe). Un `fixed` (discriminador) siempre debe quedar expuesto. Excepción: `protected` sobre una columna oculta (típicamente heredado) no es error: no hace nada.
+- **Herencia (§9):**
+  - `hide` **se une**: lo que oculta un ancestro queda oculto en todos sus descendientes;
+  - `expose` del descendiente **sustituye** al `expose` del ancestro (el más cercano gana; puede ampliar o reducir la lista);
+  - un descendiente **no puede volver a mostrar** lo que un ancestro ocultó con `hide`: nombrarlo en su `expose` es **113**. (El descendiente sí puede ocultar con `hide` algo que el `expose` del ancestro mostraba);
+  - en una `part` o `collection` que el descendiente vuelve a declarar (el bloque del descendiente reemplaza al del ancestro), los `hide` del bloque del ancestro se conservan y se aplican al nuevo bloque; su `expose` no.
+- **Aditivo:** un elemento sin `expose` ni `hide` se comporta exactamente como antes. Lo que sí cambia es que `protected` deja de ser la única forma de no exponer: `protected` sigue viajando al leer y solo impide escribir.
+
+Ejemplo de variante de API sobre el canónico de otro paquete (D97): el canónico no cambia y la API publica solo lo que nombra.
+
+```dkl
+element "userext.cliente_api" : "ventas.cliente"
+{
+	expose "codigo, nombre, rfc, telefono, zona"
+	operation "delete" none
+}
+```
 
 ---
 
@@ -961,6 +1009,8 @@ ventas.validar_credito::&ctx
 |---|---|
 | Entidad raíz (`of`) | La propia; si no hay, la del **último** ancestro que la tenga |
 | Listas (`protected`, campos de una referencia) | Se unen (los `protected` de los bloques de colección y parte, igual) |
+| `hide` | Se une: lo que oculta un ancestro queda oculto (también en el bloque de una parte o colección que el descendiente redeclara) |
+| `expose` | El del descendiente sustituye al del ancestro. Nombrar algo que un ancestro ocultó con `hide`: **113** (§3.17) |
 | Claves (`key`) | Se unen, ancestros primero, sin repetir (provisional) |
 | Alias, referencias, partes, colecciones, entradas, `fixed`, `compute`, `virtual` | Se identifican por nombre expuesto; el descendiente completa o redefine |
 | `set`, `require` y `check` de una misma operación | Se suman: ancestro primero (prototipo: `replace` no los sustituye, solo a los ganchos) |
@@ -1485,7 +1535,7 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 101 | — | No existe un archivo de modelo (o de código, en el validador) |
 | 102 | — | Elemento concreto sin entidad raíz |
 | 103 | — | Entidad inexistente (raíz, referencia, parte o colección) |
-| 104 | — | Nombre inexistente en un miembro, clave, `fixed`, `protected`, `when`, `by`, grupo de `folio` o `require`; `delete logical` sin `sys_deleted` |
+| 104 | — | Nombre inexistente en un miembro, clave, `fixed`, `protected`, `expose`, `hide`, `when`, `by`, grupo de `folio` o `require`; `fixed` sobre un campo oculto; `delete logical` sin `sys_deleted` |
 | 105 | — | `@"col" : "campos"` (o `part`) sobre una columna que no es referencia |
 | 106 | — | No se puede inferir el enlace de una colección (0 o más de 1 referencia a la raíz) |
 | 107 | — | Nombre expuesto repetido |
@@ -1493,6 +1543,8 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 109 | — | Ciclo de herencia |
 | 110 | — | Clave declarada sin índice único en la entidad |
 | 111 | — | Construcción desconocida o fuera de lugar dentro de un elemento, colección, parte, referencia u operación; modo de operación o de `delete` desconocido |
+| 112 | — | `expose` y `hide` en un mismo bloque (o en la raíz de un mismo elemento); `hide` de una columna de identidad o de control (§3.17) |
+| 113 | — | `expose` de un descendiente que nombra un campo que un ancestro ocultó con `hide` (§3.17, §9) |
 | 115 | — | Gancho no permitido en esa operación (`init`/`ext` en `read`/`list`/`blank`) |
 | 117 | — | Elemento repetido |
 | 120 | — | Expresión inválida (sintaxis, función desconocida, aridad, `next()` en `virtual`) |

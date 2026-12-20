@@ -1,0 +1,96 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "e3"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(100)
+		@"costo" decimal(12,2)
+		@"notas" memo
+	}
+	entity "venta" : "TableModel"
+	{
+		@"folio" int
+		@"documento" int
+		@"icliente" ref:"cliente"
+	}
+	entity "dventa" : "TableModel"
+	{
+		@"iventa" ref:"venta" required
+		@"precio" decimal(12,2)
+		@"costo" decimal(12,2)
+	}
+	// 112: expose y hide en el mismo bloque
+	element "A" of "cliente"
+	{
+		expose "codigo, nombre"
+		hide "costo"
+	}
+	// 113: el descendiente vuelve a mostrar lo que el ancestro ocultó
+	element "B" of "cliente"
+	{
+		hide "costo"
+	}
+	element "B2" : "B"
+	{
+		expose "codigo, costo"
+	}
+	// 104: nombre que no es campo (se usa el nombre expuesto, no la columna)
+	element "C" of "venta"
+	{
+		@"icliente" as "cliente"
+		hide "icliente"
+	}
+	// 112: las columnas de identidad no se ocultan
+	element "D" of "cliente"
+	{
+		hide "sys_guid"
+	}
+	// 104: fixed sobre un campo oculto
+	element "E" of "venta"
+	{
+		hide "documento"
+		fixed "documento" = 4
+	}
+	// 113 dentro de una colección redeclarada por un descendiente
+	element "F" of "venta"
+	{
+		collection "partidas" : "dventa"
+		{
+			hide "costo"
+		}
+	}
+	element "F2" : "F"
+	{
+		collection "partidas" : "dventa"
+		{
+			expose "precio, costo"
+		}
+	}
+	// 104: una colección no se oculta con hide
+	element "G" of "venta"
+	{
+		collection "partidas" : "dventa"
+		hide "partidas"
+	}
+	// 112 dentro de una colección
+	element "H" of "venta"
+	{
+		collection "partidas" : "dventa"
+		{
+			expose "precio"
+			hide "costo"
+		}
+	}
+	// correctos: un descendiente oculta más (hide se une) y un ancestro protegido oculto no es error
+	element "I" of "cliente"
+	{
+		protected "costo"
+	}
+	element "I2" : "I"
+	{
+		hide "costo, notas"
+	}
+}

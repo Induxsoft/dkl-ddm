@@ -52,6 +52,13 @@
 #def protected(fields) "protected"
 #pattern protected "protected '@fields'"
 
+// Perspectiva (1.2): expose = solo esos campos; hide = todos menos esos (ESPEC §3.17)
+#def expose(fields) "expose"
+#pattern expose "expose '@fields'"
+
+#def hide(fields) "hide"
+#pattern hide "hide '@fields'"
+
 #def fixed(name) "fixed"
 #pattern fixed "fixed '@name' = '#value'"
 #pattern fixed "fixed '@name' = '@value'"
