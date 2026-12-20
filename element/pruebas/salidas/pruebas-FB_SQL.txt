@@ -140,9 +140,9 @@ OK     sin summary declarado no hay campo summary
 OK     VentaMostrador con fecha
 OK     default por expresión no pisa la fecha enviada
 OK     calcular sin fecha
-OK     default fecha = today() con fecha vacía (2026-12-19T00:00:00)
+OK     default fecha = today() con fecha vacía (2026-12-20T00:00:00)
 OK     blank aplica default por expresión
-OK     blank: fecha = today() (2026-12-19T00:00:00)
+OK     blank: fecha = today() (2026-12-20T00:00:00)
 OK     referencia como cadena = su clave de un campo
 OK     cliente "C2" resuelto por su clave
 OK     producto "P1" con precio predeterminado; producto vacío sin precio (total 10.5)
@@ -157,16 +157,16 @@ OK     order "-total" por omisión: primero el mayor (70)
 OK     order de la petición gana
 OK     order de la petición reemplaza el declarado
 OK     summary by cliente: 2 grupos
-OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"0eadd3d7887744d99f0a4294ca7eb6c8","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
+OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"1e7cde057a014e23a285d546fb5f1865","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
 OK     grupo C2: 70
 OK     summary sin by: total general 105.99 y count(documento = 7) = 3
 OK     virtual hours/days viajan en list
 OK     hours/days con fecha fija
-OK     days(today(), fecha) = 351 (obtuvo 351)
-OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8433.189722222222222222222222)
+OK     days(today(), fecha) = 352 (obtuvo 352)
+OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8454.635555555555555555555556)
 OK     list de renglones con summary by ruta de referencia
 OK     summary by venta.cliente: 2 grupos
-OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"0eadd3d7887744d99f0a4294ca7eb6c8","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"7f743bd6527a443fadbdbb963df0960b","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
+OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"1e7cde057a014e23a285d546fb5f1865","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"96344f4a90ae421db5495c179f1daeed","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
 OK     summary by campo escalar (producto.codigo): llave P1
 OK     hours() con ruta venta.fecha en list
 OK     order por omisión producto.codigo
@@ -176,18 +176,42 @@ OK     summary by une sus referencias aunque fields no las pida
 OK     report por mes
 OK     por mes: suma de los meses = total = SQL (197.99)
 OK     por mes: llave aaaa-mm y etiqueta «Mes aaaa» (2026-12, Diciembre 2026)
-OK     max de una fecha sale como fecha (2026-12-19T00:00:00)
+OK     max de una fecha sale como fecha (2026-12-20T00:00:00)
 OK     report con order -importe y limit 1
 OK     limit 1: el producto que más vende (103.00)
 OK     report de dos niveles
 OK     dos niveles: un subtotal por cliente (2) y subtotales = renglones = total
-OK     periodo por omisión aplicado (1927-01-14)
+OK     periodo por omisión aplicado (1927-01-15)
 OK     report con compare
 OK     compare: totales del periodo anterior (sin datos: 0)
 OK     report inexistente [202]
 OK     dashboard cargado: 3 elementos, kpi con compare y su nota
 OK     dashboard: corren los 3 informes del tablero (3 bien)
 OK     confirm queda en la operación
+== expose y hide (perspectivas)
+OK     read de un elemento con expose
+OK     expose: solo codigo y nombre
+OK     expose: sys_pk, sys_guid y sys_recver siempre viajan
+OK     create con una columna oculta en el cuerpo
+OK     la columna oculta que llega en el cuerpo se ignora (como protected)
+OK     list de un elemento con expose
+OK     list: la columna oculta no viaja
+OK     filtro por una columna oculta [303]
+OK     fields= con una columna oculta
+OK     fields=: la columna oculta no se devuelve (como cualquier nombre desconocido)
+OK     read con hide heredado y propio
+OK     hide se une con el del ancestro (limite y activo ocultos; zona sí)
+OK     el elemento original sigue completo
+OK     Cliente expone limite y activo
+OK     read con hide en la raíz y expose en la colección
+OK     hide en la raíz: notas, idomicilio y statusadministrativo no viajan
+OK     expose en la colección: producto y cantidad (más sys_*)
+OK     update con una columna oculta en el cuerpo
+OK     la columna oculta no se escribe en update
+OK     read de una perspectiva heredada con virtual y compute
+OK     hide junto a virtual heredado: notas oculto, articulos calculado
+OK     la Factura completa sigue igual
+OK     Factura sigue exponiendo notas y domicilio
 == save
 OK     save crea si no existe
 OK     save actualiza si existe (sin sys_recver)
@@ -209,5 +233,5 @@ OK     elemento inexistente [201]
 OK     elemento abstracto [201]
 OK     operación inexistente [202]
 
-Pasan: 193  Fallan: 0
+Pasan: 216  Fallan: 0
 
