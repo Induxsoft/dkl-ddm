@@ -287,6 +287,84 @@ export class V14Mask {
   }
 }
 
+export class V14Marca {
+  static schema = {"entity":"v14_doc","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"serie":{"type":"string","size":10,"required":0,"protected":0},"folio":{"type":"string","size":20,"required":0,"protected":0},"numero":{"type":"int","required":0,"protected":0},"fecha":{"type":"datetime","required":0,"protected":0},"vence":{"type":"date","required":0,"protected":0},"estado":{"type":"int","required":0,"protected":0},"vendedor":{"type":"int","required":0,"protected":0},"referencia":{"type":"string","size":60,"required":0,"protected":0},"notas":{"type":"string","size":200,"required":0,"protected":0},"usuario":{"type":"string","size":40,"required":0,"protected":0},"total":{"type":"decimal","scale":2,"required":0,"protected":0},"impuestos":{"type":"decimal","scale":2,"required":0,"protected":0},"mayor":{"type":"decimal","scale":2,"required":0,"protected":0},"cancelado":{"type":"datetime","required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"icliente":{"entity":"v14_cliente","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1}},"protected":["sys_pk","sys_guid"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{},"name":"V14Marca","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(V14Marca.schema), _copy(data || {}));
+  }
+  static blank() { return new V14Marca(); }
+  static from(json) { return new V14Marca(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return V14Marca.schema.protected.slice(); }
+  get protectedFields() { return V14Marca.protectedFields; }
+  toJSON() { return _plain(this, V14Marca.schema); }
+  canDo(op) {
+    const o = V14Marca.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, V14Marca.calc);
+    _virtuals(this, V14Marca.calc);
+    return this;
+  }
+}
+
+export class V14Fisico {
+  static schema = {"entity":"v14_doc","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"serie":{"type":"string","size":10,"required":0,"protected":0},"folio":{"type":"string","size":20,"required":0,"protected":0},"numero":{"type":"int","required":0,"protected":0},"fecha":{"type":"datetime","required":0,"protected":0},"vence":{"type":"date","required":0,"protected":0},"estado":{"type":"int","required":0,"protected":0},"vendedor":{"type":"int","required":0,"protected":0},"referencia":{"type":"string","size":60,"required":0,"protected":0},"notas":{"type":"string","size":200,"required":0,"protected":0},"usuario":{"type":"string","size":40,"required":0,"protected":0},"total":{"type":"decimal","scale":2,"required":0,"protected":0},"impuestos":{"type":"decimal","scale":2,"required":0,"protected":0},"mayor":{"type":"decimal","scale":2,"required":0,"protected":0},"cancelado":{"type":"datetime","required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"icliente":{"entity":"v14_cliente","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1}},"protected":["sys_pk","sys_guid"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{},"name":"V14Fisico","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(V14Fisico.schema), _copy(data || {}));
+  }
+  static blank() { return new V14Fisico(); }
+  static from(json) { return new V14Fisico(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return V14Fisico.schema.protected.slice(); }
+  get protectedFields() { return V14Fisico.protectedFields; }
+  toJSON() { return _plain(this, V14Fisico.schema); }
+  canDo(op) {
+    const o = V14Fisico.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, V14Fisico.calc);
+    _virtuals(this, V14Fisico.calc);
+    return this;
+  }
+}
+
+export class V14Fisico2 {
+  static schema = {"entity":"v14_doc","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"serie":{"type":"string","size":10,"required":0,"protected":0},"folio":{"type":"string","size":20,"required":0,"protected":0},"numero":{"type":"int","required":0,"protected":0},"fecha":{"type":"datetime","required":0,"protected":0},"vence":{"type":"date","required":0,"protected":0},"estado":{"type":"int","required":0,"protected":0},"vendedor":{"type":"int","required":0,"protected":0},"referencia":{"type":"string","size":60,"required":0,"protected":0},"notas":{"type":"string","size":200,"required":0,"protected":0},"usuario":{"type":"string","size":40,"required":0,"protected":0},"total":{"type":"decimal","scale":2,"required":0,"protected":0},"impuestos":{"type":"decimal","scale":2,"required":0,"protected":0},"mayor":{"type":"decimal","scale":2,"required":0,"protected":0},"cancelado":{"type":"datetime","required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"icliente":{"entity":"v14_cliente","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1}},"protected":["sys_pk","sys_guid"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{},"name":"V14Fisico2","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(V14Fisico2.schema), _copy(data || {}));
+  }
+  static blank() { return new V14Fisico2(); }
+  static from(json) { return new V14Fisico2(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return V14Fisico2.schema.protected.slice(); }
+  get protectedFields() { return V14Fisico2.protectedFields; }
+  toJSON() { return _plain(this, V14Fisico2.schema); }
+  canDo(op) {
+    const o = V14Fisico2.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, V14Fisico2.calc);
+    _virtuals(this, V14Fisico2.calc);
+    return this;
+  }
+}
+
 export class V14Mov {
   static schema = {"entity":"v14_mov","fields":{"id":{"type":"int","required":0,"protected":0},"clave":{"type":"string","size":20,"required":0,"protected":0},"monto":{"type":"decimal","scale":2,"required":0,"protected":0}},"protected":[],"keys":[["id"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{},"name":"V14Mov","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
   static calc = {computes: [], virtuals: [], collections: {}};

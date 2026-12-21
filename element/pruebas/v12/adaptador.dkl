@@ -138,6 +138,15 @@ program "prueba-adaptador-v12"
 	ref a = corre(cfg, "LabMarca", "create", "{}", "{\"descripcion\":\"Otra\"}", 0, "segunda marca")
 	do verifica(@@(a, "$data/codigo") == "M002", "la siguiente: " + @@(a, "$data/codigo"))
 
+	do print("== máscara tomada de una variable")
+	do dbr.execute(db0, "DELETE FROM marca WHERE codigo LIKE 'LV-%'", @null)
+	do dbr.vars.set(db0, "LAB_MASCARA", "LV-|00")
+	ref a = corre(cfg, "LabMarcaVar", "create", "{}", "{\"descripcion\":\"V1\"}", 0, "marca con la máscara de LAB_MASCARA")
+	do verifica(@@(a, "$data/codigo") == "LV-01", "LV-|00: " + @@(a, "$data/codigo"))
+	do dbr.vars.set(db0, "LAB_MASCARA", "@Linea|000")
+	do corre(cfg, "LabMarcaVar", "create", "{}", "{\"descripcion\":\"V2\"}", 219, "máscara con una parte variable")
+	do dbr.execute(db0, "DELETE FROM marca WHERE codigo LIKE 'LV-%'", @null)
+
 	do print("")
 	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
 }

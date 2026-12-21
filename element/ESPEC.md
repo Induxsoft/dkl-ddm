@@ -523,10 +523,10 @@ folio "folio" mask "PED-|0000" by "serie"   // 1.4: lo forma cfg.mask
 - Se asigna en `create` (también cuando `save` crea), **después de los `set` y antes de `init`**, dentro de la transacción, con `SELECT … FOR UPDATE` (bloqueo de InnoDB sobre las filas leídas). No se asigna en `update`, en operaciones propias ni en `nowrite`.
 - **Campo numérico:** `MAX(campo) + 1` (1 si no hay filas). Un campo numérico con `prefix` es **122**.
 - **Campo de texto:** entre las filas cuyo valor empieza con el prefijo, el `MAX` del número que sigue al prefijo, + 1; se rellena con ceros a `digits` dígitos y se antepone el prefijo (`COT-00001`, `COT-00002`). Sin `prefix`, el texto es solo el número (sin relleno si no hay `digits`).
-- Filtrado siempre por los `fixed` del elemento (y `sys_deleted` con `delete logical`); con `by "grupo"`, además por el valor del campo de grupo del documento (`IS NULL` si viene nulo).
+- Filtrado siempre por los `fixed` del elemento; con `by "grupo"`, además por el valor del campo de grupo del documento (`IS NULL` si viene nulo). Con `delete logical` también cuentan los registros marcados (1.4.3): su folio sigue ocupando el índice único y no se repite. Lo mismo vale para `next()` (§4.5).
 - El campo queda **protegido**: lo que mande el cliente se ignora.
 - **`optional` (1.4):** el campo **no** queda protegido; si al crear llega con valor, se respeta (el índice único es la defensa contra repetidos) y si llega vacío se asigna el consecutivo.
-- **`mask "texto"` (1.4):** el texto es opaco para el motor: el folio lo da la función `cfg.mask` (§8.6), dentro de la transacción. Sin función configurada: **219**. En V12 es el autocódigo (`PREFIJO|0000`, §12.6). No se combina con `prefix`.
+- **`mask "texto"` (1.4):** el texto es opaco para el motor: el folio lo da la función `cfg.mask` (§8.6), dentro de la transacción. Sin función configurada: **219**. En V12 es el autocódigo (`PREFIJO|0000`) o el nombre de la variable que lo guarda (`FXCA047`) (§12.6). No se combina con `prefix`.
 - Herencia: se identifica por nombre del campo; el descendiente redefine.
 - Es la forma recomendada para folios; `set "folio" = "next(folio, serie)"` (§4.5) sigue disponible.
 
@@ -735,6 +735,7 @@ element "ventas.pedido_activo" of "pedido"
 
 - **En el elemento**, `where` es un filtro fijo que se aplica a toda operación, igual que `fixed`, pero con una condición cualquiera: `campo = valor`, `campo in (…)` o una expresión que se traduce a SQL (campos, rutas por referencia, comparaciones, `null`, `and`, `or`, `not`, aritmética, `today()`, `user()`, `var()`). Varias líneas se suman con *y*; las del ancestro también.
 - **En `operation "list"`**, solo filtra la lista.
+- **`sys_deleted` (1.4.3):** `where "sys_deleted" = 0` deja solo los registros sin la marca de borrado (nula o 0), también con `delete physical`; ningún otro valor (**124**). En una expresión se usa como cualquier columna: `where "ifnull(sys_deleted, 0) = 0 and activo = 1"`. Las demás columnas `sys_*` no se admiten (**104**). Con `delete logical` no hace falta.
 - **Alcance** = `fixed` + `fixed … in` + `where` + `own` (+ no borrado). Lo que queda fuera **no existe** para el elemento: **205** al leer o modificar.
 - **Al crear**, el documento guardado debe quedar dentro; si no, **220** (HTTP 422) y se revierte. Otra operación sí puede sacarlo (cancelar un pedido de una lista de activos): se guarda y se devuelve.
 - Al crear, una clave que ya existe **fuera** del alcance sigue siendo **212**: la clave es de la tabla.
@@ -1521,7 +1522,7 @@ module "venta"
 | `authorize` | `dbr.apps.action.grant(action)` |
 | `user` | Nombre del usuario de la sesión |
 | `var` | `dbr.vars` (variables del sistema y del paquete). Además, `var('user.pk')` (llave de `tuser`), `var('user.uid')`, `var('user.name')` y `var('user.ids')` |
-| `mask` | Autocódigo: `folio "referencia" mask "PED-|0000"` |
+| `mask` | Autocódigo: `folio "referencia" mask "PED-|0000"`. Sin `|`, el texto es el nombre de la variable de V12 que guarda la máscara (1.4.3): `folio "codigo" mask "FXCA047" optional` (si no existe o está vacía, `|0000`). Una máscara con parte variable (`@Linea`) da **219**: esa se forma con un gancho |
 | `events` | Los oyentes registrados para la `action` de la operación: `pre_<acción>` antes de la transacción, `pos_<acción>` dentro y `ext_<acción>` al final. Reciben la salida con los nombres expuestos y también con los de columna; lo que un `pos_` cambie en ella vuelve al documento. Operación sin `action`: no hay eventos. Los enciende `element.v12.entry.dkh`; se apagan con `@elem_events = 0` en el punto de entrada (un paquete que los dispara por su cuenta en ganchos). Un programa que usa `elem.v12.config` o `element.crudl.dkh` sin ese punto de entrada (por ejemplo, un sitio con base propia) no los tiene, salvo que defina `@elem_events = 1` e incluya `dbr.apps.dkl` y `dbr.events.dkl` |
 | `owners` | La regla de `@elem_owners` (abajo). `own` sin regla es **219**: no se adivina quién ve qué |
 | `attachment_dir` | `@elem_attachment_dir` del punto de entrada |

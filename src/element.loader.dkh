@@ -1512,6 +1512,14 @@ module "Cargador de elementos DDM:"
 		}
 		wf = trim(@@(d, "$attributes/field"))
 		ref m = elem.__memberof(E, wf)
+		if isnull(m) && tolower(wf) == "sys_deleted" && @@(E, "$deleted") != ""
+		{
+			// los no marcados (nulo o 0), también con delete physical
+			if field.exist(@@(d, "&attributes"), "states") || val(@@(d, "$attributes/value")) != 0 { do elem.__err(124, quien + ": sys_deleted solo admite = 0 (los no marcados)") }
+			w<"alive">: 1
+			w<"expr">: "sys_deleted = 0"
+			return w
+		}
 		if isnull(m) { do elem.__err(104, quien + ": '" + wf + "' no es un campo de '" + name + "'") }
 		w<"field">: wf
 		w<"column">: @@(m, "$column")
@@ -1597,7 +1605,7 @@ module "Cargador de elementos DDM:"
 				}
 				if xn != "(" && not(isanyword(xv, "and,or,not,null"))
 				{
-					if not(contains(xv, ".")) && not(field.exist(@@(E, "&fields"), @@(xk, "$v"))) && not(field.exist(@@(E, "&refs"), @@(xk, "$v"))) && not(@@(E, "#sql")) { do elem.__err(104, quien + ": '" + @@(xk, "$v") + "' no es un campo de '" + name + "'") }
+					if not(contains(xv, ".")) && not(xv == "sys_deleted" && @@(E, "$deleted") != "") && not(field.exist(@@(E, "&fields"), @@(xk, "$v"))) && not(field.exist(@@(E, "&refs"), @@(xk, "$v"))) && not(@@(E, "#sql")) { do elem.__err(104, quien + ": '" + @@(xk, "$v") + "' no es un campo de '" + name + "'") }
 					do list.addstr(paths, @@(xk, "$v"))
 				}
 			}

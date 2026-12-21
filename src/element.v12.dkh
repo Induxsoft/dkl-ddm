@@ -207,12 +207,20 @@ module "Adaptador V12 de elementos:"
 		return 1
 	}
 
-	// folio … mask "PREFIJO|0000": el siguiente autocódigo de V12
+	// folio … mask: el siguiente autocódigo de V12. El texto es la máscara (PREFIJO|0000) o, sin "|", el nombre de la
+	// variable que la guarda (FXCA047); si la variable no existe o está vacía, |0000 como el código de los paquetes
 	elem.v12.mask::&ctx
 	{
 		ref db = @@(ctx, "&database")
-		ref c = dbr.autocode.info(@@(ctx, "$mask"))
-		if @@(c, "#positions") < 1 { do elem.__err(219, "La máscara '" + @@(ctx, "$mask") + "' no es de autocódigo de V12 (PREFIJO|0000)") }
+		msk = @@(ctx, "$mask")
+		if not(contains(msk, "|"))
+		{
+			msk = trim(dbr.vars.getd(db, msk, "|0000"))
+			if msk == "" { msk = "|0000" }
+		}
+		if contains(msk, "@") { do elem.__err(219, "La máscara '" + msk + "' (" + @@(ctx, "$mask") + ") lleva una parte variable: fórmela con un gancho o con otra función en cfg.mask") }
+		ref c = dbr.autocode.info(msk)
+		if @@(c, "#positions") < 1 { do elem.__err(219, "La máscara '" + msk + "' no es de autocódigo de V12 (PREFIJO|0000)") }
 		c<"start">: 1
 		c<"separator">: ""
 		ctx<"value">: dbr.autocode.new(db, @@(ctx, "$table"), @@(ctx, "$column"), c)

@@ -337,6 +337,7 @@ program "pruebas-element-14"
 	do carga(cfg, "\telement \"E\" of \"t1\" { operation \"update\" { where \"a\" = 1 } }", 111, "where en una operación que no es list")
 	do carga(cfg, "\telement \"E\" of \"t1\" { where \"zz = 1\" }", 104, "where con un campo que no existe")
 	do carga(cfg, "\telement \"E\" of \"t1\" { where \"volar(a) = 1\" }", 124, "where con una función que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { where \"sys_deleted\" = 1 }", 124, "where sys_deleted solo admite = 0")
 	do carga(cfg, "\telement \"E\" of \"t1\" { own \"zz\" }", 104, "own con un campo que no existe")
 	do carga(cfg, "\telement \"E\" of \"t1\" { attachment \"a\" }", 105, "attachment en un campo que no es de texto")
 	do carga(cfg, "\telement \"E\" of \"t1\" { attachment \"b\" accept \"pdf\" }", 124, "accept que no es extensión ni tipo MIME")
@@ -514,6 +515,18 @@ program "pruebas-element-14"
 	do igual(r, "data/folio", "M:PED-|0000:folio", "la máscara llega intacta a cfg.mask")
 	ref r = exito(cfg, "V14Mask", "create", "{}", "{\"serie\":\"P\",\"folio\":\"F1\"}", "máscara optional con valor capturado")
 	do igual(r, "data/folio", "F1", "mask optional respeta lo capturado")
+
+	do print("== sys_deleted")
+	ref r = exito(cfg, "V14Marca", "create", "{}", "{\"serie\":\"ZZ\"}", "folio con delete logical")
+	do igual(r, "data/folio", "Z-001", "el primero")
+	idz = @@(r, "$data/sys_pk")
+	do exito(cfg, "V14Marca", "delete", "{\"id\":" + idz + "}", "{}", "borra con marca")
+	ref r = exito(cfg, "V14Marca", "create", "{}", "{\"serie\":\"ZZ\"}", "el siguiente")
+	do igual(r, "data/folio", "Z-002", "no repite el folio del marcado, que sigue en el índice único")
+	do exito(cfg, "V14Fisico", "read", "{\"id\":" + idz + "}", "{}", "físico: el marcado se lee por liga")
+	ref l = exito(cfg, "V14Fisico", "list", "{}", "{}", "físico: lista con where sys_deleted = 0")
+	do num(l, "data/total", 1, "la lista oculta el marcado")
+	do falla_con(cfg, "V14Fisico2", "read", "{\"id\":" + idz + "}", "{}", 205, "sys_deleted en una expresión de where")
 
 	do print("== where, fixed in y own")
 	cfg<"owners">: "cfg14.owners"

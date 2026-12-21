@@ -58,6 +58,7 @@ OK     only nombra algo que no existe [104]
 OK     where en una operación que no es list [111]
 OK     where con un campo que no existe [104]
 OK     where con una función que no existe [124]
+OK     where sys_deleted solo admite = 0 [124]
 OK     own con un campo que no existe [104]
 OK     attachment en un campo que no es de texto [105]
 OK     accept que no es extensión ni tipo MIME [124]
@@ -198,6 +199,16 @@ OK     folio con máscara
 OK     la máscara llega intacta a cfg.mask
 OK     máscara optional con valor capturado
 OK     mask optional respeta lo capturado
+== sys_deleted
+OK     folio con delete logical
+OK     el primero
+OK     borra con marca
+OK     el siguiente
+OK     no repite el folio del marcado, que sigue en el índice único
+OK     físico: el marcado se lee por liga
+OK     físico: lista con where sys_deleted = 0
+OK     la lista oculta el marcado
+OK     sys_deleted en una expresión de where [205]
 == where, fixed in y own
 OK     lista con todos
 OK     solo activos, del norte y de tipo 1 o 2
@@ -298,5 +309,5 @@ OK     el tope no se queda en la conexión
 OK     dos renglones
 OK     después de un informe se puede escribir
 
-Pasan: 280  Fallan: 0
+Pasan: 290  Fallan: 0
 

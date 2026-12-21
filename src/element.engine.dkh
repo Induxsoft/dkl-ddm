@@ -264,16 +264,21 @@ module "Motor de elementos:"
 			}
 			else { do elem.__cond_eq(env, where, params, alias + "." + @@(f, "$column"), f, "value") }
 		}
-		if @@(E, "$deletion") == "logical"
+		// los folios cuentan también lo borrado con marca: su valor sigue ocupando el índice único
+		if @@(E, "$deletion") == "logical" && not(@@(env, "#withdeleted")) { do elem.__cond_alive(E, alias, where) }
+	}
+
+	// Solo registros sin la marca de borrado
+	elem.__cond_alive::&E, alias, &where
+	{
+		if @@(E, "#external") && @@(E, "$deleted_value") != ""
 		{
-			if @@(E, "#external") && @@(E, "$deleted_value") != ""
-			{
-				do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeletedv")
-				ref lc = list.obj(where, list.count(where) - 1)
-				lc<"value">: @@(E, "$deleted_value")
-			}
-			else { do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeleted") }
+			do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeletedv")
+			ref lc = list.obj(where, list.count(where) - 1)
+			lc<"value">: @@(E, "$deleted_value")
 		}
+		else { do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeleted") }
+		return 1
 	}
 
 	// Lo que el elemento alcanza (ESPEC §3.23): lo anterior más su where y los registros propios (own)
@@ -295,8 +300,12 @@ module "Motor de elementos:"
 		for i = 0; i < list.count(ws)
 		{
 			ref w = list.obj(ws, i)
-			if field.exist(w, "expr") { do elem.__where_expr(env, E, alias, w, where, params) }
-			else { do elem.__cond_in(env, where, params, alias + "." + @@(w, "$column"), @@(w, "&in"), @@(w, "#nullok")) }
+			if field.exist(w, "alive") { do elem.__cond_alive(E, alias, where) }
+			else
+			{
+				if field.exist(w, "expr") { do elem.__where_expr(env, E, alias, w, where, params) }
+				else { do elem.__cond_in(env, where, params, alias + "." + @@(w, "$column"), @@(w, "&in"), @@(w, "#nullok")) }
+			}
 		}
 		return 1
 	}
@@ -869,7 +878,12 @@ module "Motor de elementos:"
 		if isnull(env) { return 0 }
 		ref where = list.create()
 		ref params = record.create()
-		if not(isnull(@@(x, "&element"))) { do elem.__base_where(env, @@(x, "&element"), "t0", where, params) }
+		if not(isnull(@@(x, "&element")))
+		{
+			env<"withdeleted">: 1
+			do elem.__base_where(env, @@(x, "&element"), "t0", where, params)
+			env<"withdeleted">: 0
+		}
 		if grp != ""
 		{
 			ref row = @@(x, "&row")
@@ -1792,7 +1806,9 @@ module "Motor de elementos:"
 	{
 		ref where = list.create()
 		ref qp = record.create()
+		env<"withdeleted">: 1
 		do elem.__base_where(env, E, "t0", where, qp)
+		env<"withdeleted">: 0
 		gn = @@(fo, "$group")
 		if gn != ""
 		{

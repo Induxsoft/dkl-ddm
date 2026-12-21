@@ -185,6 +185,27 @@ model "ddmelem_v14"
 		folio "folio" mask "PED-|0000" optional
 	}
 
+	// 1.4.3: borrado con marca (el folio no se repite) y físico que oculta los marcados
+	element "V14Marca" of "v14_doc"
+	{
+		folio "folio" prefix "Z-" digits 3 by "serie" optional
+		delete logical
+	}
+	element "V14Fisico" of "v14_doc"
+	{
+		delete physical
+		operation "list"
+		{
+			where "sys_deleted" = 0
+			where "serie" = "ZZ"
+		}
+	}
+	element "V14Fisico2" of "v14_doc"
+	{
+		delete physical
+		where "ifnull(sys_deleted, 0) = 0"
+	}
+
 	element "V14Mov" of "v14_mov"
 	{
 		key "id"

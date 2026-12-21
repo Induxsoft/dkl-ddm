@@ -28,6 +28,12 @@ model "v12lab"
 		folio "codigo" mask "M|000" optional
 		default "descripcion" = "concat('Marca de ', user())"
 	}
+	// 1.4.3: la máscara está en una variable de V12
+	element "LabMarcaVar" of "marca"
+	{
+		key "codigo"
+		folio "codigo" mask "LAB_MASCARA" optional
+	}
 	// VD13 = procesar documento de venta (DET01C); su oyente real es mxcfdi/_events/ventas/evhandler.dkl
 	element "LabVenta" of "venta"
 	{
