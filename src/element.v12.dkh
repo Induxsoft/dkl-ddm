@@ -20,7 +20,9 @@
 		own         reglas de @elem_owners (JSON): {"<elemento>": {"all": "<acción que ve todo>", "sql": "SELECT … @iuser"}}
 		            «*» vale para los elementos sin regla propia. sql devuelve los dueños del usuario (una
 		            columna) y recibe @iuser (tuser.sys_pk), @uid y @user
-	Se apagan o cambian poniendo otra función en cfg después de elem.v12.config. @elem_events = 0 apaga los eventos.
+	Se apagan o cambian poniendo otra función en cfg después de elem.v12.config. Los eventos
+	solo se conectan con @elem_events = 1 (lo pone element.v12.entry.dkh si el paquete no lo fija): el enlace CRUD-L
+	también atiende sitios que no son de V12, donde no hay oyentes ni dbr.apps.
 */
 module "Adaptador V12 de elementos:"
 {
@@ -260,10 +262,10 @@ module "Adaptador V12 de elementos:"
 		cfg<"var">: "elem.v12.var"
 		cfg<"mask">: "elem.v12.mask"
 		cfg<"owners">: "elem.v12.owners"
-		cfg<"events">: "elem.v12.events"
+		cfg<"events">: ""
 		if isset("@elem_events")
 		{
-			if @elem_events == 0 { cfg<"events">: "" }
+			if @elem_events == 1 { cfg<"events">: "elem.v12.events" }
 		}
 		if isset("@elem_attachment_dir") { cfg<"attachment_dir">: @elem_attachment_dir }
 		return cfg

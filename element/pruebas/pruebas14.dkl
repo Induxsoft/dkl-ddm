@@ -328,6 +328,8 @@ program "pruebas-element-14"
 	do carga(cfg, "\telement \"P\" of \"t1\" readonly {}\n\telement \"E\" : \"P\" { operation \"save\" {} }", 126, "el descendiente de un readonly tampoco escribe")
 	do carga(cfg, "\telement \"E\" of \"t1\" { @\"a\" as \"a\" json }", 105, "json en una columna que no es de texto")
 	do carga(cfg, "\telement \"E\" of \"t1\" { @\"b\" json }", 0, "json sin alias")
+	do carga(cfg, "\telement \"E\" of \"t1\" { collection \"rs\" : \"t2\" { default \"y\" = \"x\" } }", 0, "default de un renglón tomado de otra columna del mismo renglón")
+	do carga(cfg, "\telement \"E\" of \"t1\" { collection \"rs\" : \"t2\" { default \"y\" = \"zz\" } }", 121, "default de un renglón con un nombre desconocido")
 	do carga(cfg, "\telement \"E\" of \"t1\" { protected \"a\" on \"volar\" }", 104, "protected on una operación que no existe")
 	do carga(cfg, "\telement \"E\" of \"t1\" { protected \"a\" when \"zz\" in (1) }", 104, "protected when un campo que no existe")
 	do carga(cfg, "\telement \"E\" of \"t1\" { protected \"a\"\n operation \"update\" { only \"a\" } }", 122, "only nombra un campo protegido")

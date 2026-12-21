@@ -843,7 +843,7 @@ texto     = "'" { caracter } "'" ;
 | `null`, `isnull(x)` | Comparar con el literal `null` es prueba de nulo (`vence != null`, `estado = null`); `isnull(x)` es lo mismo. Asignar `null` vacía el campo |
 | `input.<nombre>` | Lo que llegó en la petición: un `input` declarado o un campo tal como lo mandó el cliente. Ausente = nulo |
 | `previous.<ruta>` | Valor **guardado** antes de la operación (nulo al crear). En una colección, el renglón guardado con el mismo `sys_pk`, `sys_guid` o clave: `cantidad - previous.cantidad` |
-| `<referencia>.<campo>`, `<ref>.<ref>.<campo>` | Campo de la entidad referida, aunque no esté en la lista de campos declarados. Se consulta solo si la expresión se evalúa. Sin referencia: nulo |
+| `<referencia>.<campo>`, `<ref>.<ref>.<campo>` | Campo de la referencia, a cualquier profundidad. Debe estar en su lista de campos (`@"icliente" as "cliente" : "codigo, nombre, dias_credito"`); si no: **121**. Sin referencia: nulo |
 | `sum(colección, expr[, condición])`; igual `min`, `max`, `avg` | Agregado de una **expresión** por renglón, con condición opcional: `sum(partidas, cantidad * precio, exento = 0)`. Dentro, los nombres son los del renglón. Sigue valiendo `sum(partidas.importe)` |
 | `count(colección, condición)` | Renglones que cumplen: `count(partidas, exento = 1)` |
 | `concat(a, b, …)` | Une texto y números (un nulo es `''`) |
@@ -1522,7 +1522,7 @@ module "venta"
 | `user` | Nombre del usuario de la sesión |
 | `var` | `dbr.vars` (variables del sistema y del paquete). Además, `var('user.pk')` (llave de `tuser`), `var('user.uid')`, `var('user.name')` y `var('user.ids')` |
 | `mask` | Autocódigo: `folio "referencia" mask "PED-|0000"` |
-| `events` | Los oyentes registrados para la `action` de la operación: `pre_<acción>` antes de la transacción, `pos_<acción>` dentro y `ext_<acción>` al final. Reciben la salida con los nombres expuestos y también con los de columna; lo que un `pos_` cambie en ella vuelve al documento. Operación sin `action`: no hay eventos. Se apagan con `@elem_events = 0` en el punto de entrada (un paquete que los dispara por su cuenta en ganchos) |
+| `events` | Los oyentes registrados para la `action` de la operación: `pre_<acción>` antes de la transacción, `pos_<acción>` dentro y `ext_<acción>` al final. Reciben la salida con los nombres expuestos y también con los de columna; lo que un `pos_` cambie en ella vuelve al documento. Operación sin `action`: no hay eventos. Los enciende `element.v12.entry.dkh`; se apagan con `@elem_events = 0` en el punto de entrada (un paquete que los dispara por su cuenta en ganchos). Un programa que usa `elem.v12.config` o `element.crudl.dkh` sin ese punto de entrada (por ejemplo, un sitio con base propia) no los tiene, salvo que defina `@elem_events = 1` e incluya `dbr.apps.dkl` y `dbr.events.dkl` |
 | `owners` | La regla de `@elem_owners` (abajo). `own` sin regla es **219**: no se adivina quién ve qué |
 | `attachment_dir` | `@elem_attachment_dir` del punto de entrada |
 

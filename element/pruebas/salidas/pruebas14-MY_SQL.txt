@@ -49,6 +49,8 @@ OK     readonly admite una operación nowrite [0]
 OK     el descendiente de un readonly tampoco escribe [126]
 OK     json en una columna que no es de texto [105]
 OK     json sin alias [0]
+OK     default de un renglón tomado de otra columna del mismo renglón [0]
+OK     default de un renglón con un nombre desconocido [121]
 OK     protected on una operación que no existe [104]
 OK     protected when un campo que no existe [104]
 OK     only nombra un campo protegido [122]
@@ -297,5 +299,5 @@ OK     el tope no se queda en la conexión
 OK     dos renglones
 OK     después de un informe se puede escribir
 
-Pasan: 279  Fallan: 0
+Pasan: 281  Fallan: 0
 

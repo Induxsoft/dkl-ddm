@@ -19,6 +19,16 @@ module "Expresiones de elementos:"
 		return containschar(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")
 	}
 
+	// ¿st tiene el campo, referencia, virtual o colección «name»? Mientras se carga, una parte de st puede no existir
+	// todavía, y field.exist sobre un nulo falla (y || no corta)
+	elem.x.__tiene::&st, que, name
+	{
+		if not(field.exist(st, que)) { return @false }
+		ref q = @@(st, "&" + que)
+		if isnull(q) { return @false }
+		return field.exist(q, name)
+	}
+
 	elem.x.__tok::&l, t, v
 	{
 		new k {}
@@ -157,8 +167,8 @@ module "Expresiones de elementos:"
 	// Comprueba un nombre de campo en la estructura (campos, compute, virtual)
 	elem.x.__field::&st, name, expr
 	{
-		if field.exist(@@(st, "&fields"), name) { return @@(st, "$fields/" + name + "/type") }
-		if field.exist(@@(st, "&virtuals"), name) { return @@(st, "$virtuals/" + name + "/type") }
+		if elem.x.__tiene(st, "fields", name) { return @@(st, "$fields/" + name + "/type") }
+		if elem.x.__tiene(st, "virtuals", name) { return @@(st, "$virtuals/" + name + "/type") }
 		do elem.__err(121, "'" + name + "' no es un campo en la expresión: " + expr)
 		return ""
 	}
@@ -190,7 +200,7 @@ module "Expresiones de elementos:"
 		for j = 0; j < list.count(segs) - 1
 		{
 			sg = list.str(segs, j)
-			if not(field.exist(@@(cur, "&refs"), sg)) { do elem.__err(121, "'" + sg + "' no es una referencia en la expresión: " + expr) }
+			if not(elem.x.__tiene(cur, "refs", sg)) { do elem.__err(121, "'" + sg + "' no es una referencia en la expresión: " + expr) }
 			ref cur = @@(cur, "&refs/" + sg)
 		}
 		last = list.str(segs, list.count(segs) - 1)
@@ -283,7 +293,7 @@ module "Expresiones de elementos:"
 							cname = list.str(pp, 0)
 							cf = ""
 							if list.count(pp) > 1 { cf = list.str(pp, 1) }
-							if not(field.exist(@@(st, "&collections"), cname)) { do elem.__err(121, "'" + cname + "' no es una colección en: " + expr) }
+							if not(elem.x.__tiene(st, "collections", cname)) { do elem.__err(121, "'" + cname + "' no es una colección en: " + expr) }
 							if lv != "count"
 							{
 								if cf == "" { do elem.__err(120, tv + "() espera coleccion.campo en: " + expr) }
@@ -444,9 +454,9 @@ module "Expresiones de elementos:"
 					if contains(tv, ".") { return @true }
 					if field.exist(st, "refs")
 					{
-						if field.exist(@@(st, "&refs"), tv) { return @true }
+						if elem.x.__tiene(st, "refs", tv) { return @true }
 					}
-					if field.exist(@@(st, "&fields"), tv) || field.exist(@@(st, "&virtuals"), tv)
+					if elem.x.__tiene(st, "fields", tv) || elem.x.__tiene(st, "virtuals", tv)
 					{
 						ty = elem.x.__field(st, tv, tv)
 						if ty == "date" || ty == "datetime" { return @true }
@@ -520,7 +530,7 @@ module "Expresiones de elementos:"
 			hay = 0
 			if field.exist(cur, "refs")
 			{
-				if field.exist(@@(cur, "&refs"), sg)
+				if elem.x.__tiene(cur, "refs", sg)
 				{
 					ref cur = @@(cur, "&refs/" + sg)
 					hay = 1
@@ -528,7 +538,7 @@ module "Expresiones de elementos:"
 			}
 			if hay == 0 && field.exist(cur, "parts")
 			{
-				if field.exist(@@(cur, "&parts"), sg)
+				if elem.x.__tiene(cur, "parts", sg)
 				{
 					ref cur = @@(cur, "&parts/" + sg)
 					hay = 1
@@ -538,7 +548,7 @@ module "Expresiones de elementos:"
 		}
 		last = list.str(segs, m - 1)
 		esref = 0
-		if field.exist(cur, "refs") { esref = field.exist(@@(cur, "&refs"), last) }
+		if field.exist(cur, "refs") { esref = elem.x.__tiene(cur, "refs", last) }
 		if esref
 		{
 			n<"ref">: 1
@@ -547,7 +557,7 @@ module "Expresiones de elementos:"
 		}
 		if field.exist(cur, "parts")
 		{
-			if field.exist(@@(cur, "&parts"), last)
+			if elem.x.__tiene(cur, "parts", last)
 			{
 				n<"ref">: 1
 				n<"ty">: "n"
@@ -555,11 +565,11 @@ module "Expresiones de elementos:"
 			}
 		}
 		ty = ""
-		if field.exist(@@(cur, "&fields"), last) { ty = @@(cur, "$fields/" + last + "/type") }
+		if elem.x.__tiene(cur, "fields", last) { ty = @@(cur, "$fields/" + last + "/type") }
 		else
 		{
 			hayv = 0
-			if field.exist(cur, "virtuals") { hayv = field.exist(@@(cur, "&virtuals"), last) }
+			if field.exist(cur, "virtuals") { hayv = elem.x.__tiene(cur, "virtuals", last) }
 			if hayv == 0
 			{
 				if m > 1 { do elem.__err(121, "'" + last + "' no es un campo declarado de la referencia ('" + path + "'; agréguelo a su lista de campos) en la expresión: " + expr) }
@@ -813,7 +823,7 @@ module "Expresiones de elementos:"
 	elem.x.__esref::&st, name
 	{
 		if not(field.exist(st, "refs")) { return @false }
-		return field.exist(@@(st, "&refs"), name)
+		return elem.x.__tiene(st, "refs", name)
 	}
 
 	// sum|min|max|avg(coleccion.campo), sum|min|max|avg(coleccion, expresión[, condición]), count(coleccion[, condición])
@@ -826,7 +836,7 @@ module "Expresiones de elementos:"
 		ref pp = split(nm, ".")
 		cn = list.str(pp, 0)
 		hay = 0
-		if field.exist(st, "collections") { hay = field.exist(@@(st, "&collections"), cn) }
+		if field.exist(st, "collections") { hay = elem.x.__tiene(st, "collections", cn) }
 		if hay == 0 { do elem.__err(121, "'" + cn + "' no es una colección en: " + expr) }
 		ref cst = @@(st, "&collections/" + cn)
 		new n {}
@@ -1057,7 +1067,7 @@ module "Expresiones de elementos:"
 			if carga
 			{
 				hay = 0
-				if field.exist(st, "refs") { hay = field.exist(@@(st, "&refs"), sg) }
+				if field.exist(st, "refs") { hay = elem.x.__tiene(st, "refs", sg) }
 				if hay
 				{
 					ref st = @@(st, "&refs/" + sg)

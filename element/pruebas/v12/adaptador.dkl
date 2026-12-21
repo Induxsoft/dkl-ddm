@@ -92,7 +92,11 @@ program "prueba-adaptador-v12"
 	do dbr.events.register(db0, "DET01C", @@(args, "$oyente"))
 
 	@elem_owners = '{"*": {"all": "NOEXISTE", "sql": "SELECT sys_pk FROM agente WHERE uf_iuser = @iuser"}}'
+	ref cfg0 = elem.v12.config(@@(args, "$modelo"), "")
+	do verifica(@@(cfg0, "$events") == "", "sin @elem_events no se conectan los eventos de V12 (sitios con base propia)")
+	@elem_events = 1
 	ref cfg = elem.v12.config(@@(args, "$modelo"), "")
+	do verifica(@@(cfg, "$events") == "elem.v12.events", "con @elem_events = 1 sí")
 
 	do print("== own, privilegio y eventos")
 	ref l = corre(cfg, "LabVenta", "list", "{}", "{}", 0, "lista de las ventas propias")

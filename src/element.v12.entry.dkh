@@ -32,6 +32,8 @@
 #include "element.crudl.dkh"
 
 if not(isset("@path_root")) { @path_root = "" }
+// Eventos pre_/pos_/ext_ de la acción de cada operación (ESPEC §12.6). @elem_events = 0 en el paquete los apaga
+if not(isset("@elem_events")) { @elem_events = 1 }
 
 if @@(@http_context, "$session/user/ids") == ""
 {
