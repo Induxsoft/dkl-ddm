@@ -26,6 +26,9 @@
 */
 module "Adaptador V12 de elementos:"
 {
+	// element.crudl.dkh lo mira: un sitio puede usar ese enlace sin este adaptador
+	@elem_v12_adapter = 1
+
 	// Contexto de acción de V12 (@@_action_context) propio de esta operación. dbr.apps.action.grant solo lo crea si no
 	// existe, y con varias acciones en la misma petición se quedaba con la primera.
 	elem.v12.__contexto::&ctx, a

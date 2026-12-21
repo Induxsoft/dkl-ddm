@@ -1,0 +1,46 @@
+#include "dkli.dkh"
+#!
+/*
+	crudl-sin-v12.dkl — el enlace CRUD-L en un sitio con base propia: ddm-element.dkh y element.crudl.dkh, sin element.v12.dkh.
+	Lo corre correr-v12.sh. Con 1.4.0 y 1.4.1, elem.crudl.config fallaba aquí («elem.v12.setup no reconocida»).
+*/
+program "prueba-crudl-sin-v12"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "text.dkh"
+	#include "crudl/crudl.dk"
+	#include "ddm-element.dkh"
+	#include "element.crudl.dkh"
+
+	@fallas = 0
+	verifica::cond, nombre
+	{
+		if not(cond) { @fallas = @fallas + 1 }
+		do print(ifstr(cond, "OK     ", "FALLA  ") + nombre)
+		return 1
+	}
+
+	new us {}
+	us<"name">: "ana"
+	new se {}
+	se<"user*">: us
+	new hc {}
+	hc<"session*">: se
+	new rq {}
+	rq<"get*">: record.create()
+	new hd {}
+	hd<"document_root">: "."
+	hd<"PATH_TRANSLATED">: "./app/entry-point.dkl"
+	rq<"headers*">: hd
+	hc<"request*">: rq
+	ref @http_context = hc
+	@path_root = ""
+	@base_path = ""
+	ref cfg = elem.crudl.config("v12lab.ddm")
+	do verifica(@@(cfg, "$user") == "ana", "sin adaptador: user() es el usuario de la sesión, como texto")
+	do verifica(not(field.exist(cfg, "events")), "sin adaptador: no hay eventos de V12")
+	do verifica(not(field.exist(cfg, "owners")), "sin adaptador: own no llama al adaptador")
+	do print("Fallan: " + str(@fallas))
+}

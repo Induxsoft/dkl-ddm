@@ -49,7 +49,12 @@ module "Enlace CRUD-L de elementos:"
 		cfg<"engine">: "MY_SQL"
 		cfg<"db*">: @null
 		cfg<"own_db">: @false
-		do elem.v12.setup(cfg)
+		// Sin element.v12.dkh (un sitio con ddm-element.dkh y este enlace) no hay adaptador: quedan los valores de siempre y
+		// el sitio pone los suyos en @elem_cfg (ESPEC §8.6)
+		cfg<"authorize">: "elem.v12.authorize"
+		cfg<"user">: @@(@http_context, "$session/user/name")
+		if isset("@elem_attachment_dir") { cfg<"attachment_dir">: @elem_attachment_dir }
+		if isset("@elem_v12_adapter") { do elem.v12.setup(cfg) }
 		return cfg
 	}
 

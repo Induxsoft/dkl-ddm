@@ -11,4 +11,6 @@ for f in "$RAIZ"/*; do b=$(basename "$f"); case $b in connections.xml|element.*|
 ln -s "$CFDI/mxcfdi" "$RUN/mxcfdi"; ln -s "$CNN" "$RUN/connections.xml"
 for f in "$SRC"/element.* "$SRC"/ddm-element.dkh "$AQUI"/*.dkl "$AQUI"/*.ddm; do ln -sf "$f" "$RUN/"; done
 rm -f "$RUN/ddm.dkh" "$RUN/induxsoft.abstracts.ddm"; ln -s "$SRC/ddm.dkh" "$SRC/induxsoft.abstracts.ddm" "$RUN/"
-cd "$RUN" && DEVKRON_CULTURE=es-MX "${DKL:-/opt/devkron2/dkl}" adaptador.dkl qn="$QN" modelo=v12lab.ddm oyente=oyente.dkl -hide-log 2>&1
+cd "$RUN" && export DEVKRON_CULTURE=es-MX
+"${DKL:-/opt/devkron2/dkl}" crudl-sin-v12.dkl -hide-log 2>&1
+"${DKL:-/opt/devkron2/dkl}" adaptador.dkl qn="$QN" modelo=v12lab.ddm oyente=oyente.dkl -hide-log 2>&1

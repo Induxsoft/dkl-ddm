@@ -1514,7 +1514,7 @@ module "venta"
 
 ### 12.6 Adaptador de V12 (`src/element.v12.dkh`, 1.4)
 
-`elem.v12.setup(cfg)` conecta las funciones del §8.6; lo llaman `elem.v12.config` y el enlace CRUD-L, así que un paquete no escribe nada.
+`elem.v12.setup(cfg)` conecta las funciones del §8.6; lo llaman `elem.v12.config` y el enlace CRUD-L (este, solo si el programa incluye `element.v12.dkh`), así que un paquete no escribe nada. Un sitio con `ddm-element.dkh` y `element.crudl.dkh`, sin el adaptador, pone sus funciones en `@elem_cfg` después de `elem.crudl.bind`.
 
 | `cfg.` | En V12 |
 |---|---|
