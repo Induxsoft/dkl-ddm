@@ -3,7 +3,7 @@
 	element.client.dkh — descripción de un elemento para el cliente declarativo (element.client.js, ESPEC §14.2).
 	elem.client_meta(S, nombre) devuelve un registro JSON con campos, compute/virtual (expresiones del mini lenguaje,
 	que el cliente evalúa con su propio intérprete), default, referencias (con el elemento de búsqueda), partes,
-	colecciones, operaciones (write, when, confirm) y summary. No incluye ganchos ni nada de la base.
+	colecciones, operaciones (write, when, only, confirm), guardas de protected, archivos (attachment) y summary. No incluye ganchos ni nada de la base.
 */
 module "Descripción de elementos para el cliente:"
 {
@@ -20,6 +20,31 @@ module "Descripción de elementos para el cliente:"
 		return ""
 	}
 
+	// Guardas protected … on/when (1.4): [{on: [operaciones], when: {field, in, nullok}}]
+	elem.client.__guards::&m, &d
+	{
+		if not(field.exist(m, "guards")) { return 0 }
+		ref out = list.create()
+		ref gl = @@(m, "&guards")
+		for i = 0; i < list.count(gl)
+		{
+			ref g = list.obj(gl, i)
+			new o {}
+			o<"on*">: @@(g, "&ops")
+			if field.exist(g, "when")
+			{
+				new w {}
+				w<"field">: @@(g, "$when/field")
+				w<"in*">: @@(g, "&when/in")
+				if @@(g, "#when/nullok") { w<"nullok">: 1 }
+				o<"when*">: w
+			}
+			do list.add(out, o)
+		}
+		d<"guards*">: out
+		return 1
+	}
+
 	elem.client.__struct::&S, &st
 	{
 		new m {}
@@ -34,6 +59,7 @@ module "Descripción de elementos para el cliente:"
 			if @@(f, "$type") == "decimal" { d<"scale">: @@(f, "#scale") }
 			d<"protected">: if(@@(f, "#protected"), 1, 0)
 			if elem.__has(f, "computed") { d<"computed">: 1 }
+			do elem.client.__guards(f, d)
 			fields<list.str(fk, i) + "*">: d
 		}
 		m<"fields*">: fields
@@ -61,6 +87,7 @@ module "Descripción de elementos para el cliente:"
 				ref par2 = list.create()
 				do list.addstr(par2, list.str(vk, i))
 				do list.addstr(par2, @@(vs, "$" + list.str(vk, i) + "/expr"))
+				do list.addstr(par2, @@(vs, "$" + list.str(vk, i) + "/type"))
 				do list.add(vl, par2)
 			}
 		}
@@ -91,6 +118,7 @@ module "Descripción de elementos para el cliente:"
 			rd<"keys*">: @@(r, "&keys")
 			rd<"fields*">: list.create_from_fields(@@(r, "&fields"))
 			rd<"protected">: if(@@(r, "#protected"), 1, 0)
+			do elem.client.__guards(r, rd)
 			refs<list.str(rk, i) + "*">: rd
 		}
 		m<"refs*">: refs
@@ -103,7 +131,11 @@ module "Descripción de elementos para el cliente:"
 			ref sn = list.create_from_fields(ss)
 			for i = 0; i < list.count(sn)
 			{
-				out<list.str(sn, i) + "*">: elem.client.__struct(S, @@(ss, "&" + list.str(sn, i)))
+				ref sst = @@(ss, "&" + list.str(sn, i))
+				ref sm = elem.client.__struct(S, sst)
+				if @@(sst, "#protected") { sm<"protected">: 1 }
+				do elem.client.__guards(sst, sm)
+				out<list.str(sn, i) + "*">: sm
 			}
 			m<sk + "*">: out
 		}
@@ -132,11 +164,29 @@ module "Descripción de elementos para el cliente:"
 				new w {}
 				w<"field">: @@(o, "$when/field")
 				w<"in*">: @@(o, "&when/in")
+				if @@(o, "#when/nullok") { w<"nullok">: 1 }
 				d<"when*">: w
 			}
+			if field.exist(o, "only") { d<"only*">: @@(o, "&only") }
 			ops<list.str(ok, i) + "*">: d
 		}
 		m<"operations*">: ops
+		if @@(E, "#view_only") { m<"readonly">: 1 }
+		if field.exist(E, "attachments")
+		{
+			ref am = record.create()
+			ref as = @@(E, "&attachments")
+			ref ak = list.create_from_fields(as)
+			for i = 0; i < list.count(ak)
+			{
+				ref a = @@(as, "&" + list.str(ak, i))
+				new ad {}
+				ad<"accept*">: @@(a, "&accept")
+				ad<"max">: @@(a, "#max")
+				am<list.str(ak, i) + "*">: ad
+			}
+			m<"attachments*">: am
+		}
 		ref sm = record.create()
 		ref ss = @@(E, "&summaries")
 		if not(isnull(ss))

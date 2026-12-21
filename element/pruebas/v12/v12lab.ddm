@@ -1,0 +1,46 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "v12lab"
+{
+	// Vista de prueba de tres tablas de core-erp (no se instala: las tablas ya existen en el laboratorio V12)
+	#include "induxsoft.abstracts.ddm"
+	entity "agente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(100)
+	}
+	entity "marca" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"descripcion" string(100)
+	}
+	entity "venta" : "TableModel"
+	{
+		@"documento" int required
+		@"referencia" string(25) unique required
+		@"notas" memo
+		@"iagente" ref:"agente"
+		@"statusadministrativo" int
+	}
+	element "LabMarca" of "marca"
+	{
+		key "codigo"
+		folio "codigo" mask "M|000" optional
+		default "descripcion" = "concat('Marca de ', user())"
+	}
+	// VD13 = procesar documento de venta (DET01C); su oyente real es mxcfdi/_events/ventas/evhandler.dkl
+	element "LabVenta" of "venta"
+	{
+		key "referencia"
+		@"documento" as "tipo"
+		own "iagente"
+		operation "procesar" action "VD13"
+		{
+			set "notas" = "concat('Procesada por ', user(), '; decimales ', var('FXCA001', 2), ' ', var('LAB_NO_EXISTE', 'x'))"
+		}
+		operation "autorizar" action "VD14"
+		{
+			set "statusadministrativo" = 2
+		}
+	}
+}

@@ -1,22 +1,59 @@
 #!
 /*
-	element.v12.dkh — adaptador V12 del motor element (prototipo 2026-12-17, sin probar dentro de un sitio V12)
-	Requiere además: dbr.apps.dkl y dbr.security.dkl de la raíz V12 (dbr.apps.action.grant usa dbr.security.isauth);
-	element.v12.entry.dkh ya los incluye. Si la comprobación misma falla (función no registrada), responde 500 con la
+	element.v12.dkh — adaptador V12 del motor element. Aquí va todo lo de V12: el motor es genérico y lo llama por los
+	punteros a función de la configuración (ESPEC §9).
+	Requiere además: dbr.apps.dkl, dbr.security.dkl, dbr.events.dkl, dbr.vars.dkl y dbr.folios.dkl de la raíz V12
+	(element.v12.entry.dkh ya los incluye). Si la comprobación misma falla (función no registrada), responde 500 con la
 	causa en lugar de 204.
 
 	Uso en un paquete V12 (p. ej. en api.dkl del paquete):
 		ref cfg = elem.v12.config(path.concat(@pack_dir, "_install/ddm/elementos.ddm"), "")
 		do elem.api.handle(cfg)
+
+	Qué resuelve cada puntero (1.4):
+		authorize   acción de la operación = privilegio de V12 (dbr.apps.action.grant), con su propio contexto de acción
+		events      pre_/pos_/ext_<acción> de V12 (dbr.apps.action.pre/pos/ext) y su registro en sys_app_log
+		user()      nombre del usuario de la sesión
+		var('X')    variable de V12 (globalvar y uservarval); 'user.pk' (tuser.sys_pk), 'user.uid',
+		            'user.name' y 'user.ids' son los de la sesión
+		mask        folio … mask "PREFIJO|0000": autocódigo de V12 (dbr.autocode)
+		own         reglas de @elem_owners (JSON): {"<elemento>": {"all": "<acción que ve todo>", "sql": "SELECT … @iuser"}}
+		            «*» vale para los elementos sin regla propia. sql devuelve los dueños del usuario (una
+		            columna) y recibe @iuser (tuser.sys_pk), @uid y @user
+	Se apagan o cambian poniendo otra función en cfg después de elem.v12.config. @elem_events = 0 apaga los eventos.
 */
 module "Adaptador V12 de elementos:"
 {
+	// Contexto de acción de V12 (@@_action_context) propio de esta operación. dbr.apps.action.grant solo lo crea si no
+	// existe, y con varias acciones en la misma petición se quedaba con la primera.
+	elem.v12.__contexto::&ctx, a
+	{
+		ref c = dbr.apps.action.create_context(a)
+		c<"elem">: 1
+		c<"context/database*">: @@(ctx, "&database")
+		if not(isnull(@@(ctx, "&eventdata/input"))) { c<"context/input*">: @@(ctx, "&eventdata/input") }
+		c<"element_id">: 0
+		if elem.__has(@@(ctx, "&previous"), "sys_pk") { c<"element_id">: @@(ctx, "#previous/sys_pk") }
+		return c
+	}
+
 	// Autorización por acción: la acción de la operación (action "ID") es el privilegio de V12
 	elem.v12.authorize::&ctx
 	{
 		a = @@(ctx, "$action")
 		if a == "" { return 1 }
+		// el contexto que hubiera puesto una pantalla de V12 se conserva; el de otra operación de element, no
+		ref ajeno = @null
+		if isset("@@_action_context")
+		{
+			if not(isnull(@@_action_context))
+			{
+				if not(field.exist(@@_action_context, "elem")) { ref ajeno = @@_action_context }
+			}
+		}
+		do elem.v12.__contexto(ctx, a)
 		do dbr.apps.action.grant(a)
+		if not(isnull(ajeno)) { ref @@_action_context = ajeno }
 		return 1
 		exception
 		{
@@ -28,6 +65,210 @@ module "Adaptador V12 de elementos:"
 		}
 	}
 
+	// Documento como lo esperan los oyentes de V12: sus nombres expuestos más el nombre de cada columna
+	elem.v12.__salida::&ctx
+	{
+		ref doc = @@(ctx, "&doc")
+		new out {}
+		if isnull(doc) { return out }
+		ref ks = list.create_from_fields(doc)
+		for i = 0; i < list.count(ks)
+		{
+			do elem.__cp(doc, list.str(ks, i), out, list.str(ks, i))
+		}
+		ref E = @@(ctx, "&element")
+		ref fs = @@(E, "&fields")
+		ref fk = list.create_from_fields(fs)
+		for i = 0; i < list.count(fk)
+		{
+			fn = list.str(fk, i)
+			col = @@(fs, "$" + fn + "/column")
+			if col != "" && not(field.exist(out, col)) && field.exist(doc, fn) { do elem.__cp(doc, fn, out, col) }
+		}
+		ref rs = @@(E, "&refs")
+		ref rk = list.create_from_fields(rs)
+		for i = 0; i < list.count(rk)
+		{
+			rn = list.str(rk, i)
+			col = @@(rs, "$" + rn + "/column")
+			if col != "" && not(field.exist(out, col)) && elem.__has(doc, rn) { do elem.__cp(@@(doc, "&" + rn), "sys_pk", out, col) }
+		}
+		return out
+	}
+
+	// Lo que un oyente cambió en la salida (por el nombre expuesto o por el de la columna) vuelve al documento
+	elem.v12.__regresa::&ctx, &antes, &out
+	{
+		ref doc = @@(ctx, "&doc")
+		ref fs = @@(ctx, "&element/fields")
+		ref fk = list.create_from_fields(fs)
+		for i = 0; i < list.count(fk)
+		{
+			fn = list.str(fk, i)
+			col = @@(fs, "$" + fn + "/column")
+			if elem.v12.__cambio(antes, out, fn) { do elem.__cp(out, fn, doc, fn) }
+			else
+			{
+				if col != fn && col != "" && not(field.exist(fs, col))
+				{
+					if elem.v12.__cambio(antes, out, col) { do elem.__cp(out, col, doc, fn) }
+				}
+			}
+		}
+		return 1
+	}
+
+	elem.v12.__cambio::&a, &b, k
+	{
+		if not(field.exist(b, k)) { return @false }
+		ha = elem.__has(a, k)
+		hb = elem.__has(b, k)
+		if ha != hb { return @true }
+		if not(ha) { return @false }
+		if field.typeof(b, k) == 3 { return @false }
+		return field.dstr(a, k, "") != field.dstr(b, k, "")
+	}
+
+	// Eventos de V12 de la acción: antes (pre_), dentro de la transacción (pos_) y después de confirmar (ext_)
+	elem.v12.events::&ctx
+	{
+		a = @@(ctx, "$action")
+		if a == "" { return 1 }
+		fase = @@(ctx, "$event/phase")
+		if fase == "before"
+		{
+			ref ajeno = @null
+			if isset("@@_action_context")
+			{
+				if not(isnull(@@_action_context))
+				{
+					if not(field.exist(@@_action_context, "elem")) { ref ajeno = @@_action_context }
+				}
+			}
+			ctx<"v12_ajeno*">: ajeno
+			ctx<"v12*">: elem.v12.__contexto(ctx, a)
+			do dbr.apps.action.pre(a)
+			return 1
+		}
+		ref @@_action_context = @@(ctx, "&v12")
+		ref out = elem.v12.__salida(ctx)
+		if fase == "within"
+		{
+			ref antes = elem.__copy(out)
+			do dbr.apps.action.pos(out)
+			do elem.v12.__regresa(ctx, antes, out)
+			return 1
+		}
+		do dbr.apps.action.ext(out)
+		if not(isnull(@@(ctx, "&v12_ajeno"))) { ref @@_action_context = @@(ctx, "&v12_ajeno") }
+		return 1
+	}
+
+	// Llave (tuser.sys_pk) del usuario de la sesión de V12; 0 si no hay
+	elem.v12.iuser::&db
+	{
+		new p { @"sid": dbr.getSID(db) }
+		return dbr.num(db, "SELECT IFNULL(MAX(iuser), 0) FROM sys_session WHERE sys_guid = @sid", p)
+	}
+
+	elem.v12.user::&ctx
+	{
+		u = @@(@http_context, "$session/user/name")
+		if u == "" { return 0 }
+		ctx<"value">: u
+		return 1
+	}
+
+	elem.v12.var::&ctx
+	{
+		n = @@(ctx, "$name")
+		if tolower(n) == "user.pk"
+		{
+			ref dbu = @@(ctx, "&database")
+			ctx<"value">: str(elem.v12.iuser(dbu))
+			return 1
+		}
+		if isanyword(tolower(n), "user.uid,user.name,user.ids")
+		{
+			v = field.dstr(@http_context, "session/user/" + right(tolower(n), 5), "")
+			if v == "" { return 0 }
+			ctx<"value">: v
+			return 1
+		}
+		ref db = @@(ctx, "&database")
+		v = dbr.vars.getd(db, n, "\t(sin valor)\t")
+		if v == "\t(sin valor)\t" { return 0 }
+		ctx<"value">: v
+		return 1
+	}
+
+	// folio … mask "PREFIJO|0000": el siguiente autocódigo de V12
+	elem.v12.mask::&ctx
+	{
+		ref db = @@(ctx, "&database")
+		ref c = dbr.autocode.info(@@(ctx, "$mask"))
+		if @@(c, "#positions") < 1 { do elem.__err(219, "La máscara '" + @@(ctx, "$mask") + "' no es de autocódigo de V12 (PREFIJO|0000)") }
+		c<"start">: 1
+		c<"separator">: ""
+		ctx<"value">: dbr.autocode.new(db, @@(ctx, "$table"), @@(ctx, "$column"), c)
+		return 1
+	}
+
+	// own: dueños que puede ver el usuario de la sesión, según @elem_owners. Sin regla no se adivina: es un error
+	elem.v12.owners::&ctx
+	{
+		en = @@(ctx, "$event/element")
+		if not(isset("@elem_owners")) { do elem.__err(219, "'" + en + "' declara own y el paquete no define @elem_owners") }
+		ref reglas = from.json(@elem_owners)
+		ref r = @null
+		ref ks = list.create_from_fields(reglas)
+		for i = 0; i < list.count(ks)
+		{
+			if tolower(list.str(ks, i)) == tolower(en) { ref r = @@(reglas, "&" + list.str(ks, i)) }
+		}
+		if isnull(r) { ref r = @@(reglas, "&*") }
+		if isnull(r) { do elem.__err(219, "@elem_owners no tiene regla para '" + en + "'") }
+		ref db = @@(ctx, "&database")
+		if @@(r, "$all") != ""
+		{
+			if dbr.security.isauth(db, @@(r, "$all"))
+			{
+				ctx<"all">: 1
+				return 1
+			}
+		}
+		new p {}
+		p<"iuser">: elem.v12.iuser(db)
+		p<"uid">: field.dstr(@http_context, "session/user/uid", "")
+		p<"user">: @@(@http_context, "$session/user/name")
+		ref t = dbr.table(db, @@(r, "$sql"), p)
+		if isnull(t) { return 0 }
+		ref ol = list.create()
+		for i = 0; i < table.rows(t)
+		{
+			do list.addstr(ol, cell.str(t, i, 0))
+		}
+		ctx<"owners*">: ol
+		return 1
+	}
+
+	// Punteros de V12 en una configuración (los usan elem.v12.config y el enlace CRUD-L)
+	elem.v12.setup::&cfg
+	{
+		cfg<"authorize">: "elem.v12.authorize"
+		cfg<"user">: "elem.v12.user()"
+		cfg<"var">: "elem.v12.var"
+		cfg<"mask">: "elem.v12.mask"
+		cfg<"owners">: "elem.v12.owners"
+		cfg<"events">: "elem.v12.events"
+		if isset("@elem_events")
+		{
+			if @elem_events == 0 { cfg<"events">: "" }
+		}
+		if isset("@elem_attachment_dir") { cfg<"attachment_dir">: @elem_attachment_dir }
+		return cfg
+	}
+
 	// Configuración con la conexión de la sesión de V12 (no se cierra al terminar)
 	elem.v12.config::models, cachedir
 	{
@@ -36,11 +277,10 @@ module "Adaptador V12 de elementos:"
 		cfg<"models">: models
 		cfg<"cache">: cachedir
 		cfg<"engine">: "MY_SQL"
-		cfg<"authorize">: "elem.v12.authorize"
-		cfg<"user">: @@(@http_context, "$session/idp/user")
 		cfg<"elements">: ""
 		cfg<"db*">: @@(@http_context, "&session/idp/database")
 		cfg<"own_db">: @false
+		do elem.v12.setup(cfg)
 		return cfg
 	}
 }

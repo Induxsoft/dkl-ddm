@@ -12,6 +12,9 @@
 //                                   data-text, columns, empty-search) y show-option-text en Select, si la vista no los declaró;
 //                                   (0.4) y tab-exit (salir con Tab en los bordes y con Esc; edit-table beta.9)
 // (0.5) Antes de enviar un formulario confirma la celda que se está editando en sus edit-table (no se pierde al Guardar)
+// (0.6, dkl-ddm 1.4) expresiones con null, isnull(), concat(), upper(), lower(), trim(), padleft(), padright() y agregados
+// con expresión y condición; guardas protected … on/when y operation { only }; input[type=file] de un attachment toma su
+// accept y su tamaño máximo. user(), var(), addDays(), input. y previous. los calcula solo el servidor
 //   form[data-el-filter]            (0.3, listas) los filtros se aplican al cambiar, como en V12; vuelve a la página 1
 //   th[data-el-sort="campo"]        (0.3, listas) ordena por ese campo (order=campo / campo:desc) y lo marca
 // Recalcula compute/virtual en vivo, aplica default al elegir una referencia (consulta ?_view=buscar-<elemento>),
@@ -66,6 +69,7 @@
           if (!tk[p] || tk[p++].t !== ')') throw new Error('falta )');
           return { k: 'call', f: t.v.toLowerCase(), args };
         }
+        if (/^null$/i.test(t.v)) return { k: 'null' };
         return { k: 'id', v: t.v };
       }
       throw new Error('símbolo inesperado: ' + t.v);
@@ -101,14 +105,36 @@
     });
     return (fn === 'avg' && rows.length) ? acc / rows.length : acc;
   }
-  function ev(n, r) {
+  // 0.6: valores vacíos (null, sin valor o texto vacío de un control) y texto de un valor, como en el servidor
+  const vacio = (v) => v === null || v === undefined || v === '';
+  const NUMERICOS = ['int', 'long', 'decimal', 'double', 'float', 'bool', 'numeric', 'smallint', 'bigint'];
+  const texto = (v) => vacio(v) ? '' : (typeof v === 'boolean' ? (v ? '1' : '0') : (typeof v === 'number' ? String(fix(v)) : String(v)));
+  // Valor de un nodo sin convertir a número: un campo de texto conserva su texto ('007' no es 7)
+  function crudo(n, r, st) {
+    if (n.k === 'null') return null;
+    if (n.k === 'id') {
+      const v = get(r, n.v); const f = st && st.fields && st.fields[n.v];
+      return vacio(v) ? null : (f && NUMERICOS.includes(f.type) ? num(v) : v);
+    }
+    return ev(n, r, st);
+  }
+  function rellena(n, r, st, izq) {
+    const t = texto(crudo(n.args[0], r, st)); const w = num(ev(n.args[1], r, st)); const c = n.args[2] ? texto(crudo(n.args[2], r, st)) : ' ';
+    return izq ? t.padStart(w, c) : t.padEnd(w, c);
+  }
+  function ev(n, r, st) {
     switch (n.k) {
       case 'num': case 'str': return n.v;
+      case 'null': return null;
       case 'id': return num(get(r, n.v));
-      case 'neg': return -num(ev(n.a, r));
-      case 'not': return ev(n.a, r) ? 0 : 1;
+      case 'neg': return -num(ev(n.a, r, st));
+      case 'not': return ev(n.a, r, st) ? 0 : 1;
       case 'bin': {
-        const a = ev(n.a, r), b = ev(n.b, r);
+        if (['=', '==', '!=', '<>'].includes(n.op) && (n.a.k === 'null' || n.b.k === 'null')) {
+          const nulo = vacio(crudo(n.a.k === 'null' ? n.b : n.a, r, st));
+          return (nulo === (n.op === '=' || n.op === '==')) ? 1 : 0;
+        }
+        const a = ev(n.a, r, st), b = ev(n.b, r, st);
         switch (n.op) {
           case '+': return fix(num(a) + num(b));
           case '-': return fix(num(a) - num(b));
@@ -131,29 +157,45 @@
         if (['sum', 'count', 'min', 'max', 'avg'].includes(f)) {
           const path = A[0] && A[0].k === 'id' ? A[0].v : '';
           const dot = path.indexOf('.');
-          return agg(f, get(r, dot < 0 ? path : path.slice(0, dot)), dot < 0 ? '' : path.slice(dot + 1));
+          const col = dot < 0 ? path : path.slice(0, dot);
+          if (A.length === 1) return agg(f, get(r, col), dot < 0 ? '' : path.slice(dot + 1));
+          // sum(col, expresión[, condición]) y count(col, condición): sobre cada renglón
+          const sub = st && st.collections && st.collections[col];
+          const cond = f === 'count' ? A[1] : A[2];
+          const filas = (Array.isArray(get(r, col)) ? get(r, col) : []).filter((x) => !cond || ev(cond, x, sub));
+          if (f === 'count') return filas.length;
+          const vals = filas.map((x) => ({ v: crudo(A[1], x, sub) })).filter((x) => !(vacio(x.v) && f !== 'sum'));
+          return agg(f, vals, 'v');
         }
-        if (f === 'round') return round(num(ev(A[0], r)), A[1] ? num(ev(A[1], r)) : 0);
-        if (f === 'abs') return Math.abs(num(ev(A[0], r)));
-        if (f === 'if') return ev(A[0], r) ? ev(A[1], r) : ev(A[2], r);
-        if (f === 'ifnull') { const v = A[0].k === 'id' ? get(r, A[0].v) : ev(A[0], r); return (v === null || v === undefined || v === '') ? ev(A[1], r) : num(v); }
-        if (f === 'not') return ev(A[0], r) ? 0 : 1;
-        throw new Error('función solo del servidor: ' + f); // next, now, today, hours, days
+        if (f === 'round') return round(num(ev(A[0], r, st)), A[1] ? num(ev(A[1], r, st)) : 0);
+        if (f === 'abs') return Math.abs(num(ev(A[0], r, st)));
+        if (f === 'if') return ev(A[0], r, st) ? crudo(A[1], r, st) : crudo(A[2], r, st);
+        if (f === 'ifnull') { const v = crudo(A[0], r, st); return vacio(v) ? crudo(A[1], r, st) : num(v); }
+        if (f === 'not') return ev(A[0], r, st) ? 0 : 1;
+        if (f === 'isnull') return vacio(crudo(A[0], r, st)) ? 1 : 0;
+        if (f === 'concat') return A.map((x) => texto(crudo(x, r, st))).join('');
+        if (f === 'upper' || f === 'lower' || f === 'trim') {
+          const v = crudo(A[0], r, st); if (vacio(v)) return null;
+          return f === 'upper' ? texto(v).toUpperCase() : (f === 'lower' ? texto(v).toLowerCase() : texto(v).trim());
+        }
+        if (f === 'padleft') return rellena(n, r, st, true);
+        if (f === 'padright') return rellena(n, r, st, false);
+        throw new Error('función solo del servidor: ' + f); // next, now, today, hours, days, adddays, user, var
       }
     }
     throw new Error('expresión no válida');
   }
-  function compile(src) {
-    const SERVER = ['next', 'now', 'today', 'hours', 'days'];
-    const onlyServer = (n) => !!n && ((n.k === 'call' && SERVER.includes(n.f)) || [n.a, n.b].concat(n.args || []).some(onlyServer));
-    try { const tree = parse(src); return onlyServer(tree) ? null : (r) => ev(tree, r); } catch (e) { return null; }
+  function compile(src, st) {
+    const SERVER = ['next', 'now', 'today', 'hours', 'days', 'adddays', 'user', 'var'];
+    const onlyServer = (n) => !!n && ((n.k === 'call' && SERVER.includes(n.f)) || (n.k === 'id' && /^(input|previous)\./i.test(n.v)) || [n.a, n.b].concat(n.args || []).some(onlyServer));
+    try { const tree = parse(src); return onlyServer(tree) ? null : (r) => ev(tree, r, st); } catch (e) { return null; }
   }
 
   // ------------------------------------------------------------------ nombres con puntos ↔ documento
   const isRow = (t) => /^n?[0-9]+$/.test(t || '');
   function controls(form) {
     const own = form.id ? Array.from(document.querySelectorAll('[form="' + form.id + '"][name]')) : [];
-    return Array.from(form.querySelectorAll('[name]')).concat(own);
+    return Array.from(form.querySelectorAll('[name]')).concat(own).filter((c) => c.type !== 'file');
   }
   const nameOf = (c) => c.getAttribute('name') || '';
   function valueOf(c) {
@@ -216,8 +258,10 @@
 
   // ------------------------------------------------------------------ cálculo (mismo orden que el motor)
   function prepare(st) {
-    st.__c = (st.computes || []).map(([f, x]) => [f, compile(x)]).filter((p) => p[1]);
-    st.__v = (st.virtuals || []).map(([f, x]) => [f, compile(x)]).filter((p) => p[1]);
+    // un resultado para un campo numérico se deja como número (un valor del formulario llega como texto)
+    const tipo = (f, t, fn) => fn && (NUMERICOS.includes(t || (st.fields && st.fields[f] && st.fields[f].type)) ? (r) => num(fn(r)) : fn);
+    st.__c = (st.computes || []).map(([f, x]) => [f, tipo(f, '', compile(x, st))]).filter((p) => p[1]);
+    st.__v = (st.virtuals || []).map(([f, x, t]) => [f, tipo(f, t, compile(x, st))]).filter((p) => p[1]);
     Object.values(st.collections || {}).forEach(prepare);
     Object.values(st.parts || {}).forEach(prepare);
   }
@@ -270,14 +314,16 @@
       return doc;
     }
 
+    const enWhen = (w, doc) => { const v = get(doc, w.field); const x0 = (v !== null && typeof v === 'object') ? (v.sys_pk ?? Object.values(v)[0]) : v; return vacio(x0) ? !!w.nullok : w.in.some((x) => String(x) === String(x0)); };
+    // 0.6: guardas protected … on "operaciones" when "campo" in (…). Un renglón nuevo cuenta como alta
+    const guarded = (m, op, doc) => !!(m && m.guards && m.guards.some((g) => (!g.on || !g.on.length || g.on.includes(op)) && (!g.when || (op !== 'create' && enWhen(g.when, doc)))));
     function allowed(op, doc) {
       const o = meta.operations[op];
       if (!o) return false;
       if (!id && op !== 'create' && op !== 'calcular' && !(o.write === 0 && !o.standard)) return false;
       if (id && op === 'create') return false;
       if (!o.when) return true;
-      const v = doc[o.when.field];
-      return o.when.in.some((x) => String(x) === String(v));
+      return enWhen(o.when, doc);
     }
     function gates(doc) {
       document.querySelectorAll('[data-el-op]').forEach((e) => {
@@ -286,14 +332,19 @@
         targets.forEach((t) => { if ('disabled' in t) t.disabled = !ok; t.toggleAttribute('data-el-disabled', !ok); });
       });
       // el formulario se edita solo si se puede guardar (create si es nuevo, update si existe)
-      const edit = allowed(id ? 'update' : 'create', doc);
+      const opDoc = id ? 'update' : 'create';
+      const edit = allowed(opDoc, doc);
+      const only = meta.operations[opDoc] && meta.operations[opDoc].only;
       controls(form).forEach((c) => {
         if (c.type === 'hidden') return;
         const parts = nameOf(c).split('.');
-        let st = meta, fname = parts[0];
-        if (parts.length >= 3 && isRow(parts[1]) && meta.collections[parts[0]]) { st = meta.collections[parts[0]]; fname = parts[2]; }
+        let st = meta, fname = parts[0], op1 = opDoc, reg = doc;
+        if (parts.length >= 3 && isRow(parts[1]) && meta.collections[parts[0]]) { st = meta.collections[parts[0]]; fname = parts[2]; op1 = /^n/.test(parts[1]) ? 'create' : opDoc; reg = (doc[parts[0]] || []).find((x) => x.__row === parts[1]) || {}; }
         const fd = st.fields[fname], rd = st.refs && st.refs[fname];
-        const ro = !edit || (fd && fd.protected) || (rd && rd.protected);
+        // el miembro de la raíz al que pertenece el control: campo, referencia, parte o colección
+        const raiz = meta.fields[parts[0]] || (meta.refs && meta.refs[parts[0]]) || (meta.parts && meta.parts[parts[0]]) || (meta.collections && meta.collections[parts[0]]);
+        const ro = !edit || (fd && fd.protected) || (rd && rd.protected) || (raiz && raiz.protected) || (only && raiz && !only.includes(parts[0]))
+          || guarded(raiz, opDoc, doc) || (st !== meta && (guarded(fd, op1, reg) || guarded(rd, op1, reg)));
         if (c.tagName === 'EDIT-TABLE') {
           // edit-table (form-associated): disabled lo deja en ReadOnly (formDisabledCallback); no se envía, y no hace
           // falta, porque la operación no está permitida
@@ -463,6 +514,14 @@
       if (!allowed(op, readDoc(form, meta)) || !ask(op)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
     }, true);
 
+    // 0.6: input[type=file] de un attachment: accept y tamaño máximo declarados (el servidor los vuelve a revisar)
+    Object.entries(meta.attachments || {}).forEach(([f, a]) => {
+      form.querySelectorAll('input[type=file][name="' + f + '"]').forEach((c) => {
+        if (!c.hasAttribute('accept') && a.accept && a.accept.length) c.setAttribute('accept', a.accept.join(','));
+        c.addEventListener('change', () => { const x = c.files && c.files[0]; c.setCustomValidity(x && a.max && x.size > a.max * 1048576 ? 'El archivo pesa más de ' + a.max + ' MB' : ''); if (x) c.reportValidity(); });
+      });
+    });
+
     form.__el = { recalc, meta, readDoc: () => readDoc(form, meta), allowed: (op) => allowed(op, readDoc(form, meta)) };
     recalc();
   }
@@ -549,7 +608,7 @@
     });
   }
   global.ElementClient = {
-    version: '0.5',
+    version: '0.6',
     parse, compile, tokens, readDoc, calc,
     register(meta) {
       prepare(meta);

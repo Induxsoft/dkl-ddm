@@ -80,3 +80,32 @@ test('hours() y days() son solo del servidor', () => {
   assert.equal(EC.compile('hours(now(), fecha)'), null);
   assert.equal(EC.compile('days(a, b)'), null);
 });
+
+test('1.4: null, textos y agregados con expresión y condición', () => {
+  const st = { fields: { a: { type: 'decimal' }, serie: { type: 'string' }, numero: { type: 'int' } }, collections: { p: { fields: { x: { type: 'decimal' }, y: { type: 'decimal' }, k: { type: 'string' }, ex: { type: 'bool' } } } } };
+  const f = (x, r = {}) => EC.compile(x, st)(r);
+  assert.equal(f('a = null', { a: 0 }), 0);
+  assert.equal(f('a = null', { a: '' }), 1);
+  assert.equal(f('a != null and a > 1', { a: '2' }), 1);
+  assert.equal(f('isnull(serie)', {}), 1);
+  assert.equal(f("concat(serie, '-', padleft(numero, 6, '0'), ' ', cliente.nombre)", { serie: '007', numero: '12', cliente: { nombre: 'Uno' } }), '007-000012 Uno');
+  assert.equal(f("concat('x', a, null)", { a: '10.50' }), 'x10.5');
+  assert.equal(f("padright('ab', 4, '.')"), 'ab..');
+  assert.equal(f('upper(trim(serie))', { serie: ' ab ' }), 'AB');
+  assert.equal(f("if(a > 3, 'alto', 'bajo')", { a: 5 }), 'alto');
+  const p = [{ x: 2, y: 3, k: 'a', ex: 0 }, { x: '1', y: '4.5', k: 'b', ex: 1 }];
+  assert.equal(f('sum(p, x * y)', { p }), 10.5);
+  assert.equal(f('sum(p, x, ex = 0 or isnull(ex))', { p }), 2);
+  assert.equal(f("count(p, k = 'b')", { p }), 1);
+  assert.equal(f('max(p, x * 10)', { p }), 20);
+  assert.equal(f('sum(p, x)', {}), 0);
+  for (const x of ["user()", "var('X', 1)", 'addDays(fecha, 3)', 'input.motivo', "concat('a', previous.estado)"]) assert.equal(EC.compile(x, st), null, x);
+});
+
+test('1.4: el resultado de un campo numérico es número aunque el formulario dé texto', () => {
+  const m = { name: 'n', fields: { a: { type: 'decimal' }, b: { type: 'decimal' }, t: { type: 'decimal' } }, computes: [['t', 'if(a > 1, b, 0)']], virtuals: [['v', "if(a > 1, 'sí', 'no')", 'string']], collections: {}, parts: {} };
+  EC.register(m);
+  const d = { a: '2', b: '3.50' };
+  EC.calc(EC.get('n'), d);
+  assert.equal(d.t, 3.5); assert.equal(d.v, 'sí');
+});

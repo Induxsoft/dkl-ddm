@@ -13,6 +13,7 @@
 		PUT    /<prefijo>/<elemento>                  save (por clave)
 		PUT    /<prefijo>/<elemento>/<id>             update (requiere sys_recver)
 		DELETE /<prefijo>/<elemento>/<id>             delete
+		GET    /<prefijo>/<elemento>/<id>/<campo>     archivo de un attachment (1.4, ESPEC §3.22)
 		POST   /<prefijo>/<elemento>/<id>/<op>        operación propia (id "-" para una operación sin documento, p. ej. nowrite)
 	Informes y tableros (dkl-ddm 1.3, D107/D108; ya no cuelgan del elemento): el «elemento» de la ruta es _report o
 	_dashboard y el «id», el nombre (opaco; puede llevar punto).
@@ -24,6 +25,8 @@
 	ESPEC-report-dashboard §6); en un tablero junta el plan, el resultado de cada ejecución y el valor de cada kpi.
 	muestra=1 con formato=xml: XML de muestra para diseñar (a lo más 3 renglones o elementos).
 	Requiere además element.xml.dkh para formato=xml.
+	Con multipart/form-data (1.4): el campo «data» trae el documento en JSON y cada archivo va en un campo con el nombre de su
+	attachment. Sin «data», cada campo del formulario es un campo del documento.
 	Parámetros de ruta esperados en request/get: element, id, op.
 	Respuesta: el sobre de elem.run con el código HTTP de elem.http_status.
 */
@@ -272,6 +275,96 @@ module "Endpoint REST de elementos:"
 		return p
 	}
 
+	// Archivos de un multipart/form-data que son de un attachment del elemento: {campo: {name, type, path}}
+	elem.api.__files::&E
+	{
+		ref out = record.create()
+		ref l = @@(@http_context, "&request/files")
+		if isnull(l) || not(field.exist(E, "attachments")) { return out }
+		ref at = @@(E, "&attachments")
+		for i = 0; i < list.count(l)
+		{
+			ref f = list.obj(l, i)
+			if field.exist(at, @@(f, "$field")) && @@(f, "$filename") != ""
+			{
+				new o {}
+				o<"name">: @@(f, "$filename")
+				o<"path">: @@(f, "$temp_file")
+				o<"type">: elem.api.__mime(@@(f, "$headers_string"))
+				out<@@(f, "$field") + "*">: o
+			}
+		}
+		return out
+	}
+
+	elem.api.__mime::h
+	{
+		i = findstr(h, "content-type:")
+		if i < 0 { return "" }
+		t = substring(h, i + 13, length(h) - i - 13)
+		ref p = split(replace(replace(t, "\r", "\n"), ";", "\n"), "\n")
+		return trim(list.str(p, 0))
+	}
+
+	// Documento que llega: JSON en el cuerpo, o multipart (campo «data» en JSON, o los campos del formulario)
+	elem.api.__input::
+	{
+		if not(contains(tolower(@@(@http_context, "$request/headers/CONTENT_TYPE")), "multipart/form-data"))
+		{
+			body = @@(@http_context, "$request/POST_STRING")
+			if trim(body) == "" { return record.create() }
+			ref j = from.json(body)
+			return j
+		}
+		ref po = @@(@http_context, "&request/post")
+		ref d = record.create()
+		if isnull(po) { return d }
+		if trim(@@(po, "$data")) != ""
+		{
+			ref j = from.json(@@(po, "$data"))
+			return j
+		}
+		ref ks = list.create_from_fields(po)
+		for i = 0; i < list.count(ks)
+		{
+			d<list.str(ks, i)>: @@(po, "$" + list.str(ks, i))
+		}
+		return d
+	}
+
+	// Entrega el archivo de un attachment: siempre como descarga y sin que el navegador adivine el tipo
+	elem.api.__file::&cfg, ename, campo, &params
+	{
+		ref res = elem.attachment(cfg, ename, campo, params)
+		if not(@@(res, "#ok"))
+		{
+			do elem.api.__json(res, elem.http_status(res))
+			return 0
+		}
+		do elem.api.__sendfile(@@(res, "&data"))
+		return 1
+	}
+
+	elem.api.__sendfile::&f
+	{
+		if field.exist(f, "bytes") { ref by = @@(f, "&bytes") }
+		else { ref by = file.rbytes(@@(f, "$path")) }
+		@http_context<"response/headers/content-type">: @@(f, "$type")
+		@http_context<"response/headers/x-content-type-options">: "nosniff"
+		@http_context<"response/headers/content-disposition">: "attachment; filename*=UTF-8''" + elem.api.__uri(@@(f, "$name"))
+		@http_context<"response/http_status">: "200"
+		@http_context<"response/headers/status">: "200"
+		@http_context<"response/output">: "binary"
+		@http_context<"response/binary*">: by
+		return 1
+	}
+
+	elem.api.__uri::s
+	{
+		do _map_function(-1, "System.Uri", "EscapeDataString", "elem.__uriesc", "System.String", "$")
+		return elem.__uriesc(s)
+	}
+
 	// Atiende la petición actual. cfg: el de elem.config, más "elements" (lista permitida, "" = todas)
 	elem.api.handle::&cfg
 	{
@@ -288,9 +381,8 @@ module "Endpoint REST de elementos:"
 			do elem.api.__json(elem.api.__error(201, "El elemento '" + ename + "' no está expuesto"), 404)
 			return 0
 		}
-		body = @@(@http_context, "$request/POST_STRING")
 		ref input = record.create()
-		if trim(body) != "" { ref input = from.json(body) }
+		if metodo != "GET" { ref input = elem.api.__input() }
 		ref params = record.create()
 		operacion = ""
 		if metodo == "GET"
@@ -358,6 +450,9 @@ module "Endpoint REST de elementos:"
 		// nombre canónico del elemento (la ruta puede llegar en minúsculas)
 		ref EE = elem.element(elem.model(cfg), ename)
 		ename = @@(EE, "$name")
+		if metodo == "GET" && operacion == "read" && op != "" { return elem.api.__file(cfg, ename, op, params) }
+		if field.exist(cfg, "files") { do field.remove(cfg, "files") }
+		if metodo != "GET" { cfg<"files*">: elem.api.__files(EE) }
 		ref res = elem.run(cfg, ename, operacion, params, input)
 		if metodo == "GET" && (operacion == "read" || operacion == "list")
 		{
@@ -370,7 +465,8 @@ module "Endpoint REST de elementos:"
 		{
 			m = last_error()
 			do pop_exception()
-			do elem.api.__json(elem.api.__error(elem.__errcode(m), elem.__errmsg(m)), 500)
+			ref er = elem.api.__error(elem.__errcode(m), elem.__errmsg(m))
+			do elem.api.__json(er, elem.http_status(er))
 			return 0
 		}
 	}

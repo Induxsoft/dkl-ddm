@@ -13,6 +13,10 @@ program "pruebas-element-14"
 	#include "../../src/element.expr.dkh"
 	#include "../../src/element.query.dkh"
 	#include "../../src/element.engine.dkh"
+	#include "../../src/element.sample.dkh"
+	#include "../../src/element.xml.dkh"
+	#include "../../src/element.api.dkh"
+	#include "../../src/element.client.dkh"
 
 	@pasan = 0
 	@fallas = 0
@@ -224,6 +228,42 @@ program "pruebas-element-14"
 			do pop_exception()
 			return elem.__errcode(@carga_msg)
 		}
+	}
+
+	// Petición simulada al endpoint: {status, text, output, ctype, body}
+	pide::&cfg, metodo, el, id, op, &post, &files, cuerpo
+	{
+		new hc {}
+		new rq {}
+		new hd {}
+		hd<"REQUEST_METHOD">: metodo
+		if not(isnull(post))
+		{
+			hd<"CONTENT_TYPE">: "multipart/form-data; boundary=x"
+			rq<"post*">: post
+			rq<"files*">: files
+		}
+		rq<"headers*">: hd
+		new g {}
+		g<"element">: el
+		if id != "" { g<"id">: id }
+		if op != "" { g<"op">: op }
+		rq<"get*">: g
+		rq<"POST_STRING">: cuerpo
+		hc<"request*">: rq
+		new rs {}
+		new rh {}
+		rs<"headers*">: rh
+		hc<"response*">: rs
+		ref @http_context = hc
+		do elem.api.handle(cfg)
+		new r {}
+		r<"status">: val(@@(hc, "$response/http_status"))
+		r<"output">: @@(hc, "$response/output")
+		r<"ctype">: @@(hc, "$response/headers/content-type")
+		if @@(r, "$output") == "text" { r<"body*">: from.json(@@(hc, "$response/text")) }
+		else { r<"bytes*">: @@(hc, "&response/binary") }
+		return r
 	}
 
 	ref args = commandline("=")
@@ -537,6 +577,56 @@ program "pruebas-element-14"
 	@guardados = ""
 	do exito(cfg, "V14Cliente", "delete", "{\"key\":{\"codigo\":\"C2\"}}", "{}", "borrado físico")
 	do verifica(@guardados == "delete:ref-n.png,", "el borrado se lleva el archivo")
+
+	do print("== endpoint: archivos, readonly y sobre")
+	cfg<"attachment">: ""
+	fpng = @adj + "/subida.tmp"
+	do elem.__wbytes(fpng, elem.__b64bytes(png))
+	new po {}
+	po<"data">: "{\"codigo\":\"H1\",\"rfc\":\"h1\",\"activo\":0}"
+	new fu {}
+	fu<"field">: "foto"
+	fu<"filename">: "logo.png"
+	fu<"temp_file">: fpng
+	fu<"size">: 69
+	fu<"headers_string">: "Content-Disposition: form-data; name=\"foto\"; filename=\"logo.png\"\r\nContent-Type: image/png\r\n"
+	ref fl = list.create()
+	do list.add(fl, fu)
+	ref h = pide(cfg, "POST", "v14cliente", "", "", po, fl, "")
+	do verifica(@@(h, "#status") == 200 && elem.__starts(@@(h, "$body/data/foto"), "v14cliente/foto/"), "POST multipart con el archivo y el documento en data")
+	hid = @@(h, "$body/data/sys_pk")
+	ref h = pide(cfg, "GET", "V14Cliente", hid, "foto", @null, @null, "")
+	ref bb = @@(h, "&bytes")
+	do verifica(@@(h, "#status") == 200 && @@(h, "$output") == "binary" && @@(h, "$ctype") == "image/png" && not(isnull(bb)), "GET del archivo")
+	ref h = pide(cfg, "GET", "V14Cliente", hid, "nombre", @null, @null, "")
+	do num(h, "status", 404, "GET de un campo que no es archivo")
+	new po2 {}
+	po2<"nombre">: "por formulario"
+	po2<"sys_recver">: "1"
+	ref h = pide(cfg, "PUT", "V14Cliente", hid, "", po2, list.create(), "")
+	do verifica(@@(h, "#status") == 200 && @@(h, "$body/data/nombre") == "por formulario" && @@(h, "$body/data/foto") != "", "PUT multipart sin data: los campos del formulario")
+	fu<"filename">: "malo.html"
+	po<"data">: "{\"codigo\":\"H2\",\"rfc\":\"h2\"}"
+	ref h = pide(cfg, "POST", "V14Cliente", "", "", po, fl, "")
+	do num(h, "status", 422, "un tipo no admitido: 422")
+	ref h = pide(cfg, "POST", "V14Consulta", "", "", @null, @null, "{\"codigo\":\"X\"}")
+	do num(h, "status", 404, "alta en un readonly: 404")
+	ref h = pide(cfg, "DELETE", "V14Cliente", hid, "", @null, @null, "")
+	do num(h, "status", 200, "DELETE se lleva el archivo")
+	ref h = pide(cfg, "GET", "NoExiste", "", "", @null, @null, "")
+	do num(h, "status", 404, "un elemento que no existe: 404")
+
+	do print("== descripción para el cliente")
+	ref cm = elem.client_meta(elem.model(cfg), "V14Doc")
+	jm = to.json(cm)
+	do verifica(contains(jm, "\"guards\":[{\"on\":[\"update\"]}]"), "guarda on")
+	do verifica(contains(jm, "\"only\":[\"notas\",\"referencia\"]"), "only de la operación")
+	do verifica(contains(jm, "\"nullok\":1"), "null en when")
+	do file.wtext(@adj + "/meta-v14.json", jm)
+	ref cm = elem.client_meta(elem.model(cfg), "V14Cliente")
+	do verifica(contains(to.json(cm), "\"attachments\":{\"foto\":{\"accept\":[\".png\",\"application/pdf\"],\"max\":1}}"), "accept y max del archivo")
+	ref cm = elem.client_meta(elem.model(cfg), "V14Consulta")
+	do verifica(@@(cm, "#readonly") == 1 && not(field.exist(@@(cm, "&operations"), "update")), "readonly sin operaciones que escriben")
 
 	do print("== informes from sql")
 	cfg<"report_cache">: 0

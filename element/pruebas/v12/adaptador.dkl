@@ -1,0 +1,139 @@
+#include "dkli.dkh"
+#!
+/*
+	adaptador.dkl — prueba de element.v12.dkh contra una base V12 de laboratorio (nunca de producción): privilegios, contexto
+	por acción, eventos pre_/pos_/ext_ con el oyente real de mxcfdi (ext_VD13), user(), var(), mask y own.
+	Lo corre correr-v12.sh desde una raíz V12 (dbr.apps.dkl, mxcfdi…):  dkl adaptador.dkl qn=<conexión> modelo=<v12lab.ddm> oyente=<oyente.dkl>
+*/
+program "prueba-adaptador-v12"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "crudl/mysql.dbr.dkh"
+	#include "dbr.apps.dkl"
+	#include "dbr.security.dkl"
+	#include "dbr.events.dkl"
+	#include "dbr.vars.dkl"
+	#include "dbr.folios.dkl"
+	#include "ddm-element.dkh"
+	#include "element.v12.dkh"
+
+	@pasan = 0
+	@fallas = 0
+
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	corre::&cfg, el, op, p, i, codigo, nombre
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		c = 0
+		if not(@@(res, "#ok")) { c = @@(res, "#error/code") }
+		if not(verifica(c == codigo, nombre + ifstr(codigo == 0, "", " [" + str(codigo) + "]"))) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	ref args = commandline("=")
+	qn = @@(args, "$qn")
+	// sesión de V12 simulada: el usuario 1 con una sesión abierta
+	ref db0 = dbr.open(qn)
+	sid = replace(uuid(), "-", "")
+	ref db = dbr.alter_id(qn, "ADMIN", "ADMINISTRADOR", sid)
+	new hc {}
+	new rq {}
+	rq<"get*">: record.create()
+	rq<"post*">: record.create()
+	new hd {}
+	rq<"headers*">: hd
+	hc<"request*">: rq
+	new rs {}
+	new rh {}
+	rs<"headers*">: rh
+	hc<"response*">: rs
+	new us {}
+	us<"uid">: "ADMIN"
+	us<"name">: "ADMIN"
+	us<"ids">: sid
+	new ip {}
+	ip<"database*">: db
+	new se {}
+	se<"user*">: us
+	se<"idp*">: ip
+	hc<"session*">: se
+	ref @http_context = hc
+
+	do dbr.execute(db0, "UPDATE agente SET uf_iuser = 1 LIMIT 1", @null)
+	iag = dbr.num(db0, "SELECT sys_pk FROM agente WHERE uf_iuser = 1 LIMIT 1", @null)
+	idoc = dbr.num(db0, "SELECT MAX(sys_pk) FROM venta WHERE documento = 4", @null)
+	new q {}
+	q<"id">: idoc
+	q<"ag">: iag
+	do dbr.execute(db0, "UPDATE venta SET iagente = NULL", @null)
+	do dbr.execute(db0, "UPDATE venta SET iagente = @ag, statusadministrativo = 1 WHERE sys_pk = @id", q)
+	// el oyente real de mxcfdi solo actúa si hay un emisor predeterminado (dato ficticio)
+	do dbr.execute(db0, "DELETE FROM mxcfdi_emisor WHERE nic = 'LAB'", @null)
+	do dbr.execute(db0, "DELETE FROM marca WHERE codigo LIKE 'M0%'", @null)
+	do dbr.execute(db0, "DELETE FROM sys_action_log WHERE action IN ('VD13', 'VD14')", @null)
+	do dbr.execute(db0, "INSERT INTO mxcfdi_emisor (sys_guid, sys_timestamp, nic, cti, pwd, predet) VALUES (REPLACE(UUID(), '-', ''), NOW(), 'LAB', 'x', 'x', 1)", @null)
+	do verifica(dbr.num(db0, "SELECT COUNT(*) FROM sys_event_handlers WHERE sender_id = 'DET01C' AND include_script = 'mxcfdi/_events/ventas/evhandler.dkl'", @null) == 1, "el oyente de mxcfdi está registrado para DET01C")
+	do dbr.events.register(db0, "DET01C", @@(args, "$oyente"))
+
+	@elem_owners = '{"*": {"all": "NOEXISTE", "sql": "SELECT sys_pk FROM agente WHERE uf_iuser = @iuser"}}'
+	ref cfg = elem.v12.config(@@(args, "$modelo"), "")
+
+	do print("== own, privilegio y eventos")
+	ref l = corre(cfg, "LabVenta", "list", "{}", "{}", 0, "lista de las ventas propias")
+	do verifica(@@(l, "#data/total") == 1, "own: solo la del agente del usuario")
+	hc<"oyente">: ""
+	ref r = corre(cfg, "LabVenta", "procesar", "{\"id\":" + str(idoc) + "}", "{}", 0, "operación con la acción VD13")
+	do verifica(@@(r, "$data/notas") == "Procesada por ADMIN; decimales 4 x", "user() y var() de V12: " + @@(r, "$data/notas"))
+	do verifica(@@(hc, "$oyente") == "pre_VD13|pos_VD13:4:" + str(idoc) + "|ext_VD13:4:" + str(idoc) + "|", "tres eventos con el documento por nombre de columna: " + @@(hc, "$oyente"))
+	do verifica(@@(hc, "$response/headers/location") == "/!/mxcfdi/emision/ventas/factura/?doc=" + str(idoc), "el oyente real de mxcfdi manda a facturar: " + @@(hc, "$response/headers/location"))
+	do verifica(dbr.num(db0, "SELECT COUNT(*) FROM sys_action_log WHERE action = 'VD13' AND element = 'DET01C' AND element_id = @id AND error = 0", q) == 1, "bitácora de acciones de V12")
+	hc<"oyente">: ""
+	ref r = corre(cfg, "LabVenta", "autorizar", "{\"id\":" + str(idoc) + "}", "{}", 0, "otra acción en la misma petición (VD14)")
+	do verifica(@@(hc, "$oyente") == "pre_VD14|pos_VD14:4:" + str(idoc) + "|ext_VD14:4:" + str(idoc) + "|", "cada operación con su propio contexto: " + @@(hc, "$oyente"))
+	do verifica(dbr.str(db0, "SELECT notas FROM venta WHERE sys_pk = @id", q) == "cambiada por el oyente", "lo que cambia un pos_ (por nombre de columna) se guarda")
+
+	do print("== rechazos")
+	hc<"oyente_falla">: "pre_VD13"
+	do corre(cfg, "LabVenta", "procesar", "{\"id\":" + str(idoc) + "}", "{}", 211, "pre_ rechaza")
+	hc<"oyente_falla">: "pos_VD13"
+	do corre(cfg, "LabVenta", "procesar", "{\"id\":" + str(idoc) + "}", "{}", 211, "pos_ rechaza")
+	do verifica(dbr.str(db0, "SELECT notas FROM venta WHERE sys_pk = @id", q) == "cambiada por el oyente", "y revierte la transacción")
+	hc<"oyente_falla">: "ext_VD13"
+	ref r = corre(cfg, "LabVenta", "procesar", "{\"id\":" + str(idoc) + "}", "{}", 0, "ext_ con error no revierte")
+	do verifica(contains(to.json(r), "\"code\":401"), "y deja la advertencia 401")
+	hc<"oyente_falla">: ""
+	do dbr.execute(db0, "UPDATE sitem SET itemid = 'VD13_X' WHERE itemid = 'VD13'", @null)
+	do corre(cfg, "LabVenta", "procesar", "{\"id\":" + str(idoc) + "}", "{}", 204, "sin el privilegio VD13")
+	do dbr.execute(db0, "UPDATE sitem SET itemid = 'VD13' WHERE itemid = 'VD13_X'", @null)
+
+	do print("== own con privilegio que ve todo, máscara y usuario")
+	@elem_owners = '{"LabVenta": {"all": "VD13", "sql": "SELECT sys_pk FROM agente WHERE uf_iuser = @iuser"}}'
+	ref l = corre(cfg, "LabVenta", "list", "{}", "{}", 0, "lista con el privilegio que ve todo")
+	do verifica(@@(l, "#data/total") > 50, "ve todas: " + str(@@(l, "#data/total")))
+	@elem_owners = '{"Otro": {"sql": "SELECT 1"}}'
+	do corre(cfg, "LabVenta", "list", "{}", "{}", 219, "own sin regla no se adivina")
+	ref a = corre(cfg, "LabMarca", "create", "{}", "{}", 0, "marca con autocódigo")
+	do verifica(@@(a, "$data/codigo") == "M001", "mask M|000: " + @@(a, "$data/codigo"))
+	do verifica(@@(a, "$data/descripcion") == "Marca de ADMIN", "default con user()")
+	ref a = corre(cfg, "LabMarca", "create", "{}", "{\"descripcion\":\"Otra\"}", 0, "segunda marca")
+	do verifica(@@(a, "$data/codigo") == "M002", "la siguiente: " + @@(a, "$data/codigo"))
+
+	do print("")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+}

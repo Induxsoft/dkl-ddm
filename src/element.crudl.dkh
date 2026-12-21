@@ -16,9 +16,11 @@
 		GET  ./?_view=meta            descripción del elemento para el cliente (JSON)
 		GET  ./?_view=informe-<nombre>[&formato=csv|json]  informe declarado (report) con filtros, totales, impresión y CSV
 		GET  ./<id>/   read           GET ./_new/  blank
+		GET  ./<id>/?_view=archivo-<campo>   archivo de un attachment (1.4)
 		POST ./_new/   create         POST ./<id>/  update (CRUD-L lo trata como PATCH)
 		POST ./<id>/<operación>/      operación propia (CRUD-L la entrega en _view)
 		DELETE ./<id>/ delete
+	Un formulario con enctype="multipart/form-data" sube el archivo de un attachment en <input type="file" name="<campo>">.
 	Formularios HTML planos: nombres con puntos (cliente.codigo, renglones.<fila>.cantidad) → objetos y colecciones.
 	Respuesta JSON: {"ok":1,"data":…}; con Accept text/html solo data, y los errores van por rise_error(<HTTP>, …).
 */
@@ -45,10 +47,9 @@ module "Enlace CRUD-L de elementos:"
 		cfg<"models">: rutas
 		cfg<"cache">: ""
 		cfg<"engine">: "MY_SQL"
-		cfg<"authorize">: "elem.v12.authorize"
-		cfg<"user">: @@(@http_context, "$session/user/name")
 		cfg<"db*">: @null
 		cfg<"own_db">: @false
+		do elem.v12.setup(cfg)
 		return cfg
 	}
 
@@ -421,6 +422,9 @@ module "Enlace CRUD-L de elementos:"
 				p<"order*">: lo
 			}
 		}
+		// archivos de un attachment: los <input type="file" name="<campo>"> del formulario (ESPEC §3.22)
+		if field.exist(@elem_cfg, "files") { do field.remove(@elem_cfg, "files") }
+		if not(isnull(input)) { @elem_cfg<"files*">: elem.api.__files(elem.element(elem.model(@elem_cfg), elemento)) }
 		ref res = elem.run(@elem_cfg, elemento, op, p, input)
 		if op == "delete" && @@(res, "#ok") == 1 && elem.crudl.es_html() { do elem.crudl.__a_lista(params) }
 		if @@(res, "#ok") != 1 && not(isnull(input))
@@ -546,7 +550,7 @@ module "Enlace CRUD-L de elementos:"
 		for i = 0; i < list.count(kn)
 		{
 			new o {}
-			o<"t">: ifstr(i == 0, @@(gr, "$title"), elem.crudl.__cap(list.str(kn, i)))
+			o<"t">: ifstr(i == 0 && @@(gr, "$title") != "", @@(gr, "$title"), elem.crudl.__cap(replace(list.str(kn, i), "_", " ")))
 			o<"k">: list.str(kn, i)
 			do list.add(out, o)
 		}
@@ -1034,8 +1038,28 @@ module "Enlace CRUD-L de elementos:"
 		return elem.crudl.run(db, "list", @elem_name, params, @null)
 	}
 
+	// GET ./<id>/?_view=archivo-<campo>: el archivo de un attachment
+	elem.crudl.archivo::&db, &params, campo
+	{
+		@elem_cfg<"db*">: db
+		new p {}
+		p<"id">: val(field.dstr(params, "_entity_id", "0"))
+		ref res = elem.attachment(@elem_cfg, @elem_name, campo, p)
+		if @@(res, "#ok") != 1 { return elem.crudl.respuesta(res) }
+		ref @elem_file = @@(res, "&data")
+		point @success_view to elem.crudl.__file_view
+		return record.create()
+	}
+
+	elem.crudl.__file_view::&params, &input_data, &output_data, &error_info
+	{
+		do elem.api.__sendfile(@elem_file)
+	}
+
 	elem.crudl.read::&db, &params
 	{
+		v = field.dstr(params, "_view", "")
+		if findstr(v, "archivo-") == 0 { return elem.crudl.archivo(db, params, right(v, length(v) - 8)) }
 		return elem.crudl.run(db, "read", @elem_name, params, @null)
 	}
 

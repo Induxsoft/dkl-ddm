@@ -1,0 +1,16 @@
+#include "dkli.dkh"
+#!
+program "Oyente de prueba (adaptador.dkl)"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	ev = @@(@event_context, "$event")
+	// las variables globales no cruzan runscript: la prueba y el oyente se hablan por el registro de la petición
+	ref h = @@(@event_context, "&eventdata/http")
+	t = @@(h, "$oyente") + ev
+	if not(contains(ev, "pre_")) { t = t + ":" + @@(@event_context, "$eventdata/output/documento") + ":" + @@(@event_context, "$eventdata/output/sys_pk") }
+	h<"oyente">: t + "|"
+	if @@(h, "$oyente_falla") == ev { do rise_error(422, "el oyente dice que no") }
+	if ev == "pos_VD14" { @event_context<"eventdata/output/notas">: "cambiada por el oyente" }
+}
