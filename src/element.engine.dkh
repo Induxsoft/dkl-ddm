@@ -686,7 +686,14 @@ module "Motor de elementos:"
 						if not(elem.__has(row, kn)) { igual = @false }
 						else
 						{
-							if @@(row, "$" + kn) != @@(pr, "$" + kn) { igual = @false }
+							if field.typeof(row, kn) == 2 || field.typeof(pr, kn) == 2
+							{
+								if val(field.dstr(row, kn, "0")) != val(field.dstr(pr, kn, "0")) { igual = @false }
+							}
+							else
+							{
+								if @@(row, "$" + kn) != @@(pr, "$" + kn) { igual = @false }
+							}
 						}
 					}
 					if igual { return pr }
@@ -728,18 +735,21 @@ module "Motor de elementos:"
 		return @false
 	}
 
-	// Un miembro con guardas (protected … on/when) no se toma de la entrada en esta operación
-	elem.__guarded::&env, &m, &prev
+	// Un miembro con guardas (protected … on/when) no se toma de la entrada en esta operación. Un renglón o una parte que aún no
+	// existe cuenta como alta («create») aunque la operación del documento sea update o save
+	elem.__guarded::&env, &m, &prev, isroot
 	{
 		if not(field.exist(m, "guards")) { return @false }
+		opn = @@(env, "$opname")
+		if not(isroot) && isnull(prev) && isanyword(opn, "update,save") { opn = "create" }
 		ref gl = @@(m, "&guards")
 		for i = 0; i < list.count(gl)
 		{
 			ref g = list.obj(gl, i)
 			ref ol = @@(g, "&ops")
 			aplica = list.count(ol) == 0
-			if not(aplica) { aplica = elem.__inlist(ol, @@(env, "$opname")) }
-			if not(aplica) && @@(env, "$opname") == "save" { aplica = elem.__inlist(ol, @@(env, "$modo")) }
+			if not(aplica) { aplica = elem.__inlist(ol, opn) }
+			if not(aplica) && opn == "save" { aplica = elem.__inlist(ol, @@(env, "$modo")) }
 			if aplica && field.exist(g, "when")
 			{
 				if isnull(prev) { aplica = @false }
@@ -1551,7 +1561,7 @@ module "Motor de elementos:"
 				{
 					pasa = not(@@(f, "#protected"))
 					if pasa && not(isnull(only)) { pasa = elem.__inlist(only, fn) }
-					if pasa { pasa = not(elem.__guarded(env, f, prev)) }
+					if pasa { pasa = not(elem.__guarded(env, f, prev, isroot)) }
 				}
 				if pasa
 				{
@@ -1568,7 +1578,7 @@ module "Motor de elementos:"
 			ref r = @@(rs, "&" + rn)
 			pasa = field.exist(in, rn) && not(@@(r, "#protected"))
 			if pasa && not(isnull(only)) { pasa = elem.__inlist(only, rn) }
-			if pasa { pasa = not(elem.__guarded(env, r, prev)) }
+			if pasa { pasa = not(elem.__guarded(env, r, prev, isroot)) }
 			if pasa
 			{
 				if isnull(@@(in, "&" + rn)) { d<rn + "*">: @null }
@@ -1628,7 +1638,7 @@ module "Motor de elementos:"
 			ref pst = @@(ps, "&" + pn)
 			pasa = field.exist(in, pn) && not(@@(pst, "#protected"))
 			if pasa && not(isnull(only)) { pasa = elem.__inlist(only, pn) }
-			if pasa { pasa = not(elem.__guarded(env, pst, prev)) }
+			if pasa { pasa = not(elem.__guarded(env, pst, prev, isroot)) }
 			if pasa
 			{
 				if isnull(@@(in, "&" + pn)) { d<pn + "*">: @null }
@@ -1648,7 +1658,7 @@ module "Motor de elementos:"
 			ref cst = @@(cs, "&" + cn)
 			pasa = elem.__has(in, cn) && not(@@(cst, "#protected"))
 			if pasa && not(isnull(only)) { pasa = elem.__inlist(only, cn) }
-			if pasa { pasa = not(elem.__guarded(env, cst, prev)) }
+			if pasa { pasa = not(elem.__guarded(env, cst, prev, isroot)) }
 			if pasa
 			{
 				ref lin = @@(in, "&" + cn)
@@ -1675,7 +1685,7 @@ module "Motor de elementos:"
 		}
 	}
 
-	// Una fila que llega con su identidad se completa con la fila guardada (lo no enviado se conserva)
+	// Una fila que llega con su identidad (su llave o una clave declarada completa) se completa con la fila guardada (lo no enviado se conserva)
 	elem.__merge_rows::&st, &taken, &prev
 	{
 		if isnull(prev) { return 0 }
@@ -1687,7 +1697,6 @@ module "Motor de elementos:"
 			if elem.__has(taken, cn) && elem.__has(prev, cn)
 			{
 				ref c = @@(cs, "&" + cn)
-				cpk = elem.__pkexposed(c)
 				ref rows = @@(taken, "&" + cn)
 				ref prows = @@(prev, "&" + cn)
 				ref nuevas = list.create()
@@ -1695,18 +1704,12 @@ module "Motor de elementos:"
 				{
 					ref row = list.obj(rows, j)
 					ref fila = row
-					if elem.__has(row, cpk)
+					ref pr = elem.__match_row(c, row, prows)
+					if not(isnull(pr))
 					{
-						for m = 0; m < list.count(prows)
-						{
-							ref pr = list.obj(prows, m)
-							if @@(pr, "#" + cpk) == @@(row, "#" + cpk)
-							{
-								do elem.__merge_rows(c, row, pr)
-								ref fila = elem.__copy(pr)
-								do elem.__overlay(fila, row)
-							}
-						}
+						do elem.__merge_rows(c, row, pr)
+						ref fila = elem.__copy(pr)
+						do elem.__overlay(fila, row)
 					}
 					do list.add(nuevas, fila)
 				}
@@ -2066,7 +2069,14 @@ module "Motor de elementos:"
 		{
 			fn = list.str(fk, i)
 			ref f = @@(fs, "&" + fn)
-			if not(@@(f, "#system")) && field.exist(doc, fn)
+			toma = not(@@(f, "#system")) && field.exist(doc, fn)
+			// una columna autonumérica la pone el motor: no se escribe al modificar ni, vacía, al crear
+			if toma && @@(f, "#autoinc")
+			{
+				if id > 0 && not(nuevo_input) { toma = 0 }
+				else { toma = elem.__has(doc, fn) }
+			}
+			if toma
 			{
 				do list.addstr(cols, @@(f, "$column"))
 				if @@(f, "$type") == "json" && elem.__has(doc, fn) { p<"p_" + @@(f, "$column")>: elem.__jsontext(doc, fn) }
@@ -2186,7 +2196,8 @@ module "Motor de elementos:"
 			for i = 0; i < list.count(fk)
 			{
 				fn = list.str(fk, i)
-				if @@(fs, "#" + fn + "/required") && not(@@(fs, "#" + fn + "/system"))
+				pide = @@(fs, "#" + fn + "/required") && not(@@(fs, "#" + fn + "/system"))
+				if pide
 				{
 					if not(elem.__has(doc, fn)) { do elem.__err(210, "Falta el campo obligatorio '" + path + fn + "'") }
 				}
@@ -2314,7 +2325,14 @@ module "Motor de elementos:"
 									if not(elem.__has(row, kn)) { igual = @false }
 									else
 									{
-										if @@(row, "$" + kn) != @@(pr, "$" + kn) { igual = @false }
+										if field.typeof(row, kn) == 2 || field.typeof(pr, kn) == 2
+							{
+								if val(field.dstr(row, kn, "0")) != val(field.dstr(pr, kn, "0")) { igual = @false }
+							}
+							else
+							{
+								if @@(row, "$" + kn) != @@(pr, "$" + kn) { igual = @false }
+							}
 									}
 								}
 								if igual && isnull(prow) { ref prow = pr }
@@ -3304,6 +3322,18 @@ module "Motor de elementos:"
 	// eff = parámetros efectivos ({nombre: {from, to}} range, "aaaa-mm-dd" date, valor de igualdad; ausente = no filtra)
 	elem.__report_exec::&env, &E, &R, &eff
 	{
+		if @@(R, "$source") == "sql"
+		{
+			ref sqo = elem.__report_sql(env, R, eff)
+			return sqo
+		}
+		ref o = elem.__report_agg(env, E, R, eff)
+		return o
+	}
+
+	// Agregados por SQL sobre el elemento, la entidad o la consulta del informe (E.fromraw)
+	elem.__report_agg::&env, &E, &R, &eff
+	{
 		eng = @@(env, "$eng")
 		ref dbx = @@(env, "&db")
 		env<"rparams*">: eff
@@ -3316,7 +3346,9 @@ module "Motor de elementos:"
 		{
 			ref rpa = list.obj(rpl, i)
 			pn = @@(rpa, "$name")
-			if elem.__has(eff, pn) && @@(rpa, "$kind") == "range"
+			// from sql: los parámetros ya van en la consulta
+			ensql = @@(rpa, "$on") == ""
+			if not(ensql) && elem.__has(eff, pn) && @@(rpa, "$kind") == "range"
 			{
 				ref rv = @@(eff, "&" + pn)
 				if @@(rv, "$from") != ""
@@ -3336,7 +3368,7 @@ module "Motor de elementos:"
 					do list.add(filter, fb)
 				}
 			}
-			if elem.__has(eff, pn) && @@(rpa, "$kind") == "eq"
+			if not(ensql) && elem.__has(eff, pn) && @@(rpa, "$kind") == "eq"
 			{
 				new fe {}
 				fe<"field">: @@(rpa, "$on")
@@ -3353,6 +3385,11 @@ module "Motor de elementos:"
 		// plan completo de rutas (todas las referencias declaradas; son N:1, no cambian los renglones)
 		new q {}
 		q<"from">: @@(E, "$entity")
+		if field.exist(E, "fromraw")
+		{
+			q<"fromraw">: @@(E, "$fromraw")
+			q<"with">: @@(E, "$with")
+		}
 		q<"alias">: "t0"
 		q<"columns*">: list.create()
 		q<"joins*">: list.create()
@@ -3362,6 +3399,7 @@ module "Motor de elementos:"
 		do elem.__plan(env, E, q, "t0", "", map, @null, @true)
 		ref where = list.create()
 		ref qp = record.create()
+		if field.exist(E, "qp") { ref qp = @@(E, "&qp") }
 		do elem.__scope_where(env, E, "t0", where, qp)
 		for i = 0; i < list.count(filter)
 		{
@@ -3504,6 +3542,11 @@ module "Motor de elementos:"
 		{
 			new qs {}
 			qs<"from">: @@(q, "$from")
+			if field.exist(q, "fromraw")
+			{
+				qs<"fromraw">: @@(q, "$fromraw")
+				qs<"with">: @@(q, "$with")
+			}
 			qs<"alias">: "t0"
 			qs<"joins*">: @@(q, "&joins")
 			qs<"where*">: where
@@ -3813,6 +3856,539 @@ module "Motor de elementos:"
 		return out
 	}
 
+	// ---------------------------------------------------------------- report … from sql (§3.7)
+	elem.__sql_init::
+	{
+		if isset("@elem__sql_ok") { return 1 }
+		do _map_function(-1, "System.DateTime", "ToString", "elem.__dtfmt", "System.String", "$")
+		do _map_function(-1, "System.Object", "ToString", "elem.__obtxt", "void", "$")
+		@elem__sql_ok = 1
+		return 1
+	}
+
+	// Trozos -> texto, con cada parámetro enlazado
+	elem.__sql_text::&env, &pieces, &qp, &vals
+	{
+		s = ""
+		eng = @@(env, "$eng")
+		for i = 0; i < list.count(pieces)
+		{
+			ref p = list.obj(pieces, i)
+			if @@(p, "$t") == "raw" { s = s + @@(p, "$v") }
+			else
+			{
+				ref v = @@(vals, "&" + @@(p, "$v"))
+				if @@(v, "$t") == "null" { s = s + "NULL" }
+				else
+				{
+					// un parámetro por aparición: el motor le da tipo a cada una
+					n = @@(env, "#pc")
+					env<"pc">: n + 1
+					pn = "w" + str(n)
+					do elem.__cp(v, "v", qp, pn)
+					s = s + elem.q.typedparam(eng, pn, @@(v, "$t"))
+				}
+			}
+		}
+		return s
+	}
+
+	// Valores de los parámetros efectivos para la consulta: @p_desde y @p_hasta (el día completo), @p
+	elem.__sql_vals::&R, &eff
+	{
+		ref out = record.create()
+		ref rpl = @@(R, "&params")
+		for i = 0; i < list.count(rpl)
+		{
+			ref pa = list.obj(rpl, i)
+			pn = @@(pa, "$name")
+			pk = @@(pa, "$kind")
+			if pk == "range"
+			{
+				d1 = ""
+				d2 = ""
+				if elem.__has(eff, pn)
+				{
+					d1 = @@(eff, "$" + pn + "/from")
+					d2 = @@(eff, "$" + pn + "/to")
+				}
+				// sin periodo, los extremos que admiten los cuatro motores
+				if d1 == "" { d1 = "1753-01-01" }
+				if d2 == "" { d2 = "9999-12-31" }
+				out<pn + "_desde*">: elem.__sql_val("date", d1)
+				out<pn + "_hasta*">: elem.__sql_val("datetime", d2 + " 23:59:59")
+			}
+			if pk == "date" { out<pn + "*">: elem.__sql_val("date", @@(eff, "$" + pn)) }
+			if pk == "eq"
+			{
+				new v {}
+				v<"t">: "null"
+				if elem.__has(eff, pn)
+				{
+					ty = @@(pa, "$type")
+					if ty == "" { ty = ifstr(field.typeof(eff, pn) == 2, "decimal", "string") }
+					v<"t">: ty
+					if ty == "string"
+					{
+						if field.typeof(eff, pn) == 2 { v<"v">: elem.x.__n2s(@@(eff, "#" + pn)) }
+						else { v<"v">: @@(eff, "$" + pn) }
+					}
+					else
+					{
+						if field.typeof(eff, pn) == 2 { v<"v">: @@(eff, "#" + pn) }
+						else
+						{
+							if trim(@@(eff, "$" + pn)) == "" { v<"t">: "null" }
+							else { v<"v">: val(@@(eff, "$" + pn)) }
+						}
+					}
+				}
+				out<pn + "*">: v
+			}
+		}
+		return out
+	}
+
+	elem.__sql_val::t, s
+	{
+		new v {}
+		v<"t">: t
+		v<"v">: s
+		return v
+	}
+
+	// Transacción de solo lectura (MySQL y PostgreSQL); en SQL Server y Firebird, una transacción que siempre se revierte
+	elem.__ro_begin::&env
+	{
+		ref db = @@(env, "&db")
+		eng = @@(env, "$eng")
+		if dbr.in_transaction(db) { return 0 }
+		if isanyword(eng, "MY_SQL,POSTGRE_SQL")
+		{
+			do dbr.execute(db, "START TRANSACTION READ ONLY", @null)
+			return 1
+		}
+		do dbr.begin(db)
+		return 2
+	}
+
+	elem.__ro_end::&env, k
+	{
+		if k == 0 { return 0 }
+		ref db = @@(env, "&db")
+		if k == 1 { do dbr.execute(db, "ROLLBACK", @null) }
+		if k == 2 { do dbr.rollback(db) }
+		return 1
+		exception
+		{
+			do pop_exception()
+			return 0
+		}
+	}
+
+	elem.__report_sql::&env, &R, &eff
+	{
+		ro = 0
+		ro = elem.__ro_begin(env)
+		ref out = elem.__report_sql1(env, R, eff)
+		do elem.__ro_end(env, ro)
+		return out
+		exception
+		{
+			m = last_error()
+			do pop_exception()
+			do elem.__rowlimit(env, 0)
+			do elem.__ro_end(env, ro)
+			do rise_error(0, m)
+			return @null
+		}
+	}
+
+	elem.__report_sql1::&env, &R, &eff
+	{
+		eng = @@(env, "$eng")
+		ref dbx = @@(env, "&db")
+		ref vs = @@(R, "&sqlv")
+		vk = eng
+		if not(field.exist(vs, vk)) { vk = "any" }
+		if not(field.exist(vs, vk)) { do elem.__err(223, "El informe '" + @@(R, "$name") + "' no tiene consulta para el motor " + eng + " (agrega sql " + elem.__sql_engname(eng) + " \"…\")") }
+		ref Q = @@(vs, "&" + vk)
+		ref vals = elem.__sql_vals(R, eff)
+		ref qp = record.create()
+		cte = elem.__sql_text(env, @@(Q, "&cte"), qp, vals)
+		main = elem.__sql_text(env, @@(Q, "&main"), qp, vals)
+		if list.count(@@(R, "&order_m")) == 0
+		{
+			ref plano = elem.__report_plain(env, R, eff, cte, main, qp, @@(Q, "#ordfix"))
+			return plano
+		}
+		if eng == "SQL_SERVER" && @@(Q, "#ordfix") { main = main + " OFFSET 0 ROWS" }
+		// group y measure sobre la consulta: las columnas y sus tipos salen de un renglón vacío
+		ref E = elem.__sql_source(@@(R, "$name"))
+		ref cols = elem.__sql_cols(env, cte, main, qp)
+		ref fs = @@(E, "&fields")
+		for i = 0; i < list.count(cols)
+		{
+			ref c = list.obj(cols, i)
+			new f {}
+			f<"name">: @@(c, "$name")
+			f<"column">: @@(c, "$column")
+			f<"type">: @@(c, "$type")
+			fs<@@(c, "$name") + "*">: f
+		}
+		if eng == "SQL_SERVER" && cte != ""
+		{
+			// T-SQL no admite WITH dentro de una subconsulta: la consulta pasa a ser una tabla más del WITH
+			E<"with">: cte + ", elem_src AS (" + main + ") "
+			E<"fromraw">: "elem_src"
+		}
+		else
+		{
+			E<"with">: ""
+			E<"fromraw">: "(" + cte + main + ")"
+		}
+		E<"qp*">: qp
+		ref o = elem.__report_agg(env, E, R, eff)
+		do elem.__datefix(o)
+		return o
+	}
+
+	elem.__sql_engname::eng
+	{
+		if eng == "MY_SQL" { return "mysql" }
+		if eng == "SQL_SERVER" { return "mssql" }
+		if eng == "POSTGRE_SQL" { return "postgresql" }
+		return "firebird"
+	}
+
+	// Nombre de columna con que se usa en el informe: en Firebird, en minúsculas si vino todo en mayúsculas
+	elem.__sql_cname::eng, n
+	{
+		if eng == "FB_SQL"
+		{
+			if n == toupper(n) { return tolower(n) }
+		}
+		return n
+	}
+
+	elem.__sql_ctype::n
+	{
+		if isanyword(n, "String,Char,Guid") { return "string" }
+		if isanyword(n, "DateTime,DateOnly,DateTimeOffset,MySqlDateTime,FbZonedDateTime") { return "datetime" }
+		if isanyword(n, "TimeSpan,TimeOnly") { return "time" }
+		if n == "Boolean" { return "bool" }
+		if isanyword(n, "Decimal,Double,Single,Int16,Int32,Int64,UInt16,UInt32,UInt64,Byte,SByte,BigInteger,FbDecFloat") { return "decimal" }
+		return "string"
+	}
+
+	elem.__sql_tcols::eng, &t
+	{
+		ref out = list.create()
+		if isnull(t) { return out }
+		n = table.cols(t)
+		for i = 0; i < n
+		{
+			ref c = col.get(t, i)
+			ref ty = _get(c, "&DataType")
+			new o {}
+			o<"column">: _get(c, "$ColumnName")
+			o<"name">: elem.__sql_cname(eng, @@(o, "$column"))
+			o<"type">: elem.__sql_ctype(_get(ty, "$Name"))
+			do list.add(out, o)
+		}
+		return out
+	}
+
+	// Columnas de la consulta sin traer renglones: un renglón vacío (la capa de datos no da columnas de un resultado vacío)
+	elem.__sql_cols::&env, cte, main, &qp
+	{
+		ref dbx = @@(env, "&db")
+		eng = @@(env, "$eng")
+		uno = "(SELECT 1 AS uno" + elem.q.__dual(eng) + ") elem_uno"
+		if eng == "SQL_SERVER" && cte != "" { sql = cte + ", elem_src AS (" + main + ") SELECT elem_src.* FROM " + uno + " LEFT JOIN elem_src ON 1 = 0" }
+		else { sql = "SELECT elem_src.* FROM " + uno + " LEFT JOIN (" + cte + main + ") elem_src ON 1 = 0" }
+		ref t = dbr.table(dbx, sql, qp)
+		return elem.__sql_tcols(eng, t)
+	}
+
+	elem.__sql_cols_try::&env, cte, main, &qp
+	{
+		ref l = elem.__sql_cols(env, cte, main, qp)
+		return l
+		exception
+		{
+			do pop_exception()
+			ref l0 = list.create()
+			return l0
+		}
+	}
+
+	// Tope de renglones de una consulta que se ejecuta tal cual (n = 0 lo quita)
+	elem.__rowlimit::&env, n
+	{
+		eng = @@(env, "$eng")
+		q = ""
+		if eng == "MY_SQL" { q = "SET SESSION sql_select_limit = " + ifstr(n > 0, str(trun(n)), "DEFAULT") }
+		if eng == "SQL_SERVER" { q = "SET ROWCOUNT " + str(trun(n)) }
+		if q == "" { return 0 }
+		ref dbl = @@(env, "&db")
+		do dbr.execute(dbl, q, @null)
+		return 1
+		exception
+		{
+			do pop_exception()
+			return 0
+		}
+	}
+
+	// Sin measure: los renglones de la consulta tal cual. Columnas numéricas = medidas (totals = su suma); las demás =
+	// etiquetas del renglón. Cada renglón lleva además cada columna con su nombre
+	elem.__report_plain::&env, &R, &eff, cte, main, &qp, ordfix
+	{
+		do elem.__sql_init()
+		eng = @@(env, "$eng")
+		ref dbx = @@(env, "&db")
+		maxr = @@(env, "#max_rows")
+		tope = 0
+		if maxr > 0 { tope = maxr + 1 }
+		lim = @@(R, "#limit")
+		if lim > 0 && (tope == 0 || lim < tope) { tope = lim }
+		sql = cte + main
+		if tope > 0
+		{
+			if eng == "POSTGRE_SQL" { sql = "SELECT * FROM (" + sql + ") elem_src LIMIT " + str(trun(tope)) }
+			if eng == "FB_SQL" { sql = "SELECT FIRST " + str(trun(tope)) + " elem_src.* FROM (" + sql + ") elem_src" }
+			do elem.__rowlimit(env, tope)
+		}
+		t0 = elem.__ticks()
+		ref t = dbr.table(dbx, sql, qp)
+		if tope > 0 { do elem.__rowlimit(env, 0) }
+		tmax = @@(env, "#timeout")
+		if tmax > 0
+		{
+			if elem.__ticks() - t0 > tmax { do elem.__err(216, "El informe '" + @@(R, "$name") + "' tardó demasiado (más de " + str(tmax) + " s)") }
+		}
+		nr = 0
+		if not(isnull(t)) { nr = table.rows(t) }
+		if maxr > 0 && nr > maxr { do elem.__err(217, "El informe '" + @@(R, "$name") + "' tiene demasiados renglones (más de " + str(maxr) + ")") }
+		if isnull(t) { ref cols = elem.__sql_cols_try(env, cte, main + ifstr(eng == "SQL_SERVER" && ordfix, " OFFSET 0 ROWS", ""), qp) }
+		else { ref cols = elem.__sql_tcols(eng, t) }
+		nc = list.count(cols)
+		ref data = list.create()
+		for i = 0; i < nr
+		{
+			new w {}
+			do list.add(data, w)
+		}
+		// por columna: valores con su tipo; una fecha sin hora en toda la columna es una fecha
+		ref ml = list.create()
+		ref kn = list.create()
+		ref tot = record.create()
+		for c = 0; c < nc
+		{
+			ref co = list.obj(cols, c)
+			cn = @@(co, "$name")
+			ty = @@(co, "$type")
+			solof = ty == "datetime"
+			acc = 0
+			for i = 0; i < nr
+			{
+				ref w = list.obj(data, i)
+				ref o = cell.obj(t, i, c)
+				if isnull(o) { w<cn + "*">: @null }
+				else
+				{
+					if ty == "decimal"
+					{
+						nv = cell.num(t, i, c)
+						w<cn>: nv
+						acc = acc + nv
+					}
+					if ty == "string" { w<cn>: cell.str(t, i, c) }
+					if ty == "bool" { w<cn>: if(tolower(_invoke(o, "elem.__obtxt")) == "true", 1, 0) }
+					if ty == "time" { w<cn>: substring(_invoke(o, "elem.__obtxt") + "        ", 0, 8) }
+					if ty == "datetime"
+					{
+						dv = _invoke(o, "elem.__dtfmt", "yyyy-MM-ddTHH:mm:ss")
+						w<cn>: dv
+						if substring(dv, 10, 9) != "T00:00:00" { solof = @false }
+					}
+				}
+			}
+			if solof
+			{
+				co<"type">: "date"
+				for i = 0; i < nr
+				{
+					ref w = list.obj(data, i)
+					if elem.__has(w, cn) { w<cn>: substring(@@(w, "$" + cn), 0, 10) }
+				}
+			}
+			if ty == "decimal"
+			{
+				new mm {}
+				mm<"name">: cn
+				mm<"title">: cn
+				mm<"fn">: "sum"
+				mm<"field">: cn
+				mm<"type">: "number"
+				do list.add(ml, mm)
+				tot<cn>: acc
+			}
+			else { do list.addstr(kn, cn) }
+		}
+		ref rows = list.create()
+		ref gl = list.create()
+		conk = list.count(kn) > 0
+		// un solo renglón de puros números (un saldo) son los totales: sin nivel de grupo
+		if conk || nr != 1
+		{
+			new g {}
+			g<"by">: ifstr(conk, "", "#")
+			g<"title">: ifstr(conk, "", "#")
+			if list.count(kn) == 1
+			{
+				g<"by">: list.str(kn, 0)
+				g<"title">: list.str(kn, 0)
+			}
+			g<"period">: ""
+			g<"cols*">: kn
+			do list.add(gl, g)
+		}
+		if list.count(gl) > 0
+		{
+			for i = 0; i < nr
+			{
+				ref w = list.obj(data, i)
+				new row {}
+				row<"level">: 1
+				ref keys = list.create()
+				ref labels = list.create()
+				lab = ""
+				if not(conk)
+				{
+					do list.addnum(keys, i + 1)
+					lab = str(i + 1)
+				}
+				if list.count(kn) == 1
+				{
+					if elem.__has(w, list.str(kn, 0)) { lab = field.dstr(w, list.str(kn, 0), "") }
+					do list.addstr(keys, lab)
+				}
+				if list.count(kn) > 1
+				{
+					new ko {}
+					nlab = 0
+					for c = 0; c < list.count(kn)
+					{
+						cn = list.str(kn, c)
+						do elem.__cp(w, cn, ko, cn)
+						if nlab < 2 && elem.__has(w, cn)
+						{
+							tv = field.dstr(w, cn, "")
+							if tv != ""
+							{
+								lab = lab + ifstr(lab != "", " — ", "") + tv
+								nlab = nlab + 1
+							}
+						}
+					}
+					do list.add(keys, ko)
+				}
+				do list.addstr(labels, lab)
+				row<"keys*">: keys
+				row<"labels*">: labels
+				do elem.__report_key(row, keys, 0)
+				row<"label">: lab
+				for c = 0; c < nc
+				{
+					cn = @@(list.obj(cols, c), "$name")
+					// un nombre del sobre (level, keys, …) no se pisa: esa columna queda en su llave
+					if not(isanyword(cn, "level,keys,labels,key,label,count,subtotal")) { do elem.__cp(w, cn, row, cn) }
+				}
+				row<"count">: 1
+				do list.add(rows, row)
+			}
+		}
+		new out {}
+		out<"report">: @@(R, "$name")
+		out<"title">: @@(R, "$title")
+		out<"source">: "sql"
+		out<"groups*">: gl
+		out<"measures*">: ml
+		ref oc = list.create()
+		for c = 0; c < nc
+		{
+			new c1 {}
+			c1<"name">: @@(list.obj(cols, c), "$name")
+			c1<"type">: @@(list.obj(cols, c), "$type")
+			do list.add(oc, c1)
+		}
+		out<"columns*">: oc
+		out<"rows*">: rows
+		out<"totals*">: tot
+		out<"count">: nr
+		out<"params*">: eff
+		out<"order">: ""
+		out<"limit">: lim
+		out<"note">: @@(R, "$note")
+		return out
+	}
+
+	// En un informe agrupado from sql una fecha sin hora sale como aaaa-mm-dd (el tipo del resultado no las distingue)
+	elem.__datefix::&o
+	{
+		ref rows = @@(o, "&rows")
+		for i = 0; i < list.count(rows)
+		{
+			ref w = list.obj(rows, i)
+			ref ks = @@(w, "&keys")
+			ref ls = @@(w, "&labels")
+			ref nk = list.create()
+			ref nl = list.create()
+			for j = 0; j < list.count(ks)
+			{
+				ty = list.type(ks, j)
+				if ty == 1 { do list.addstr(nk, elem.__datecut(list.str(ks, j))) }
+				if ty == 2 { do list.addnum(nk, list.num(ks, j)) }
+				if ty == 3 { do list.add(nk, list.obj(ks, j)) }
+				do list.addstr(nl, elem.__datecut(list.str(ls, j)))
+			}
+			if list.count(ks) > 0
+			{
+				w<"keys*">: nk
+				w<"labels*">: nl
+				do elem.__report_key(w, nk, list.count(nk) - 1)
+				w<"label">: list.str(nl, list.count(nl) - 1)
+			}
+		}
+		ref ml = @@(o, "&measures")
+		for i = 0; i < list.count(ml)
+		{
+			mn = @@(list.obj(ml, i), "$name")
+			if @@(list.obj(ml, i), "$type") != "number"
+			{
+				for j = 0; j < list.count(rows)
+				{
+					ref w = list.obj(rows, j)
+					w<mn>: elem.__datecut(@@(w, "$" + mn))
+				}
+				ref tt = @@(o, "&totals")
+				tt<mn>: elem.__datecut(@@(tt, "$" + mn))
+			}
+		}
+		return 1
+	}
+
+	elem.__datecut::s
+	{
+		if length(s) == 19
+		{
+			if substring(s, 10, 9) == "T00:00:00" { return substring(s, 0, 10) }
+		}
+		return s
+	}
+
 	// ---------------------------------------------------------------- fechas y aritmética de periodos (§4.3)
 	// Días desde 1970-01-01 de una fecha aaaa-mm-dd (calendario gregoriano; solo años positivos)
 	elem.d.n::s
@@ -4113,7 +4689,8 @@ module "Motor de elementos:"
 		if eng == "POSTGRE_SQL" { q = "SET statement_timeout = " + str(trun(s * 1000)) }
 		if eng == "FB_SQL" { q = "SET STATEMENT TIMEOUT " + str(trun(s)) + " SECOND" }
 		if q == "" { return 0 }
-		do dbr.execute(@@(env, "&db"), q, @null)
+		ref dbl = @@(env, "&db")
+		do dbr.execute(dbl, q, @null)
 		return 1
 		exception
 		{
@@ -4627,6 +5204,10 @@ module "Motor de elementos:"
 	{
 		fn = @@(node, "$fn")
 		mn = @@(node, "$measure")
+		if @@(out, "$source") == "sql" && mn != ""
+		{
+			if not(field.exist(@@(out, "&totals"), mn)) { do elem.__err(303, "'" + mn + "' no es una columna numérica del informe '" + @@(out, "$report") + "'") }
+		}
 		if fn == "total"
 		{
 			if not(field.exist(@@(out, "&totals"), mn)) { return @null }
@@ -5306,7 +5887,10 @@ module "Motor de elementos:"
 				{
 					vref = tolower(@@(E, "$name")) + "/" + tolower(fn)
 					do dir.ensure(@@(env, "$attachment_dir") + "/" + vref)
-					vref = vref + "/" + dbr.str(@@(env, "&db"), elem.q.new_guid(@@(env, "$eng")), @null) + "." + @@(a, "$ext")
+					ref dba = @@(env, "&db")
+					sqg = elem.q.new_guid(@@(env, "$eng"))
+					gv = dbr.str(dba, sqg, @null)
+					vref = vref + "/" + gv + "." + @@(a, "$ext")
 					do elem.__wbytes(@@(env, "$attachment_dir") + "/" + vref, @@(a, "&bytes"))
 				}
 				do elem.__att_note(@@(env, "&att_new"), fn, vref)
@@ -5448,7 +6032,8 @@ module "Motor de elementos:"
 			if not(hayf) { do elem.__err(205, "El archivo de '" + fname + "' no está disponible") }
 			f<"path">: p
 			f<"ext">: elem.__ext_of(v)
-			f<"name">: fname + "-" + field.dstr(@@(res, "&data"), elem.__pkexposed(E), "0") + "." + @@(f, "$ext")
+			ref dd = @@(res, "&data")
+			f<"name">: fname + "-" + field.dstr(dd, elem.__pkexposed(E), "0") + "." + @@(f, "$ext")
 			f<"type">: elem.__mime_of(@@(f, "$ext"))
 			if @@(f, "$type") == "" { f<"type">: "application/octet-stream" }
 		}

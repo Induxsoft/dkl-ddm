@@ -395,7 +395,8 @@ module "Cargador de elementos DDM:"
 		f<"size">: @@(c, "#size")
 		f<"precision">: @@(c, "#precision")
 		f<"scale">: @@(c, "#scale")
-		f<"required">: @@(c, "#isRequired")
+		f<"required">: @@(c, "#isRequired") && not(@@(c, "#autoinc"))
+		if @@(c, "#autoinc") { f<"autoinc">: 1 }
 		f<"system">: elem.__starts(cn, "sys_")
 		f<"protected">: elem.__starts(cn, "sys_")
 		f<"from">: from
@@ -1386,7 +1387,8 @@ module "Cargador de elementos DDM:"
 							{
 								if on != "list" { do elem.__err(111, "where solo se admite en el elemento o en la operación list (está en '" + on + "', " + dfrom + ")") }
 								if not(field.exist(op, "where")) { op<"where*">: list.create() }
-								do list.add(@@(op, "&where"), elem.__whereof(E, name, h1, dfrom))
+								ref ow1 = elem.__whereof(E, name, h1, dfrom)
+								do list.add(@@(op, "&where"), ow1)
 							}
 							if hname == "only"
 							{
@@ -1595,7 +1597,7 @@ module "Cargador de elementos DDM:"
 				}
 				if xn != "(" && not(isanyword(xv, "and,or,not,null"))
 				{
-					if not(contains(xv, ".")) && not(field.exist(@@(E, "&fields"), @@(xk, "$v"))) { do elem.__err(104, quien + ": '" + @@(xk, "$v") + "' no es un campo de '" + name + "'") }
+					if not(contains(xv, ".")) && not(field.exist(@@(E, "&fields"), @@(xk, "$v"))) && not(field.exist(@@(E, "&refs"), @@(xk, "$v"))) && not(@@(E, "#sql")) { do elem.__err(104, quien + ": '" + @@(xk, "$v") + "' no es un campo de '" + name + "'") }
 					do list.addstr(paths, @@(xk, "$v"))
 				}
 			}
@@ -1640,11 +1642,11 @@ module "Cargador de elementos DDM:"
 		}
 		if spath != "" && not(contains(spath, "."))
 		{
-			if not(field.exist(@@(E, "&fields"), spath)) { do elem.__err(104, "summary '" + smn + "': '" + spath + "' no es un campo de '" + name + "'") }
+			if not(field.exist(@@(E, "&fields"), spath)) && not(@@(E, "#sql")) { do elem.__err(104, "summary '" + smn + "': '" + spath + "' no es un campo de '" + name + "'") }
 		}
 		if sby != "" && not(contains(sby, "."))
 		{
-			if not(field.exist(@@(E, "&fields"), sby)) && not(field.exist(@@(E, "&refs"), sby)) { do elem.__err(104, "summary '" + smn + "': by '" + sby + "' no es un campo ni una referencia de '" + name + "'") }
+			if not(field.exist(@@(E, "&fields"), sby)) && not(field.exist(@@(E, "&refs"), sby)) && not(@@(E, "#sql")) { do elem.__err(104, "summary '" + smn + "': by '" + sby + "' no es un campo ni una referencia de '" + name + "'") }
 		}
 		new sm {}
 		sm<"name">: smn
@@ -1666,6 +1668,12 @@ module "Cargador de elementos DDM:"
 	// Tipo de una ruta del elemento por referencias y partes: "" si no existe; "ref" si es una referencia o parte
 	elem.__pathtype::&E, path
 	{
+		// from sql: las columnas las da la consulta; se comprueban al ejecutar
+		if @@(E, "#sql")
+		{
+			if contains(path, ".") { return "" }
+			return "any"
+		}
 		ref segs = split(path, ".")
 		ref cur = E
 		n = list.count(segs)
@@ -1753,6 +1761,7 @@ module "Cargador de elementos DDM:"
 			return @@(S, "&elements/" + of)
 		}
 		if src == "entity" { return elem.__entity_view(S, of, quien) }
+		if src == "sql" { return elem.__sql_source(quien) }
 		do elem.__err(111, quien + ": falta «of element \"…\"» u «of entity \"…\"» (report va fuera de element desde dkl-ddm 1.3)")
 		return @null
 	}
@@ -1771,6 +1780,244 @@ module "Cargador de elementos DDM:"
 		return 1
 	}
 
+	// ---------------------------------------------------------------- report … from sql (1.4, D113; ESPEC-report-dashboard §3.7)
+	// Fuente de un informe from sql: las columnas no se conocen al cargar (las da la consulta); "sql" = 1 lo indica
+	elem.__sql_source::name
+	{
+		new E {}
+		E<"name">: "sql:" + name
+		E<"entity">: ""
+		E<"abstract">: 0
+		E<"sql">: 1
+		E<"pk">: ""
+		E<"deleted">: ""
+		E<"deletion">: "physical"
+		ref gn = elem.__words("fields,refs,parts,collections,virtuals,fixed,operations")
+		for i = 0; i < list.count(gn)
+		{
+			E<list.str(gn, i) + "*">: record.create()
+		}
+		return E
+	}
+
+	elem.__sql_engine::e
+	{
+		w = tolower(trim(e))
+		if w == "" { return "any" }
+		if w == "mysql" || w == "my_sql" { return "MY_SQL" }
+		if isanyword(w, "mssql,sqlserver,sql_server") { return "SQL_SERVER" }
+		if isanyword(w, "postgresql,postgres,postgre_sql") { return "POSTGRE_SQL" }
+		if isanyword(w, "firebird,fb_sql") { return "FB_SQL" }
+		return ""
+	}
+
+	elem.__sql_bad::quien, msg
+	{
+		do elem.__err(127, quien + ": " + msg)
+		return 0
+	}
+
+	// Revisa la consulta y la parte en trozos: {cte: [trozos], main: [trozos]}, trozo = {t: "raw"|"param", v}.
+	// Una sola sentencia que empieza con SELECT o WITH; sin palabras que escriben, bloquean o esperan; @nombre solo de los
+	// parámetros declarados. Los comentarios se quitan. cte = lo que va antes del SELECT principal de un WITH.
+	elem.__sqlscan::text, eng, &params, quien
+	{
+		n = length(text)
+		ref cte = list.create()
+		ref main = list.create()
+		ref cur = main
+		buf = ""
+		i = 0
+		depth = 0
+		nw = 0
+		conwith = @false
+		partido = @false
+		conorden = @false
+		contope = @false
+		prevc = ""
+		fin = @false
+		while i < n
+		{
+			c = substring(text, i, 1)
+			d = ""
+			if i + 1 < n { d = substring(text, i + 1, 1) }
+			hecho = @false
+			blanco = c == " " || c == "\t" || c == "\n" || c == "\r"
+			if fin && not(blanco) && not(c == "-" && d == "-") && not(c == "/" && d == "*") && c != ";" { do elem.__sql_bad(quien, "solo se admite una sentencia SQL") }
+			if blanco
+			{
+				buf = buf + ifstr(c == "\r", "", c)
+				prevc = " "
+				i = i + 1
+				hecho = @true
+			}
+			if not(hecho) && c == "-" && d == "-"
+			{
+				while i < n && not(elem.k.__in(text, i, "\n")) { i = i + 1 }
+				buf = buf + " "
+				prevc = " "
+				hecho = @true
+			}
+			if not(hecho) && c == "/" && d == "*"
+			{
+				if elem.k.__in(text, i + 2, "!") { do elem.__sql_bad(quien, "los comentarios /*! … */ se ejecutan en MySQL: no se admiten") }
+				j = i + 2
+				cierra = @false
+				while j < n && not(cierra)
+				{
+					if elem.k.__in(text, j, "*") && elem.k.__in(text, j + 1, "/") { cierra = @true }
+					j = j + 1
+				}
+				if not(cierra) { do elem.__sql_bad(quien, "comentario sin cerrar") }
+				i = j + 1
+				buf = buf + " "
+				prevc = " "
+				hecho = @true
+			}
+			if not(hecho) && c == "#" && isanyword(eng, "any,MY_SQL") { do elem.__sql_bad(quien, "# abre un comentario en MySQL: usa -- para los comentarios") }
+			if not(hecho) && (c == "'" || c == "\"" || c == "`" || c == "[")
+			{
+				q = c
+				if c == "[" { q = "]" }
+				j = i + 1
+				cierra = @false
+				while j < n && not(cierra)
+				{
+					e = substring(text, j, 1)
+					if e == "\\" { do elem.__sql_bad(quien, "la barra invertida dentro de comillas se interpreta distinto en cada motor: no se admite") }
+					if e == q
+					{
+						if q != "]" && elem.k.__in(text, j + 1, q) { j = j + 1 }
+						else { cierra = @true }
+					}
+					j = j + 1
+				}
+				if not(cierra) { do elem.__sql_bad(quien, "falta cerrar " + c) }
+				buf = buf + substring(text, i, j - i)
+				i = j
+				prevc = q
+				hecho = @true
+			}
+			if not(hecho) && c == ";"
+			{
+				fin = @true
+				i = i + 1
+				hecho = @true
+			}
+			if not(hecho) && c == "@"
+			{
+				if d == "@" { do elem.__sql_bad(quien, "no se admiten variables del servidor (@@)") }
+				j = i + 1
+				while elem.k.__in(text, j, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") { j = j + 1 }
+				pn = substring(text, i + 1, j - i - 1)
+				if not(field.exist(params, pn)) { do elem.__sql_bad(quien, "'@" + pn + "' no es un parámetro del informe (un range llega como @nombre_desde y @nombre_hasta)") }
+				if buf != "" { do elem.x.__tok(cur, "raw", buf) }
+				buf = ""
+				do elem.x.__tok(cur, "param", pn)
+				i = j
+				prevc = "a"
+				hecho = @true
+			}
+			if not(hecho) && c == "$" { do elem.__sql_bad(quien, "no se admiten cadenas entre $ ni parámetros $n") }
+			if not(hecho) && elem.k.__in(text, i, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+			{
+				j = i
+				while elem.k.__in(text, j, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$") { j = j + 1 }
+				w = substring(text, i, j - i)
+				lw = tolower(w)
+				nw = nw + 1
+				if nw == 1
+				{
+					if lw != "select" && lw != "with" { do elem.__sql_bad(quien, "la consulta debe empezar con SELECT o WITH (es de solo lectura)") }
+					conwith = lw == "with"
+				}
+				if prevc != "."
+				{
+					if isanyword(lw, "insert,update,delete,merge,drop,alter,create,grant,revoke,into,call,exec,execute,lock,unlock,outfile,dumpfile,load_file,load_extension,sleep,pg_sleep,waitfor,benchmark,xp_cmdshell,sp_executesql,openrowset,openquery,opendatasource,nextval,setval,gen_id,get_lock,pg_read_file,lo_import,lo_export,dblink,copy,vacuum,handler,rename,shutdown,kill,begin,commit,rollback,savepoint,attach,detach,pragma,declare,prepare,deallocate,set,use") { do elem.__sql_bad(quien, "'" + w + "' no se admite: la consulta es de solo lectura") }
+					if isanyword(lw, "truncate,replace")
+					{
+						// como funciones sí: TRUNCATE(x, 2), REPLACE(a, b, c)
+						k = j
+						while elem.k.__in(text, k, " \t\r\n") { k = k + 1 }
+						if not(elem.k.__in(text, k, "(")) { do elem.__sql_bad(quien, "'" + w + "' no se admite: la consulta es de solo lectura") }
+					}
+				}
+				if conwith && not(partido) && depth == 0 && lw == "select"
+				{
+					if buf != "" { do elem.x.__tok(cur, "raw", buf) }
+					buf = ""
+					ref cte = cur
+					ref main = list.create()
+					ref cur = main
+					partido = @true
+				}
+				if depth == 0
+				{
+					if lw == "order" { conorden = @true }
+					if isanyword(lw, "offset,top") { contope = @true }
+				}
+				buf = buf + w
+				i = j
+				prevc = "a"
+				hecho = @true
+			}
+			if not(hecho)
+			{
+				if nw == 0 { do elem.__sql_bad(quien, "la consulta debe empezar con SELECT o WITH (es de solo lectura)") }
+				if c == "(" { depth = depth + 1 }
+				if c == ")" { depth = depth - 1 }
+				if depth < 0 { do elem.__sql_bad(quien, "paréntesis desbalanceados") }
+				if c == ":" && d == "=" { do elem.__sql_bad(quien, "no se admiten asignaciones (:=)") }
+				buf = buf + c
+				prevc = c
+				i = i + 1
+			}
+		}
+		if nw == 0 { do elem.__sql_bad(quien, "consulta vacía") }
+		if depth != 0 { do elem.__sql_bad(quien, "paréntesis desbalanceados") }
+		if conwith && not(partido) { do elem.__sql_bad(quien, "WITH sin SELECT principal") }
+		if trim(buf) != "" { do elem.x.__tok(cur, "raw", buf) }
+		new out {}
+		if partido { out<"cte*">: cte }
+		else { out<"cte*">: list.create() }
+		out<"main*">: main
+		// T-SQL no admite ORDER BY en una subconsulta sin TOP ni OFFSET: el motor le agrega OFFSET 0 ROWS
+		out<"ordfix">: if(conorden && not(contope), 1, 0)
+		return out
+	}
+
+	// Consultas de un informe from sql: la general y las variantes por motor
+	elem.__sql_variants::&d, &hn, &pl, quien
+	{
+		// nombres que admite la consulta: los de los parámetros (un range da dos)
+		ref ps = record.create()
+		for j = 0; j < list.count(pl)
+		{
+			ref pa = list.obj(pl, j)
+			if @@(pa, "$kind") == "range"
+			{
+				ps<@@(pa, "$name") + "_desde">: 1
+				ps<@@(pa, "$name") + "_hasta">: 1
+			}
+			else { ps<@@(pa, "$name")>: 1 }
+		}
+		ref out = record.create()
+		if trim(@@(d, "$attributes/sql")) != "" { out<"any*">: elem.__sqlscan(@@(d, "$attributes/sql"), "any", ps, quien) }
+		for j = 0; j < list.count(hn)
+		{
+			ref h = list.obj(hn, j)
+			if @@(h, "$name") == "sql"
+			{
+				eng = elem.__sql_engine(@@(h, "$attributes/engine"))
+				if eng == "" || eng == "any" { do elem.__err(124, quien + ": sql " + @@(h, "$attributes/engine") + ": motor desconocido (mysql, mssql, postgresql o firebird)") }
+				if field.exist(out, eng) { do elem.__err(124, quien + ": sql " + @@(h, "$attributes/engine") + " repetido") }
+				out<eng + "*">: elem.__sqlscan(@@(h, "$attributes/text"), eng, ps, quien + " sql " + @@(h, "$attributes/engine"))
+			}
+		}
+		if list.count(list.create_from_fields(out)) == 0 { do elem.__err(127, quien + ": falta la consulta (from sql \"SELECT …\" o sql mysql \"SELECT …\")") }
+		return out
+	}
+
 	elem.__isodate::s
 	{
 		if length(s) != 10 { return @false }
@@ -1785,6 +2032,7 @@ module "Cargador de elementos DDM:"
 		quien = "report '" + rpn + "' (" + dfrom + ")"
 		ref E = elem.__report_source(S, @@(d, "$attributes/source"), @@(d, "$attributes/of"), quien)
 		name = @@(E, "$name")
+		essql = @@(d, "$attributes/source") == "sql"
 		new rp {}
 		rp<"name">: rpn
 		rp<"source">: @@(d, "$attributes/source")
@@ -1816,10 +2064,20 @@ module "Cargador de elementos DDM:"
 				pn = trim(@@(h, "$attributes/name"))
 				pk = @@(h, "$attributes/kind")
 				pon = trim(@@(h, "$attributes/on"))
-				if pn == "" || pon == "" { do elem.__err(124, quien + ": param sin nombre o sin ruta (on)") }
+				if not(essql) && (pn == "" || pon == "") { do elem.__err(124, quien + ": param sin nombre o sin ruta (on)") }
+				if essql
+				{
+					if pon != "" { do elem.__err(124, quien + ": param '" + pn + "': en un informe from sql el parámetro va sin on; la consulta lo usa como @" + pn + ifstr(pk == "range", "_desde y @" + pn + "_hasta", "")) }
+					if not(elem.__sqlname(pn)) { do elem.__err(124, quien + ": param '" + pn + "': el nombre lleva letras, dígitos y _") }
+				}
 				if field.exist(@elem__rparams, pn) { do elem.__err(124, quien + ": param '" + pn + "' repetido") }
-				pt = elem.__pathtype(E, pon)
-				if pt == "" { do elem.__err(104, quien + ": param '" + pn + "': '" + pon + "' no es una ruta de '" + name + "'") }
+				if essql
+				{
+					pt = @@(h, "$attributes/type")
+					if pk != "eq" { pt = "date" }
+				}
+				else { pt = elem.__pathtype(E, pon) }
+				if pt == "" && not(essql) { do elem.__err(104, quien + ": param '" + pn + "': '" + pon + "' no es una ruta de '" + name + "'") }
 				if pk != "eq" && not(isanyword(pt, "date,datetime")) { do elem.__err(124, quien + ": param '" + pn + "' " + pk + " pide una ruta de fecha ('" + pon + "' es " + pt + ")") }
 				new pa {}
 				pa<"name">: pn
@@ -1851,7 +2109,7 @@ module "Cargador de elementos DDM:"
 				gp = tolower(@@(h, "$attributes/period"))
 				gt = elem.__pathtype(E, rby)
 				if gt == "" { do elem.__err(104, quien + ": group '" + rby + "' no es un campo ni una referencia de '" + name + "'") }
-				if gp != "" && not(isanyword(gt, "date,datetime")) { do elem.__err(124, quien + ": group '" + rby + "' by " + gp + " pide un campo de fecha") }
+				if gp != "" && not(isanyword(gt, "date,datetime,any")) { do elem.__err(124, quien + ": group '" + rby + "' by " + gp + " pide un campo de fecha") }
 				new g {}
 				g<"by">: rby
 				g<"title">: @@(h, "$attributes/title")
@@ -1925,10 +2183,17 @@ module "Cargador de elementos DDM:"
 				if @@(rp, "#limit") < 1 { do elem.__err(124, quien + ": limit debe ser mayor que 0") }
 			}
 			if hname == "note" { rp<"note">: trim(@@(h, "$attributes/text")) }
-			if not(isanyword(hname, "param,group,measure,where,filter,order,limit,note")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
+			if hname == "sql" && not(essql) { do elem.__err(111, quien + ": sql solo va en un informe from sql") }
+			if not(isanyword(hname, "param,group,measure,where,filter,order,limit,note,sql")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
 		}
 		ref @elem__rparams = record.create()
-		if list.count(mk) == 0 { do elem.__err(124, quien + ": falta al menos un measure") }
+		if list.count(mk) == 0 && not(essql) { do elem.__err(124, quien + ": falta al menos un measure") }
+		if essql
+		{
+			rp<"sqlv*">: elem.__sql_variants(d, hn, pl, quien)
+			if list.count(mk) == 0 && list.count(gl) + list.count(wh) + list.count(wx) > 0 { do elem.__err(124, quien + ": group y where de un informe from sql piden al menos un measure (sin measure salen los renglones de la consulta tal cual)") }
+			if list.count(mk) == 0 && @@(rp, "$order") != "" { do elem.__err(124, quien + ": sin measure el orden va en la consulta (ORDER BY)") }
+		}
 		if @@(rp, "#limit") > 0 && list.count(gl) > 1 { do elem.__err(111, quien + ": limit solo con un group") }
 		// order: medidas del informe o rutas de sus group
 		if @@(rp, "$order") != ""
@@ -1953,6 +2218,29 @@ module "Cargador de elementos DDM:"
 		rp<"wherex*">: wx
 		rp<"groups*">: gl
 		return rp
+	}
+
+	elem.__sqlname::s
+	{
+		if s == "" { return @false }
+		for i = 0; i < length(s)
+		{
+			if not(containschar(substring(s, i, 1), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")) { return @false }
+		}
+		return not(containschar(substring(s, 0, 1), "0123456789"))
+	}
+
+	// Una medida por nombre: las declaradas; en un informe from sql sin measure, cualquier columna numérica (al ejecutar)
+	elem.__hasmeasure::&V, rn, mn
+	{
+		if field.exist(@@(V, "&reports/" + rn + "/measures"), mn) { return @true }
+		return @@(V, "$reports/" + rn + "/source") == "sql" && list.count(@@(V, "&reports/" + rn + "/order_m")) == 0
+	}
+
+	elem.__measuretitle::&V, rn, mn
+	{
+		if field.exist(@@(V, "&reports/" + rn + "/measures"), mn) { return @@(V, "$reports/" + rn + "/measures/" + mn + "/title") }
+		return mn
 	}
 
 	// Periodo por omisión de un rango: today, week, month, year o «last N days»
@@ -2266,7 +2554,7 @@ module "Cargador de elementos DDM:"
 		if not(field.exist(@@(V, "&reports"), rn)) { do elem.__err(104, quien + ": el informe '" + rn + "' no existe") }
 		if mn != ""
 		{
-			if not(field.exist(@@(V, "&reports/" + rn + "/measures"), mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
+			if not(elem.__hasmeasure(V, rn, mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
 		}
 		ref b = @null
 		if elem.k.__t(tk, P) == "["
@@ -2470,9 +2758,9 @@ module "Cargador de elementos DDM:"
 					rn = @@(h, "$attributes/report")
 					mn = @@(h, "$attributes/measure")
 					if not(field.exist(@@(V, "&reports"), rn)) { do elem.__err(104, quien + ": el informe '" + rn + "' no existe") }
-					if not(field.exist(@@(V, "&reports/" + rn + "/measures"), mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
+					if not(elem.__hasmeasure(V, rn, mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
 					k<"title">: @@(h, "$attributes/title")
-					if @@(k, "$title") == "" { k<"title">: @@(V, "$reports/" + rn + "/measures/" + mn + "/title") }
+					if @@(k, "$title") == "" { k<"title">: elem.__measuretitle(V, rn, mn) }
 					k<"expr">: "total(" + rn + "." + mn + ")"
 				}
 				k<"format">: tolower(@@(h, "$attributes/format"))
@@ -2498,8 +2786,8 @@ module "Cargador de elementos DDM:"
 					c<"measure">: mn
 					if mn != ""
 					{
-						if not(field.exist(@@(V, "&reports/" + rn + "/measures"), mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
-						if @@(h, "$attributes/title") == "" { c<"title">: @@(V, "$reports/" + rn + "/measures/" + mn + "/title") }
+						if not(elem.__hasmeasure(V, rn, mn)) { do elem.__err(104, quien + ": '" + mn + "' no es una medida del informe '" + rn + "'") }
+						if @@(h, "$attributes/title") == "" { c<"title">: elem.__measuretitle(V, rn, mn) }
 					}
 					c<"type">: tolower(@@(h, "$attributes/type"))
 					if not(isanyword(@@(c, "$type"), "bar,line")) { do elem.__err(124, quien + ": chart type debe ser bar o line") }

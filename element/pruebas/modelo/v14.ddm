@@ -1,0 +1,244 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_v14"
+{
+	// Modelo de pruebas de lo nuevo de dkl-ddm 1.4 (pruebas14.dkl). Datos ficticios.
+	#include "induxsoft.abstracts.ddm"
+
+	entity "v14_grupo" : "TableModel"
+	{
+		@"clave" string(10) unique required
+		@"nombre" string(60)
+		@"region" string(20)
+	}
+
+	entity "v14_cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(100)
+		@"rfc" string(20)
+		@"igrupo" ref:"v14_grupo"
+		@"dias_credito" int
+		@"vendedor" int
+		@"activo" bool
+		@"tipo" int
+		@"opciones" memo
+		@"foto" string(200)
+	}
+
+	entity "v14_doc" : "TableModel"
+	{
+		@"serie" string(10)
+		@"folio" string(20)
+		@"numero" int
+		@"fecha" datetime
+		@"vence" date
+		@"estado" int
+		@"icliente" ref:"v14_cliente"
+		@"vendedor" int
+		@"referencia" string(60)
+		@"notas" string(200)
+		@"usuario" string(40)
+		@"total" decimal(14,2)
+		@"impuestos" decimal(14,2)
+		@"mayor" decimal(14,2)
+		@"cancelado" datetime
+		index "ux_v14_doc" unique
+		{
+			field "serie"
+			field "folio"
+		}
+	}
+
+	entity "v14_det" : "TableModel"
+	{
+		@"idoc" ref:"v14_doc" required
+		@"almacen" int
+		@"producto" string(20)
+		@"cantidad" decimal(12,4)
+		@"precio" decimal(12,2)
+		@"exento" bool
+		@"importe" decimal(14,2)
+		@"cambio" decimal(12,4)
+		index "ux_v14_det" unique
+		{
+			field "idoc"
+			field "almacen"
+			field "producto"
+		}
+	}
+
+	// tabla con llave propia (no sys_pk)
+	entity "v14_mov"
+	{
+		@"id" int key required autoincrement
+		@"clave" string(20)
+		@"monto" decimal(12,2)
+	}
+
+	element "V14Grupo" of "v14_grupo" { key "clave" }
+
+	element "V14Cliente" of "v14_cliente"
+	{
+		key "codigo"
+		@"igrupo" as "grupo" : "clave, nombre, region" { key "clave" }
+		@"opciones" json
+		attachment "foto" accept ".png, application/pdf" max 1
+		operation "create"
+		{
+			set "rfc" = "upper(trim(rfc))"
+			check "rfc != ''" message "Falta el RFC"
+		}
+		operation "delete"
+		{
+			check "activo = 0" message "Un cliente activo no se borra"
+		}
+	}
+
+	// filtro fijo, dueño y lista con su propio filtro
+	element "V14Mio" of "v14_cliente"
+	{
+		key "codigo"
+		@"igrupo" as "grupo" : "clave, region" { key "clave" }
+		fixed "tipo" in (1, 2)
+		where "grupo.region = 'NORTE' or grupo = null"
+		own "vendedor"
+		operation "list"
+		{
+			where "activo" = 1
+		}
+	}
+
+	element "V14Consulta" of "v14_cliente" readonly
+	{
+		key "codigo"
+	}
+
+	element "V14Consulta2" : "V14Consulta"
+	{
+		hide "rfc"
+	}
+
+	// ancestro que escribe: el hijo readonly gana
+	element "V14ClienteVer" : "V14Cliente" readonly {}
+
+	element "V14Doc" of "v14_doc"
+	{
+		key "serie, folio"
+		@"icliente" as "cliente" : "codigo, nombre, dias_credito" { key "codigo"
+			@"igrupo" as "grupo" : "clave, region"
+		}
+		input "motivo" string
+		folio "folio" prefix "A-" digits 4 by "serie" optional
+		folio "numero"
+		virtual "vencido" int = "if(vence != null and vence < today(), 1, 0)"
+		virtual "titulo" string = "concat(serie, '-', padleft(numero, 6, '0'), ' ', cliente.nombre)"
+		default "vence" = "addDays(fecha, cliente.dias_credito)"
+		default "referencia" = "concat('REF ', cliente.codigo)"
+		protected "serie" on update
+		protected "notas" when "estado" in (2, 3)
+		protected "partidas" when "estado" in (3)
+		collection "partidas" : "v14_det"
+		{
+			key "almacen, producto"
+			compute "importe" = "cantidad * precio"
+			compute "cambio" = "cantidad - previous.cantidad"
+			protected "precio" on "update"
+			check "cantidad > 0" message "La cantidad debe ser mayor que cero"
+		}
+		compute "total" = "sum(partidas, cantidad * precio)"
+		compute "impuestos" = "round(sum(partidas, importe * 0.16, exento = 0 or isnull(exento)), 2)"
+		compute "mayor" = "max(partidas, importe)"
+		operation "create"
+		{
+			set "estado" = "1"
+			set "usuario" = "user()"
+			set "vendedor" = "ifnull(vendedor, var('VENDEDOR', 7))"
+			check "count(partidas, exento = 1) < 3" message "Hasta dos partidas exentas"
+		}
+		operation "update"
+		{
+			check "previous.total = null or total >= previous.total or user() = 'jefe'" message "Solo el jefe baja el total"
+		}
+		operation "delete"
+		{
+			require "partidas"
+			check "estado = 1" message "Solo se borra un documento en captura"
+			check "count(partidas) < 3" message "Tiene demasiadas partidas"
+		}
+		operation "autorizar" action "V14A1" when "estado" in (null, 0, 1)
+		{
+			only "notas, referencia"
+			set "estado" = "2"
+		}
+		operation "cancelar" action "V14A2" when "estado" in (1, 2)
+		{
+			require "motivo" message "Indica el motivo"
+			set "estado" = "3"
+			set "cancelado" = "now()"
+			set "referencia" = "concat('CANC: ', input.motivo, ' (antes ', previous.estado, ')')"
+		}
+	}
+
+	element "V14Mask" of "v14_doc"
+	{
+		folio "folio" mask "PED-|0000" optional
+	}
+
+	element "V14Mov" of "v14_mov"
+	{
+		key "id"
+	}
+
+	// ------------------------------------------------ informes from sql
+	report "v14_saldos" from sql "SELECT c.codigo AS cliente, SUM(d.total) AS total, COUNT(*) AS docs, MAX(d.vence) AS ultimo FROM v14_doc d INNER JOIN v14_cliente c ON c.sys_pk = d.icliente WHERE d.fecha >= @periodo_desde AND d.fecha <= @periodo_hasta AND (@cliente IS NULL OR c.codigo = @cliente) GROUP BY c.codigo ORDER BY c.codigo"
+	{
+		param "periodo" range default "year"
+		param "cliente" string
+		note "Suma de documentos por cliente"
+	}
+
+	// un renglón de números: es el total
+	report "v14_uno" from sql title "Saldo al día"
+	{
+		param "al" date
+		sql mysql "WITH t AS (SELECT total FROM v14_doc WHERE fecha <= DATE_ADD(@al, INTERVAL 1 DAY)) SELECT SUM(total) AS saldo, COUNT(*) AS n FROM t"
+		sql mssql "WITH t AS (SELECT total FROM v14_doc WHERE fecha <= DATEADD(DAY, 1, @al)) SELECT SUM(total) AS saldo, COUNT(*) AS n FROM t"
+		sql postgresql "WITH t AS (SELECT total FROM v14_doc WHERE fecha <= @al + INTERVAL '1 day') SELECT SUM(total) AS saldo, COUNT(*) AS n FROM t"
+		sql firebird "WITH t AS (SELECT total FROM v14_doc WHERE fecha <= DATEADD(DAY, 1, @al)) SELECT SUM(total) AS saldo, COUNT(*) AS n FROM t"
+	}
+
+	// group y measure sobre la consulta (con WITH)
+	report "v14_por_mes" from sql "WITH x AS (SELECT d.serie, d.fecha, d.total, d.vence FROM v14_doc d WHERE d.fecha >= @periodo_desde AND d.fecha <= @periodo_hasta) SELECT serie, fecha, total, vence FROM x"
+	{
+		param "periodo" range
+		group "serie"
+		group "fecha" by month title "Mes"
+		measure "total" = "sum(total)"
+		measure "ultimo" = "max(vence)"
+		measure "grandes" = "sum(if(total > 100, 1, 0))"
+		where "total > 0"
+	}
+
+	report "v14_solo_oracle" from sql
+	{
+		sql firebird "SELECT 1 AS uno FROM RDB$DATABASE"
+	}
+
+	report "v14_mios" of element "V14Mio"
+	{
+		group "tipo"
+		measure "n" = "count()"
+	}
+
+	dashboard "v14_tablero" title "Tablero"
+	{
+		period default "year"
+		kpi "Total" = "total(v14_saldos.total)" format money
+		kpi "Clientes" = "count(v14_saldos)"
+		kpi "Mayor" = "max(v14_saldos.total)"
+		kpi "Saldo" = "total(v14_uno.saldo[end(periodo)])"
+		chart "v14_saldos" measure "total" type bar
+		table "v14_por_mes"
+	}
+}

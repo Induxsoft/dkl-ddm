@@ -157,16 +157,16 @@ OK     order "-total" por omisión: primero el mayor (70)
 OK     order de la petición gana
 OK     order de la petición reemplaza el declarado
 OK     summary by cliente: 2 grupos
-OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"7f8266d787a64c049f12db101f2932d0","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
+OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"4aa6f33ca487441892c1847d4e62e1ad","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
 OK     grupo C2: 70
 OK     summary sin by: total general 105.99 y count(documento = 7) = 3
 OK     virtual hours/days viajan en list
 OK     hours/days con fecha fija
 OK     days(today(), fecha) = 352 (obtuvo 352)
-OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8458.163055555555555555555556)
+OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8461.745555555555555555555556)
 OK     list de renglones con summary by ruta de referencia
 OK     summary by venta.cliente: 2 grupos
-OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"7f8266d787a64c049f12db101f2932d0","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"2dfc85a245a84b6b94731dafcd27270f","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
+OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"4aa6f33ca487441892c1847d4e62e1ad","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"d1c84e9821d441e0b492584a3e5a9f3a","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
 OK     summary by campo escalar (producto.codigo): llave P1
 OK     hours() con ruta venta.fecha en list
 OK     order por omisión producto.codigo

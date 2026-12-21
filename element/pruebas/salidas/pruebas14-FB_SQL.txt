@@ -1,0 +1,280 @@
+motor: FB_SQL
+== expresiones
+OK     expresión concat('a-', a, '/', t)
+OK     expresión concat(a, null, u)
+OK     expresión upper(trim(t))
+OK     expresión lower(t)
+OK     expresión padleft(a, 5, '0')
+OK     expresión padleft(t, 2)
+OK     expresión padright(t, 4, '.')
+OK     expresión if(a > 3, 'alto', 'bajo')
+OK     expresión if(isnull(t), 'sin', t)
+OK     expresión a = null
+OK     expresión a = null or b != null
+OK     expresión t = 'x' and a > 1
+OK     expresión t = 'X'
+OK     expresión addDays(f, 30)
+OK     expresión addDays(g, -1)
+OK     expresión addDays(f, a)
+OK     expresión f >= '2026-12-20'
+OK     expresión f < g
+OK     expresión days(addDays(f, 5), f)
+OK     expresión a / b
+OK     expresión a / b
+OK     expresión ifnull(a + b, 9) * 2 / 1
+OK     expresión round(a / 3, 2)
+OK     expresión 2 + 3 * 4 - 6 / 2
+OK     expresión not(isnull(a)) and (b = 1 or b = 2)
+OK     expresión sum(p, x * y)
+OK     expresión sum(p, x, k = 'a')
+OK     expresión count(p, x > 1)
+OK     expresión avg(p, x)
+OK     expresión min(p, d)
+OK     expresión max(p, x) + 1 / 1
+OK     expresión sum(p.x) + count(p)
+OK     expresión 'a' + t
+OK     expresión f + 1 / 1
+OK     expresión if(a, 'x', 1)
+OK     expresión concat(zz, t)
+OK     expresión concat(t.x, t)
+OK     expresión sum(q, x)
+OK     expresión isnull(a, b)
+OK     expresión upper(t
+OK     expresión previous.a = null or a >= previous.a or user() = 'jefe'
+OK     expresión a = null or a >= b or t = 'jefe'
+== al cargar
+OK     readonly que declara update [126]
+OK     readonly que declara una operación propia que escribe [126]
+OK     readonly admite una operación nowrite [0]
+OK     el descendiente de un readonly tampoco escribe [126]
+OK     json en una columna que no es de texto [105]
+OK     json sin alias [0]
+OK     protected on una operación que no existe [104]
+OK     protected when un campo que no existe [104]
+OK     only nombra un campo protegido [122]
+OK     only nombra algo que no existe [104]
+OK     where en una operación que no es list [111]
+OK     where con un campo que no existe [104]
+OK     where con una función que no existe [124]
+OK     own con un campo que no existe [104]
+OK     attachment en un campo que no es de texto [105]
+OK     accept que no es extensión ni tipo MIME [124]
+OK     virtual no usa input. [120]
+OK     colección sin enlace [106]
+OK     key de colección sin índice único [110]
+OK     set sigue sin admitirse en delete [111]
+OK     from sql: UPDATE [127]
+OK     from sql: dos sentencias [127]
+OK     from sql: punto y coma y comentario al final [0]
+OK     from sql: WITH que borra [127]
+OK     from sql: SELECT INTO [127]
+OK     from sql: FOR UPDATE [127]
+OK     from sql: comentario ejecutable [127]
+OK     from sql: palabras dentro de una cadena y REPLACE() [0]
+OK     from sql: parámetro que no se declaró [127]
+OK     from sql: un range se usa como _desde y _hasta [127]
+OK     from sql: param sin on [124]
+OK     from sql sin consulta [127]
+OK     from sql: motor desconocido [124]
+OK     from sql: group sin measure [124]
+== configuración sin funciones
+OK     grupo N
+OK     grupo S
+OK     cliente C1 con json
+OK     set con upper(trim())
+OK     json se devuelve deserializado
+OK     json: lista dentro del objeto
+OK     check con texto vacío [210]
+OK     cliente C2
+OK     cliente C3
+OK     cliente C4
+OK     user() sin cfg.user [219]
+OK     mask sin cfg.mask [219]
+OK     archivo sin almacén configurado [221]
+OK     own sin cfg.owners no filtra
+OK     lista: where del elemento + where de list
+== json
+OK     json: guarda una lista
+OK     lee C1
+OK     json: lista de objetos
+OK     json en la lista
+OK     json también en list
+OK     json: en la base queda el texto
+OK     json inválido no rompe la lectura
+OK     json inválido se entrega como texto
+OK     json: null lo vacía
+== readonly
+OK     readonly: create [202]
+OK     readonly: save [202]
+OK     readonly: delete [202]
+OK     readonly heredado [202]
+OK     un hijo readonly de uno que escribe [202]
+OK     readonly: read
+OK     readonly: list
+OK     readonly: blank
+== documento: folio, default, set, compute, virtual
+OK     documento 1
+OK     folio optional se asigna si llega vacío
+OK     default addDays(fecha, cliente.dias_credito)
+OK     default con ruta por referencia
+OK     set user()
+OK     set var() con omisión
+OK     compute sum(col, expresión)
+OK     compute sum(col, expresión, condición)
+OK     compute max(col, campo)
+OK     compute del renglón
+OK     previous. en un renglón nuevo es nulo (0)
+OK     virtual con concat, padleft y ruta
+OK     virtual con null y fechas
+OK     eventos: tres momentos en create
+OK     documento 2 con folio capturado
+OK     folio optional respeta lo capturado
+OK     ifnull(vendedor, …) respeta lo capturado
+OK     documento 3
+OK     el folio sigue con su prefijo
+OK     var() de la configuración
+OK     check del renglón [210]
+OK     el mensaje dice qué renglón
+OK     check con count(col, condición) [210]
+== protected on/when, only, previous
+OK     update por clave de colección
+OK     protected on update se ignora
+OK     protected when no aplica en estado 1
+OK     protected en renglones on update: conserva lo guardado
+OK     previous.cantidad del renglón guardado
+OK     check con previous. y user() [210]
+OK     el jefe sí baja el total
+OK     autorizar con only
+OK     only: lo que acepta
+OK     only: lo demás se ignora
+OK     autorizar: set estado
+OK     lo que cambia el evento within se guarda
+OK     eventos con su acción
+OK     update en estado 2
+OK     protected when: no se toma en estado 2
+OK     protected when: lo demás sí
+OK     require de una entrada [210]
+OK     cancelar
+OK     concat con input. y previous.
+OK     set now() en un campo de fecha y hora
+OK     update en estado 3
+OK     protected de una colección: sus renglones se conservan
+OK     when con null: estado vacío
+OK     when: ya no procede [203]
+== versión nula
+OK     lee un renglón sin versión
+OK     sys_recver nulo se lee como 0
+OK     otra versión no pasa [206]
+OK     versión 0 contra nulo
+OK     queda en versión 1
+OK     versión nula contra nulo
+== delete con require y check
+OK     check en delete (estado) [210]
+OK     check en delete (activo) [210]
+OK     require de una colección en delete [210]
+OK     documento con 3 partidas
+OK     check en delete cuenta lo guardado [210]
+OK     el rechazo no borró nada
+OK     delete que cumple
+OK     eventos en delete
+== eventos que rechazan
+OK     before con error [211]
+OK     el código HTTP del evento llega
+OK     within devuelve 0 [211]
+OK     within revierte [205]
+OK     after con error no revierte
+OK     after deja una advertencia
+OK     función de eventos que no existe [214]
+== llave que no es sys_pk
+OK     crea por la llave id
+OK     la llave autonumérica viaja
+OK     lee por key id
+OK     update por key id
+OK     delete por key id
+== máscara
+OK     folio con máscara
+OK     la máscara llega intacta a cfg.mask
+OK     máscara optional con valor capturado
+OK     mask optional respeta lo capturado
+== where, fixed in y own
+OK     lista con todos
+OK     solo activos, del norte y de tipo 1 o 2
+OK     la lectura por liga no lleva el where de la lista
+OK     where del elemento (grupo.region) [205]
+OK     fixed in (tipo 3) [205]
+OK     own: el de otro vendedor [205]
+OK     own: el propio
+OK     own en update [205]
+OK     own en delete [205]
+OK     alta: el dueño se pone solo
+OK     dueño único
+OK     alta a nombre de otro [220]
+OK     alta fuera de fixed in [220]
+OK     alta fuera del where [220]
+OK     lo rechazado no quedó guardado [205]
+OK     clave que existe fuera del alcance [212]
+OK     una operación puede sacar el documento del alcance
+OK     y la respuesta lo trae
+OK     después ya no se ve [205]
+OK     own con varios dueños
+OK     dueño propuesto por la función
+OK     ctx.value manda si hay varios
+OK     informe del elemento con own
+OK     el informe respeta fixed in, where y own
+OK     sin dueños
+OK     no ve nada
+OK     informe sin dueños (la caché distingue)
+OK     el informe tampoco
+OK     sin dueño no crea [220]
+== archivos
+OK     sube un png
+OK     queda en la carpeta configurada
+OK     elem.attachment entrega el archivo
+OK     devolver la referencia leída no cambia nada
+OK     la referencia sigue
+OK     tipo no admitido [222]
+OK     contenido que no corresponde [222]
+OK     base64 inválido [222]
+OK     una ruta en el JSON no se lee [222]
+OK     reemplaza
+OK     el anterior se borra al confirmar
+OK     null lo borra
+OK     y borra el archivo
+OK     almacén por función
+OK     la referencia es la que da la función
+OK     guarda y después borra lo anterior
+OK     borrado físico
+OK     el borrado se lleva el archivo
+== informes from sql
+OK     from sql tal cual
+OK     renglones de la consulta
+OK     etiqueta: las columnas que no son números
+OK     cada columna con su nombre
+OK     fecha como aaaa-mm-dd
+OK     número como número
+OK     totals suma las columnas numéricas
+OK     parámetro con SQL dentro
+OK     el valor va enlazado, no se interpreta
+OK     sin renglones, las columnas se conocen
+OK     periodo sin datos
+OK     sin renglones
+OK     variante por motor con WITH
+OK     un renglón de números son los totales
+OK     group y measure sobre la consulta
+OK     total de la medida
+OK     max de una fecha
+OK     medida con if
+OK     niveles y etiqueta de mes
+OK     kpi total() sobre from sql
+OK     kpi count()
+OK     kpi max()
+OK     kpi de un corte con end(periodo)
+OK     plan del tablero
+OK     un informe por JSON no puede traer SQL
+OK     tope de renglones
+OK     el tope no se queda en la conexión
+OK     dos renglones
+OK     después de un informe se puede escribir
+
+Pasan: 261  Fallan: 0
+

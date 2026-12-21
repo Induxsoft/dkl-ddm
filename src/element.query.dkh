@@ -112,6 +112,18 @@ module "Capa de consultas:"
 		return "CAST(@" + name + " AS DATE)"
 	}
 
+	// Parámetro de un informe from sql, con su tipo (no MySQL): string, decimal, date o datetime
+	elem.q.typedparam::eng, name, type
+	{
+		if eng == "MY_SQL" { return "@" + name }
+		if type == "string" { return elem.q.strparam(eng, name) }
+		if type == "date" { return "CAST(@" + name + " AS DATE)" }
+		if type == "datetime" { return "CAST(@" + name + " AS " + ifstr(eng == "SQL_SERVER", "DATETIME", "TIMESTAMP") + ")" }
+		if eng == "FB_SQL" { return "CAST(@" + name + " AS DECIMAL(18,6))" }
+		if eng == "POSTGRE_SQL" { return "CAST(@" + name + " AS NUMERIC)" }
+		return "@" + name
+	}
+
 	elem.q.__qi::eng, s
 	{
 		if eng == "MY_SQL" { return "`" + replace(s, "`", "") + "`" }
@@ -390,7 +402,8 @@ module "Capa de consultas:"
 		ref am = record.create()
 		am<@@(q, "$alias")>: @@(q, "$from")
 		ref @elem_q_amap = am
-		s = " FROM " + elem.q.ident(eng, @@(q, "$from")) + " " + elem.q.ident(eng, @@(q, "$alias"))
+		if field.exist(q, "fromraw") { s = " FROM " + @@(q, "$fromraw") + " " + elem.q.ident(eng, @@(q, "$alias")) }
+		else { s = " FROM " + elem.q.ident(eng, @@(q, "$from")) + " " + elem.q.ident(eng, @@(q, "$alias")) }
 		if hint != "" { s = s + " " + hint }
 		ref js = @@(q, "&joins")
 		if not(isnull(js))
@@ -422,7 +435,7 @@ module "Capa de consultas:"
 	elem.q.select::eng, &q
 	{
 		do elem.q.__check(eng)
-		s = "SELECT "
+		s = @@(q, "$with") + "SELECT "
 		ref cs = @@(q, "&columns")
 		for i = 0; i < list.count(cs)
 		{

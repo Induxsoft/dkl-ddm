@@ -1,0 +1,591 @@
+#include "dkli.dkh"
+#!
+/*
+	pruebas14.dkl — pruebas de lo nuevo de dkl-ddm 1.4 (modelo/v14.ddm). Lo corre motores/correr-motores.sh en cada motor:
+		dkl pruebas14.dkl db=my@elemlab model=v14.ddm engine=MY_SQL adj=/tmp/carpeta -hide-log
+*/
+program "pruebas-element-14"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+
+	@pasan = 0
+	@fallas = 0
+	@orden = ""
+	@quien = "ana"
+	@duenos = "todos"
+	@evfalla = ""
+	@guardados = ""
+
+	// ------------------------------------------------ funciones de la configuración (las pondría un adaptador)
+	cfg14.user::&ctx
+	{
+		if @quien == "" { return 0 }
+		ctx<"value">: @quien
+		return 1
+	}
+
+	cfg14.var::&ctx
+	{
+		if @@(ctx, "$name") == "VENDEDOR" && @quien == "beto"
+		{
+			ctx<"value">: "55"
+			return 1
+		}
+		return 0
+	}
+
+	cfg14.mask::&ctx
+	{
+		ctx<"value">: "M:" + @@(ctx, "$mask") + ":" + @@(ctx, "$field")
+		return 1
+	}
+
+	cfg14.owners::&ctx
+	{
+		if @duenos == "todos"
+		{
+			ctx<"all">: 1
+			return 1
+		}
+		if @duenos == "nadie" { return 0 }
+		ref l = list.create()
+		do list.addnum(l, 7)
+		if @duenos == "varios" { do list.addnum(l, 8) }
+		ctx<"owners*">: l
+		if @duenos == "varios" { ctx<"value">: 8 }
+		return 1
+	}
+
+	cfg14.events::&ctx
+	{
+		fase = @@(ctx, "$event/phase")
+		@orden = @orden + fase + ":" + @@(ctx, "$action") + ":" + @@(ctx, "$event/operation") + ","
+		if @evfalla == fase { do rise_error(422, "evento " + fase + " en contra") }
+		if @evfalla == fase + "0" { return 0 }
+		if fase == "within" && @@(ctx, "$event/operation") == "autorizar" { ctx<"doc/notas">: "desde el evento" }
+		return 1
+	}
+
+	cfg14.archivo::&ctx
+	{
+		fase = @@(ctx, "$event/phase")
+		if fase == "save" { ctx<"value">: "ref-" + @@(ctx, "$file/name") }
+		@guardados = @guardados + fase + ":" + @@(ctx, "$value") + ","
+		return 1
+	}
+
+	// ------------------------------------------------ utilidades
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	run::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		return res
+	}
+
+	falla_con::&cfg, el, op, p, i, codigo, nombre
+	{
+		ref res = run(cfg, el, op, p, i)
+		c = 0
+		if not(@@(res, "#ok")) { c = @@(res, "#error/code") }
+		if not(verifica(c == codigo, nombre + " [" + str(codigo) + "]")) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	exito::&cfg, el, op, p, i, nombre
+	{
+		ref res = run(cfg, el, op, p, i)
+		if not(verifica(@@(res, "#ok"), nombre)) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	// nodo que contiene al último nombre de la ruta; «items:0» es el renglón 0 de la lista items
+	nodo::&res, ruta
+	{
+		ref o = res
+		ref p = split(ruta, "/")
+		for i = 0; i < list.count(p) - 1
+		{
+			ref q = split(list.str(p, i), ":")
+			ref h = @@(o, "&" + list.str(q, 0))
+			if isnull(h) { return @null }
+			if list.count(q) == 1 { ref o = h }
+			else
+			{
+				if val(list.str(q, 1)) >= list.count(h) { return @null }
+				ref o = list.obj(h, val(list.str(q, 1)))
+			}
+		}
+		return o
+	}
+
+	ultimo::ruta
+	{
+		ref p = split(ruta, "/")
+		return list.str(p, list.count(p) - 1)
+	}
+
+	igual::&res, ruta, esperado, nombre
+	{
+		ref o = nodo(res, ruta)
+		v = "(no existe)"
+		if not(isnull(o)) { v = @@(o, "$" + ultimo(ruta)) }
+		if not(verifica(v == esperado, nombre)) { do print("        " + ruta + " = '" + v + "', se esperaba '" + esperado + "'") }
+		return 1
+	}
+
+	num::&res, ruta, esperado, nombre
+	{
+		ref o = nodo(res, ruta)
+		v = -999999
+		if not(isnull(o)) { v = @@(o, "#" + ultimo(ruta)) }
+		if not(verifica(v == esperado, nombre)) { do print("        " + ruta + " = " + str(v) + ", se esperaba " + str(esperado)) }
+		return 1
+	}
+
+	rep::&cfg, nombre, p, titulo
+	{
+		ref res = elem.report(cfg, nombre, from.json(p))
+		if not(verifica(@@(res, "#ok"), titulo)) { do print("        obtuvo: " + to.json(res)) }
+		return res
+	}
+
+	// expresión suelta sobre un registro
+	ev::&cfg, expr, json
+	{
+		new st {$$ "fields": {"a":{"type":"decimal"},"b":{"type":"decimal"},"t":{"type":"string"},"u":{"type":"string"},"f":{"type":"date"},"g":{"type":"datetime"}}, "virtuals": {}, "refs": {}, "collections": {"p": {"fields":{"x":{"type":"decimal"},"y":{"type":"decimal"},"d":{"type":"date"},"k":{"type":"string"}},"virtuals":{},"refs":{}}} $$}
+		ref code = elem.x.compile(expr, st)
+		ref row = from.json(json)
+		new x {}
+		x<"row*">: row
+		x<"st*">: st
+		x<"env*">: @null
+		x<"element*">: @null
+		x<"table">: ""
+		x<"prev*">: @null
+		if @@(code, "$kind") != "ast" { return "(1.3) " + @@(code, "$kind") }
+		ref v = elem.x.ev(x, @@(code, "&ast"))
+		if @@(v, "$t") == "z" { return "nulo" }
+		return elem.x.__str(v)
+		exception
+		{
+			m = last_error()
+			do pop_exception()
+			return "error " + str(elem.__errcode(m))
+		}
+	}
+
+	expr::&cfg, e, json, esperado
+	{
+		r = ev(cfg, e, json)
+		if not(verifica(r == esperado, "expresión " + e)) { do print("        dio '" + r + "', se esperaba '" + esperado + "'") }
+		return 1
+	}
+
+	carga::&cfg, texto, codigo, nombre
+	{
+		// modelo escrito al vuelo: debe rechazarse al cargar con el código dado (0 = carga)
+		f = @adj + "/carga-" + md5(nombre) + ".ddm"
+		do file.wtext(f, "#include \"ddm.dkh\"\n#include \"element.dkh\"\nmodel \"m\"\n{\n\t#include \"induxsoft.abstracts.ddm\"\n\tentity \"t1\" : \"TableModel\"\n\t{\n\t\t@\"a\" int\n\t\t@\"b\" string(20)\n\t\t@\"c\" date\n\t}\n\tentity \"t2\" : \"TableModel\"\n\t{\n\t\t@\"it1\" ref:\"t1\"\n\t\t@\"x\" int\n\t\t@\"y\" int\n\t}\n" + texto + "\n}\n")
+		c = 0
+		c = carga1(f)
+		if not(verifica(c == codigo, nombre + " [" + str(codigo) + "]")) { do print("        dio " + str(c) + ": " + @carga_msg) }
+		return 1
+	}
+
+	carga1::f
+	{
+		@carga_msg = ""
+		ref S = elem.compile(f)
+		ref V = elem.views.compile(f, S)
+		return 0
+		exception
+		{
+			@carga_msg = last_error()
+			do pop_exception()
+			return elem.__errcode(@carga_msg)
+		}
+	}
+
+	ref args = commandline("=")
+	@adj = @@(args, "$adj")
+	do dir.ensure(@adj)
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	if @@(args, "$engine") != "" { cfg<"engine">: @@(args, "$engine") }
+	eng = @@(cfg, "$engine")
+	do print("motor: " + eng)
+
+	do print("== expresiones")
+	do expr(cfg, "concat('a-', a, '/', t)", "{\"a\":7040.00,\"t\":\"x\"}", "a-7040/x")
+	do expr(cfg, "concat(a, null, u)", "{\"a\":2.50}", "2.5")
+	do expr(cfg, "upper(trim(t))", "{\"t\":\"  abc \"}", "ABC")
+	do expr(cfg, "lower(t)", "{}", "nulo")
+	do expr(cfg, "padleft(a, 5, '0')", "{\"a\":42}", "00042")
+	do expr(cfg, "padleft(t, 2)", "{\"t\":\"largo\"}", "largo")
+	do expr(cfg, "padright(t, 4, '.')", "{\"t\":\"ab\"}", "ab..")
+	do expr(cfg, "if(a > 3, 'alto', 'bajo')", "{\"a\":5}", "alto")
+	do expr(cfg, "if(isnull(t), 'sin', t)", "{\"t\":null}", "sin")
+	do expr(cfg, "a = null", "{\"a\":0}", "0")
+	do expr(cfg, "a = null or b != null", "{\"b\":1}", "1")
+	do expr(cfg, "t = 'x' and a > 1", "{\"t\":\"x\",\"a\":2}", "1")
+	do expr(cfg, "t = 'X'", "{\"t\":\"x\"}", "0")
+	do expr(cfg, "addDays(f, 30)", "{\"f\":\"2026-12-20\"}", "2027-01-19")
+	do expr(cfg, "addDays(g, -1)", "{\"g\":\"2026-03-01T10:20:30\"}", "2026-02-28T10:20:30")
+	do expr(cfg, "addDays(f, a)", "{\"a\":3}", "nulo")
+	do expr(cfg, "f >= '2026-12-20'", "{\"f\":\"2026-12-20\"}", "1")
+	do expr(cfg, "f < g", "{\"f\":\"2026-12-20\",\"g\":\"2026-12-20T00:00:01\"}", "1")
+	do expr(cfg, "days(addDays(f, 5), f)", "{\"f\":\"2026-12-28\"}", "5")
+	do expr(cfg, "a / b", "{\"a\":7,\"b\":2}", "3.5")
+	do expr(cfg, "a / b", "{\"a\":7,\"b\":0}", "0")
+	do expr(cfg, "ifnull(a + b, 9) * 2 / 1", "{\"a\":1}", "2")
+	do expr(cfg, "round(a / 3, 2)", "{\"a\":10}", "3.33")
+	do expr(cfg, "2 + 3 * 4 - 6 / 2", "{}", "11")
+	do expr(cfg, "not(isnull(a)) and (b = 1 or b = 2)", "{\"a\":0,\"b\":2}", "1")
+	do expr(cfg, "sum(p, x * y)", "{\"p\":[{\"x\":2,\"y\":3},{\"x\":1,\"y\":4.5}]}", "10.5")
+	do expr(cfg, "sum(p, x, k = 'a')", "{\"p\":[{\"x\":2,\"k\":\"a\"},{\"x\":5,\"k\":\"b\"}]}", "2")
+	do expr(cfg, "count(p, x > 1)", "{\"p\":[{\"x\":2},{\"x\":1},{\"x\":3}]}", "2")
+	do expr(cfg, "avg(p, x)", "{\"p\":[{\"x\":2},{\"x\":4}]}", "3")
+	do expr(cfg, "min(p, d)", "{\"p\":[{\"d\":\"2026-05-02\"},{\"d\":null},{\"d\":\"2026-04-30\"}]}", "2026-04-30")
+	do expr(cfg, "max(p, x) + 1 / 1", "{}", "1")
+	do expr(cfg, "sum(p.x) + count(p)", "{\"p\":[{\"x\":2}]}", "(1.3) num")
+	do expr(cfg, "'a' + t", "{}", "error 120")
+	do expr(cfg, "f + 1 / 1", "{}", "error 120")
+	do expr(cfg, "if(a, 'x', 1)", "{}", "error 120")
+	do expr(cfg, "concat(zz, t)", "{}", "error 121")
+	do expr(cfg, "concat(t.x, t)", "{}", "error 121")
+	do expr(cfg, "sum(q, x)", "{}", "error 121")
+	do expr(cfg, "isnull(a, b)", "{}", "error 120")
+	do expr(cfg, "upper(t", "{}", "error 120")
+
+	do expr(cfg, "previous.a = null or a >= previous.a or user() = 'jefe'", "{\"a\":5}", "1")
+	do expr(cfg, "a = null or a >= b or t = 'jefe'", "{\"a\":5,\"b\":3}", "1")
+	do print("== al cargar")
+	do carga(cfg, "\telement \"E\" of \"t1\" readonly { operation \"update\" { set \"a\" = \"1\" } }", 126, "readonly que declara update")
+	do carga(cfg, "\telement \"E\" of \"t1\" readonly { operation \"cerrar\" { set \"a\" = \"1\" } }", 126, "readonly que declara una operación propia que escribe")
+	do carga(cfg, "\telement \"E\" of \"t1\" readonly { operation \"calcular\" nowrite { set \"a\" = \"1\" } }", 0, "readonly admite una operación nowrite")
+	do carga(cfg, "\telement \"P\" of \"t1\" readonly {}\n\telement \"E\" : \"P\" { operation \"save\" {} }", 126, "el descendiente de un readonly tampoco escribe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { @\"a\" as \"a\" json }", 105, "json en una columna que no es de texto")
+	do carga(cfg, "\telement \"E\" of \"t1\" { @\"b\" json }", 0, "json sin alias")
+	do carga(cfg, "\telement \"E\" of \"t1\" { protected \"a\" on \"volar\" }", 104, "protected on una operación que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { protected \"a\" when \"zz\" in (1) }", 104, "protected when un campo que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { protected \"a\"\n operation \"update\" { only \"a\" } }", 122, "only nombra un campo protegido")
+	do carga(cfg, "\telement \"E\" of \"t1\" { operation \"update\" { only \"zz\" } }", 104, "only nombra algo que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { operation \"update\" { where \"a\" = 1 } }", 111, "where en una operación que no es list")
+	do carga(cfg, "\telement \"E\" of \"t1\" { where \"zz = 1\" }", 104, "where con un campo que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { where \"volar(a) = 1\" }", 124, "where con una función que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { own \"zz\" }", 104, "own con un campo que no existe")
+	do carga(cfg, "\telement \"E\" of \"t1\" { attachment \"a\" }", 105, "attachment en un campo que no es de texto")
+	do carga(cfg, "\telement \"E\" of \"t1\" { attachment \"b\" accept \"pdf\" }", 124, "accept que no es extensión ni tipo MIME")
+	do carga(cfg, "\telement \"E\" of \"t1\" { virtual \"v\" string = \"concat(input.a, 'x')\" }", 120, "virtual no usa input.")
+	do carga(cfg, "\telement \"E\" of \"t2\" { collection \"q\" : \"t2\" { check \"x > 0\" message \"m\" } }", 106, "colección sin enlace")
+	do carga(cfg, "\telement \"E\" of \"t1\" { collection \"r\" : \"t2\" { key \"x\" } }", 110, "key de colección sin índice único")
+	do carga(cfg, "\telement \"E\" of \"t1\" { operation \"delete\" { set \"a\" = \"1\" } }", 111, "set sigue sin admitirse en delete")
+	do carga(cfg, "\treport \"r\" from sql \"UPDATE t1 SET a = 1\"", 127, "from sql: UPDATE")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT 1 AS a; DROP TABLE t1\"", 127, "from sql: dos sentencias")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT 1 AS a;  -- fin\"", 0, "from sql: punto y coma y comentario al final")
+	do carga(cfg, "\treport \"r\" from sql \"WITH x AS (DELETE FROM t1 RETURNING a) SELECT a FROM x\"", 127, "from sql: WITH que borra")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT a INTO t9 FROM t1\"", 127, "from sql: SELECT INTO")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT a FROM t1 FOR UPDATE\"", 127, "from sql: FOR UPDATE")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT /*!50000 1 */ AS a\"", 127, "from sql: comentario ejecutable")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT 'update; drop' AS a, REPLACE('a', 'a', 'b') AS b\"", 0, "from sql: palabras dentro de una cadena y REPLACE()")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT @otro AS a\"", 127, "from sql: parámetro que no se declaró")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT @p AS a\" { param \"p\" range }", 127, "from sql: un range se usa como _desde y _hasta")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT @p AS a\" { param \"p\" on \"a\" }", 124, "from sql: param sin on")
+	do carga(cfg, "\treport \"r\" from sql", 127, "from sql sin consulta")
+	do carga(cfg, "\treport \"r\" from sql { sql oracle \"SELECT 1 AS a\" }", 124, "from sql: motor desconocido")
+	do carga(cfg, "\treport \"r\" from sql \"SELECT 1 AS a\" { group \"a\" }", 124, "from sql: group sin measure")
+
+	do print("== configuración sin funciones")
+	do exito(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"N\",\"nombre\":\"Norte\",\"region\":\"NORTE\"}", "grupo N")
+	do exito(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"S\",\"nombre\":\"Sur\",\"region\":\"SUR\"}", "grupo S")
+	ref r = exito(cfg, "V14Cliente", "create", "{}", "{\"codigo\":\"C1\",\"nombre\":\"Uno\",\"rfc\":\" xaxx010101000 \",\"grupo\":\"N\",\"dias_credito\":15,\"activo\":1,\"tipo\":1,\"vendedor\":7,\"opciones\":{\"tema\":\"claro\",\"lista\":[1,2]}}", "cliente C1 con json")
+	do igual(r, "data/rfc", "XAXX010101000", "set con upper(trim())")
+	do igual(r, "data/opciones/tema", "claro", "json se devuelve deserializado")
+	do verifica(contains(to.json(r), "\"lista\":[1,2]"), "json: lista dentro del objeto")
+	do falla_con(cfg, "V14Cliente", "create", "{}", "{\"codigo\":\"C0\",\"rfc\":\"  \"}", 210, "check con texto vacío")
+	do exito(cfg, "V14Cliente", "create", "{}", "{\"codigo\":\"C2\",\"nombre\":\"Dos\",\"rfc\":\"r2\",\"grupo\":\"S\",\"activo\":1,\"tipo\":1,\"vendedor\":7}", "cliente C2")
+	do exito(cfg, "V14Cliente", "create", "{}", "{\"codigo\":\"C3\",\"nombre\":\"Tres\",\"rfc\":\"r3\",\"activo\":0,\"tipo\":2,\"vendedor\":8}", "cliente C3")
+	do exito(cfg, "V14Cliente", "create", "{}", "{\"codigo\":\"C4\",\"nombre\":\"Cuatro\",\"rfc\":\"r4\",\"grupo\":\"N\",\"activo\":1,\"tipo\":3,\"vendedor\":7}", "cliente C4")
+	do falla_con(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"cliente\":\"C1\"}", 219, "user() sin cfg.user")
+	cfg<"user">: "ana"
+	do falla_con(cfg, "V14Mask", "create", "{}", "{\"serie\":\"P\"}", 219, "mask sin cfg.mask")
+	do falla_con(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":1,\"foto\":{\"name\":\"a.png\",\"content\":\"iVBORw0KGgo=\"}}", 221, "archivo sin almacén configurado")
+	ref l = exito(cfg, "V14Mio", "list", "{}", "{}", "own sin cfg.owners no filtra")
+	do num(l, "data/total", 1, "lista: where del elemento + where de list")
+
+	do print("== json")
+	do exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":1,\"opciones\":[{\"a\":1},{\"a\":2}]}", "json: guarda una lista")
+	ref r = exito(cfg, "V14Cliente", "read", "{\"key\":{\"codigo\":\"C1\"}}", "{}", "lee C1")
+	do num(r, "data/opciones:1/a", 2, "json: lista de objetos")
+	ref r = exito(cfg, "V14Cliente", "list", "{\"filter\":[{\"field\":\"codigo\",\"op\":\"=\",\"value\":\"C1\"}]}", "{}", "json en la lista")
+	do num(r, "data/items:0/opciones:0/a", 1, "json también en list")
+	ref dbx = @@(cfg, "&db")
+	tx = dbr.str(dbx, "SELECT opciones FROM v14_cliente WHERE codigo = 'C1'", @null)
+	do verifica(tx == "[{\"a\":1},{\"a\":2}]", "json: en la base queda el texto")
+	do dbr.execute(dbx, "UPDATE v14_cliente SET opciones = '{mal' WHERE codigo = 'C2'", @null)
+	ref r = exito(cfg, "V14Cliente", "read", "{\"key\":{\"codigo\":\"C2\"}}", "{}", "json inválido no rompe la lectura")
+	do igual(r, "data/opciones", "{mal", "json inválido se entrega como texto")
+	do exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C2\"}}", "{\"sys_recver\":1,\"opciones\":null}", "json: null lo vacía")
+
+	do print("== readonly")
+	do falla_con(cfg, "V14Consulta", "create", "{}", "{\"codigo\":\"X\"}", 202, "readonly: create")
+	do falla_con(cfg, "V14Consulta", "save", "{}", "{\"codigo\":\"C1\"}", 202, "readonly: save")
+	do falla_con(cfg, "V14Consulta", "delete", "{\"key\":{\"codigo\":\"C1\"}}", "{}", 202, "readonly: delete")
+	do falla_con(cfg, "V14Consulta2", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{}", 202, "readonly heredado")
+	do falla_con(cfg, "V14ClienteVer", "create", "{}", "{\"codigo\":\"X\",\"rfc\":\"x\"}", 202, "un hijo readonly de uno que escribe")
+	do exito(cfg, "V14ClienteVer", "read", "{\"key\":{\"codigo\":\"C1\"}}", "{}", "readonly: read")
+	do exito(cfg, "V14Consulta", "list", "{}", "{}", "readonly: list")
+	do exito(cfg, "V14Consulta", "blank", "{}", "{}", "readonly: blank")
+
+	do print("== documento: folio, default, set, compute, virtual")
+	cfg<"user">: "cfg14.user()"
+	cfg<"var">: "cfg14.var"
+	cfg<"events">: "cfg14.events"
+	@orden = ""
+	ref d = exito(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"fecha\":\"2026-12-20T10:00:00\",\"cliente\":\"C1\",\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":2,\"precio\":100},{\"almacen\":1,\"producto\":\"P2\",\"cantidad\":1,\"precio\":50.5,\"exento\":1}]}", "documento 1")
+	do igual(d, "data/folio", "A-0001", "folio optional se asigna si llega vacío")
+	do igual(d, "data/vence", "2027-01-04", "default addDays(fecha, cliente.dias_credito)")
+	do igual(d, "data/referencia", "REF C1", "default con ruta por referencia")
+	do igual(d, "data/usuario", "ana", "set user()")
+	do num(d, "data/vendedor", 7, "set var() con omisión")
+	do num(d, "data/total", 250.5, "compute sum(col, expresión)")
+	do num(d, "data/impuestos", 32, "compute sum(col, expresión, condición)")
+	do num(d, "data/mayor", 200, "compute max(col, campo)")
+	do num(d, "data/partidas:0/importe", 200, "compute del renglón")
+	do num(d, "data/partidas:0/cambio", 2, "previous. en un renglón nuevo es nulo (0)")
+	do igual(d, "data/titulo", "A-000001 Uno", "virtual con concat, padleft y ruta")
+	do num(d, "data/vencido", 0, "virtual con null y fechas")
+	do verifica(@orden == "before::create,within::create,after::create,", "eventos: tres momentos en create")
+	id1 = @@(d, "#data/sys_pk")
+	ref b = exito(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"folio\":\"MANUAL\",\"cliente\":\"C3\",\"vendedor\":3,\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1,\"precio\":5}]}", "documento 2 con folio capturado")
+	do igual(b, "data/folio", "MANUAL", "folio optional respeta lo capturado")
+	do num(b, "data/vendedor", 3, "ifnull(vendedor, …) respeta lo capturado")
+	@quien = "beto"
+	ref c = exito(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"cliente\":\"C1\"}", "documento 3")
+	do igual(c, "data/folio", "A-0002", "el folio sigue con su prefijo")
+	do num(c, "data/vendedor", 55, "var() de la configuración")
+	id3 = @@(c, "#data/sys_pk")
+	@quien = "ana"
+	ref r = falla_con(cfg, "V14Doc", "create", "{}", "{\"serie\":\"B\",\"cliente\":\"C1\",\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1},{\"almacen\":1,\"producto\":\"P2\",\"cantidad\":0}]}", 210, "check del renglón")
+	do verifica(contains(@@(r, "$error/message"), "partidas, renglón 2"), "el mensaje dice qué renglón")
+	do falla_con(cfg, "V14Doc", "create", "{}", "{\"serie\":\"B\",\"cliente\":\"C1\",\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1,\"exento\":1},{\"almacen\":1,\"producto\":\"P2\",\"cantidad\":1,\"exento\":1},{\"almacen\":1,\"producto\":\"P3\",\"cantidad\":1,\"exento\":1}]}", 210, "check con count(col, condición)")
+
+	do print("== protected on/when, only, previous")
+	ref d = exito(cfg, "V14Doc", "update", "{\"id\":" + str(id1) + "}", "{\"sys_recver\":1,\"serie\":\"Z\",\"notas\":\"hola\",\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":5,\"precio\":999},{\"almacen\":1,\"producto\":\"P2\",\"cantidad\":1},{\"almacen\":2,\"producto\":\"P1\",\"cantidad\":1,\"precio\":10}]}", "update por clave de colección")
+	do igual(d, "data/serie", "A", "protected on update se ignora")
+	do igual(d, "data/notas", "hola", "protected when no aplica en estado 1")
+	do num(d, "data/partidas:0/precio", 100, "protected en renglones on update: conserva lo guardado")
+	do num(d, "data/partidas:0/cambio", 3, "previous.cantidad del renglón guardado")
+	do falla_con(cfg, "V14Doc", "update", "{\"id\":" + str(id1) + "}", "{\"sys_recver\":2,\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1}]}", 210, "check con previous. y user()")
+	@quien = "jefe"
+	ref d = exito(cfg, "V14Doc", "update", "{\"id\":" + str(id1) + "}", "{\"sys_recver\":2,\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1},{\"almacen\":1,\"producto\":\"P2\",\"cantidad\":1}]}", "el jefe sí baja el total")
+	@quien = "ana"
+	@orden = ""
+	ref d = exito(cfg, "V14Doc", "autorizar", "{\"id\":" + str(id1) + "}", "{\"referencia\":\"R9\",\"vendedor\":99,\"notas\":\"x\"}", "autorizar con only")
+	do igual(d, "data/referencia", "R9", "only: lo que acepta")
+	do num(d, "data/vendedor", 7, "only: lo demás se ignora")
+	do num(d, "data/estado", 2, "autorizar: set estado")
+	do igual(d, "data/notas", "desde el evento", "lo que cambia el evento within se guarda")
+	do verifica(@orden == "before:V14A1:autorizar,within:V14A1:autorizar,after:V14A1:autorizar,", "eventos con su acción")
+	ref d = exito(cfg, "V14Doc", "update", "{\"id\":" + str(id1) + "}", "{\"sys_recver\":" + str(@@(d, "#data/sys_recver")) + ",\"notas\":\"no\",\"referencia\":\"sí\"}", "update en estado 2")
+	do igual(d, "data/notas", "desde el evento", "protected when: no se toma en estado 2")
+	do igual(d, "data/referencia", "sí", "protected when: lo demás sí")
+	do falla_con(cfg, "V14Doc", "cancelar", "{\"id\":" + str(id1) + "}", "{}", 210, "require de una entrada")
+	ref d = exito(cfg, "V14Doc", "cancelar", "{\"id\":" + str(id1) + "}", "{\"motivo\":\"duplicado\"}", "cancelar")
+	do igual(d, "data/referencia", "CANC: duplicado (antes 2)", "concat con input. y previous.")
+	do verifica(length(@@(d, "$data/cancelado")) == 19, "set now() en un campo de fecha y hora")
+	ref d = exito(cfg, "V14Doc", "update", "{\"id\":" + str(id1) + "}", "{\"sys_recver\":" + str(@@(d, "#data/sys_recver")) + ",\"partidas\":[]}", "update en estado 3")
+	do num(d, "data/partidas:1/cantidad", 1, "protected de una colección: sus renglones se conservan")
+	do dbr.execute(dbx, "UPDATE v14_doc SET estado = NULL, sys_recver = NULL WHERE sys_pk = " + str(id3), @null)
+	do exito(cfg, "V14Doc", "autorizar", "{\"id\":" + str(id3) + "}", "{}", "when con null: estado vacío")
+	do falla_con(cfg, "V14Doc", "autorizar", "{\"id\":" + str(id3) + "}", "{}", 203, "when: ya no procede")
+
+	do print("== versión nula")
+	do dbr.execute(dbx, "UPDATE v14_grupo SET sys_recver = NULL WHERE clave = 'S'", @null)
+	ref r = exito(cfg, "V14Grupo", "read", "{\"key\":{\"clave\":\"S\"}}", "{}", "lee un renglón sin versión")
+	do verifica(field.typeof(@@(r, "&data"), "sys_recver") == 2 && @@(r, "#data/sys_recver") == 0, "sys_recver nulo se lee como 0")
+	do falla_con(cfg, "V14Grupo", "update", "{\"key\":{\"clave\":\"S\"}}", "{\"sys_recver\":4,\"nombre\":\"x\"}", 206, "otra versión no pasa")
+	ref r = exito(cfg, "V14Grupo", "update", "{\"key\":{\"clave\":\"S\"}}", "{\"sys_recver\":0,\"nombre\":\"Sur 2\"}", "versión 0 contra nulo")
+	do num(r, "data/sys_recver", 1, "queda en versión 1")
+	do dbr.execute(dbx, "UPDATE v14_grupo SET sys_recver = NULL WHERE clave = 'S'", @null)
+	do exito(cfg, "V14Grupo", "update", "{\"key\":{\"clave\":\"S\"}}", "{\"sys_recver\":null,\"nombre\":\"Sur\"}", "versión nula contra nulo")
+
+	do print("== delete con require y check")
+	do falla_con(cfg, "V14Doc", "delete", "{\"id\":" + str(id1) + "}", "{}", 210, "check en delete (estado)")
+	do falla_con(cfg, "V14Cliente", "delete", "{\"key\":{\"codigo\":\"C1\"}}", "{}", 210, "check en delete (activo)")
+	do falla_con(cfg, "V14Doc", "delete", "{\"id\":" + str(id3) + "}", "{}", 210, "require de una colección en delete")
+	ref x = exito(cfg, "V14Doc", "create", "{}", "{\"serie\":\"D\",\"cliente\":\"C1\",\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1},{\"almacen\":1,\"producto\":\"P2\",\"cantidad\":1},{\"almacen\":1,\"producto\":\"P3\",\"cantidad\":1}]}", "documento con 3 partidas")
+	do falla_con(cfg, "V14Doc", "delete", "{\"id\":" + @@(x, "$data/sys_pk") + "}", "{}", 210, "check en delete cuenta lo guardado")
+	do num(run(cfg, "V14Doc", "read", "{\"id\":" + @@(x, "$data/sys_pk") + "}", "{}"), "ok", 1, "el rechazo no borró nada")
+	@orden = ""
+	do exito(cfg, "V14Doc", "delete", "{\"id\":" + @@(b, "$data/sys_pk") + "}", "{}", "delete que cumple")
+	do verifica(@orden == "before::delete,within::delete,after::delete,", "eventos en delete")
+
+	do print("== eventos que rechazan")
+	@evfalla = "before"
+	ref r = falla_con(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"E1\"}", 211, "before con error")
+	do num(r, "error/http", 422, "el código HTTP del evento llega")
+	@evfalla = "within0"
+	do falla_con(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"E1\"}", 211, "within devuelve 0")
+	do falla_con(cfg, "V14Grupo", "read", "{\"key\":{\"clave\":\"E1\"}}", "{}", 205, "within revierte")
+	@evfalla = "after"
+	ref r = exito(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"E2\"}", "after con error no revierte")
+	do num(r, "warnings:0/code", 401, "after deja una advertencia")
+	@evfalla = ""
+	cfg<"events">: "cfg14.no_existe"
+	do falla_con(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"E3\"}", 214, "función de eventos que no existe")
+	cfg<"events">: ""
+
+	do print("== llave que no es sys_pk")
+	ref m = exito(cfg, "V14Mov", "create", "{}", "{\"clave\":\"M1\",\"monto\":10}", "crea por la llave id")
+	mid = @@(m, "$data/id")
+	do verifica(val(mid) > 0, "la llave autonumérica viaja")
+	do exito(cfg, "V14Mov", "read", "{\"key\":{\"id\":" + mid + "}}", "{}", "lee por key id")
+	do exito(cfg, "V14Mov", "update", "{\"key\":{\"id\":" + mid + "}}", "{\"monto\":11}", "update por key id")
+	do exito(cfg, "V14Mov", "delete", "{\"key\":{\"id\":" + mid + "}}", "{}", "delete por key id")
+
+	do print("== máscara")
+	cfg<"mask">: "cfg14.mask"
+	ref r = exito(cfg, "V14Mask", "create", "{}", "{\"serie\":\"P\"}", "folio con máscara")
+	do igual(r, "data/folio", "M:PED-|0000:folio", "la máscara llega intacta a cfg.mask")
+	ref r = exito(cfg, "V14Mask", "create", "{}", "{\"serie\":\"P\",\"folio\":\"F1\"}", "máscara optional con valor capturado")
+	do igual(r, "data/folio", "F1", "mask optional respeta lo capturado")
+
+	do print("== where, fixed in y own")
+	cfg<"owners">: "cfg14.owners"
+	@duenos = "todos"
+	ref l = exito(cfg, "V14Mio", "list", "{}", "{}", "lista con todos")
+	do num(l, "data/total", 1, "solo activos, del norte y de tipo 1 o 2")
+	do exito(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"C3\"}}", "{}", "la lectura por liga no lleva el where de la lista")
+	do falla_con(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"C2\"}}", "{}", 205, "where del elemento (grupo.region)")
+	do falla_con(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"C4\"}}", "{}", 205, "fixed in (tipo 3)")
+	@duenos = "uno"
+	do falla_con(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"C3\"}}", "{}", 205, "own: el de otro vendedor")
+	do exito(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"C1\"}}", "{}", "own: el propio")
+	do falla_con(cfg, "V14Mio", "update", "{\"key\":{\"codigo\":\"C3\"}}", "{\"sys_recver\":1,\"nombre\":\"x\"}", 205, "own en update")
+	do falla_con(cfg, "V14Mio", "delete", "{\"key\":{\"codigo\":\"C3\"}}", "{}", 205, "own en delete")
+	ref r = exito(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"M1\",\"tipo\":1}", "alta: el dueño se pone solo")
+	do num(r, "data/vendedor", 7, "dueño único")
+	do falla_con(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"M2\",\"tipo\":1,\"vendedor\":8}", 220, "alta a nombre de otro")
+	do falla_con(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"M3\",\"tipo\":5}", 220, "alta fuera de fixed in")
+	do falla_con(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"M4\",\"tipo\":1,\"grupo\":\"S\"}", 220, "alta fuera del where")
+	do falla_con(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"M4\"}}", "{}", 205, "lo rechazado no quedó guardado")
+	do falla_con(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"C3\",\"tipo\":1}", 212, "clave que existe fuera del alcance")
+	ref r = exito(cfg, "V14Mio", "update", "{\"key\":{\"codigo\":\"M1\"}}", "{\"sys_recver\":1,\"tipo\":9}", "una operación puede sacar el documento del alcance")
+	do num(r, "data/tipo", 9, "y la respuesta lo trae")
+	do falla_con(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"M1\"}}", "{}", 205, "después ya no se ve")
+	@duenos = "varios"
+	do exito(cfg, "V14Mio", "read", "{\"key\":{\"codigo\":\"C3\"}}", "{}", "own con varios dueños")
+	ref r = exito(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"M5\",\"tipo\":1}", "dueño propuesto por la función")
+	do num(r, "data/vendedor", 8, "ctx.value manda si hay varios")
+	ref r = rep(cfg, "v14_mios", "{}", "informe del elemento con own")
+	do num(r, "data/count", 3, "el informe respeta fixed in, where y own")
+	@duenos = "nadie"
+	ref l = exito(cfg, "V14Mio", "list", "{}", "{}", "sin dueños")
+	do num(l, "data/total", 0, "no ve nada")
+	ref r = rep(cfg, "v14_mios", "{}", "informe sin dueños (la caché distingue)")
+	do num(r, "data/count", 0, "el informe tampoco")
+	do falla_con(cfg, "V14Mio", "create", "{}", "{\"codigo\":\"M6\",\"tipo\":1}", 220, "sin dueño no crea")
+	cfg<"owners">: ""
+
+	do print("== archivos")
+	png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	cfg<"attachment_dir">: @adj
+	ref c1 = run(cfg, "V14Cliente", "read", "{\"key\":{\"codigo\":\"C1\"}}", "{}")
+	rv = @@(c1, "#data/sys_recver")
+	ref r = exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv) + ",\"foto\":{\"name\":\"C:\\\\fotos\\\\yo.PNG\",\"type\":\"image/png\",\"content\":\"" + png + "\"}}", "sube un png")
+	ref1 = @@(r, "$data/foto")
+	do verifica(elem.__starts(ref1, "v14cliente/foto/") && file.exists(@adj + "/" + ref1), "queda en la carpeta configurada")
+	new pa {$$ "key": {"codigo": "C1"} $$}
+	ref a = elem.attachment(cfg, "V14Cliente", "foto", pa)
+	do igual(a, "data/type", "image/png", "elem.attachment entrega el archivo")
+	ref r = exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 1) + ",\"foto\":\"" + ref1 + "\",\"nombre\":\"Uno b\"}", "devolver la referencia leída no cambia nada")
+	do igual(r, "data/foto", ref1, "la referencia sigue")
+	do falla_con(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 2) + ",\"foto\":{\"name\":\"a.exe\",\"content\":\"TVo=\"}}", 222, "tipo no admitido")
+	do falla_con(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 2) + ",\"foto\":{\"name\":\"a.pdf\",\"type\":\"application/pdf\",\"content\":\"TVqQAAMAAAAEAAAA\"}}", 222, "contenido que no corresponde")
+	do falla_con(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 2) + ",\"foto\":{\"name\":\"a.png\",\"content\":\"***\"}}", 222, "base64 inválido")
+	do falla_con(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 2) + ",\"foto\":{\"name\":\"a.png\",\"path\":\"/etc/hostname\"}}", 222, "una ruta en el JSON no se lee")
+	ref r = exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 2) + ",\"foto\":{\"name\":\"b.png\",\"content\":\"" + png + "\"}}", "reemplaza")
+	ref2 = @@(r, "$data/foto")
+	do verifica(ref2 != ref1 && not(file.exists(@adj + "/" + ref1)) && file.exists(@adj + "/" + ref2), "el anterior se borra al confirmar")
+	ref r = exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C1\"}}", "{\"sys_recver\":" + str(rv + 3) + ",\"foto\":null}", "null lo borra")
+	do verifica(not(file.exists(@adj + "/" + ref2)), "y borra el archivo")
+	cfg<"attachment">: "cfg14.archivo"
+	do dbr.execute(dbx, "UPDATE v14_cliente SET foto = 'ref-vieja', activo = 0 WHERE codigo = 'C2'", @null)
+	ref r = exito(cfg, "V14Cliente", "update", "{\"key\":{\"codigo\":\"C2\"}}", "{\"sys_recver\":2,\"foto\":{\"name\":\"n.png\",\"content\":\"" + png + "\"}}", "almacén por función")
+	do igual(r, "data/foto", "ref-n.png", "la referencia es la que da la función")
+	do verifica(@guardados == "save:ref-n.png,delete:ref-vieja,", "guarda y después borra lo anterior")
+	@guardados = ""
+	do exito(cfg, "V14Cliente", "delete", "{\"key\":{\"codigo\":\"C2\"}}", "{}", "borrado físico")
+	do verifica(@guardados == "delete:ref-n.png,", "el borrado se lleva el archivo")
+
+	do print("== informes from sql")
+	cfg<"report_cache">: 0
+	do dbr.execute(dbx, "UPDATE v14_doc SET fecha = '2026-11-05 08:00:00' WHERE sys_pk = " + str(id3), @null)
+	ref r = rep(cfg, "v14_saldos", "{\"periodo\":\"2026-01-01,2026-12-31\"}", "from sql tal cual")
+	do num(r, "data/count", 1, "renglones de la consulta")
+	do igual(r, "data/rows:0/label", "C1 — 2027-01-04", "etiqueta: las columnas que no son números")
+	do igual(r, "data/rows:0/cliente", "C1", "cada columna con su nombre")
+	do igual(r, "data/rows:0/ultimo", "2027-01-04", "fecha como aaaa-mm-dd")
+	do num(r, "data/rows:0/docs", 2, "número como número")
+	do num(r, "data/totals/total", 150.5, "totals suma las columnas numéricas")
+	ref r = rep(cfg, "v14_saldos", "{\"periodo\":\"2026-01-01,2026-12-31\",\"cliente\":\"' OR 1=1 -- \"}", "parámetro con SQL dentro")
+	do num(r, "data/count", 0, "el valor va enlazado, no se interpreta")
+	do igual(r, "data/measures:0/name", "total", "sin renglones, las columnas se conocen")
+	ref r = rep(cfg, "v14_saldos", "{\"periodo\":\"2020-01-01,2020-12-31\"}", "periodo sin datos")
+	do num(r, "data/count", 0, "sin renglones")
+	ref r = rep(cfg, "v14_uno", "{\"al\":\"2026-12-31\"}", "variante por motor con WITH")
+	do num(r, "data/totals/saldo", 150.5, "un renglón de números son los totales")
+	ref r = rep(cfg, "v14_por_mes", "{}", "group y measure sobre la consulta")
+	do num(r, "data/totals/total", 150.5, "total de la medida")
+	do igual(r, "data/totals/ultimo", "2027-01-04", "max de una fecha")
+	do num(r, "data/totals/grandes", 1, "medida con if")
+	do verifica(contains(to.json(r), "\"labels\":[\"A\",\"Diciembre 2026\"]"), "niveles y etiqueta de mes")
+	if eng != "FB_SQL"
+	{
+		ref r = elem.report(cfg, "v14_solo_oracle", from.json("{}"))
+		do num(r, "error/code", 223, "sin variante para el motor")
+	}
+	ref r = elem.kpi(cfg, "v14_tablero", "k1", from.json("{\"period\":\"2026-01-01,2026-12-31\"}"))
+	do num(r, "data/value", 150.5, "kpi total() sobre from sql")
+	ref r = elem.kpi(cfg, "v14_tablero", "k2", from.json("{\"period\":\"2026-01-01,2026-12-31\"}"))
+	do num(r, "data/value", 1, "kpi count()")
+	ref r = elem.kpi(cfg, "v14_tablero", "k3", from.json("{\"period\":\"2026-01-01,2026-12-31\"}"))
+	do num(r, "data/value", 150.5, "kpi max()")
+	ref r = elem.kpi(cfg, "v14_tablero", "k4", from.json("{\"period\":\"2026-01-01,2026-12-31\"}"))
+	do num(r, "data/value", 150.5, "kpi de un corte con end(periodo)")
+	do num(elem.dashboard(cfg, "v14_tablero", from.json("{}")), "ok", 1, "plan del tablero")
+	ref r = elem.report_json(cfg, from.json("{\"name\":\"x\",\"of\":{\"sql\":\"SELECT 1 AS a\"},\"source\":\"sql\",\"sql\":\"SELECT 1 AS a\",\"measures\":[{\"name\":\"a\",\"expr\":\"sum(a)\"}]}"), from.json("{}"))
+	do num(r, "error/code", 111, "un informe por JSON no puede traer SQL")
+	cfg<"report_max_rows">: 1
+	do dbr.execute(dbx, "UPDATE v14_doc SET icliente = (SELECT sys_pk FROM v14_cliente WHERE codigo = 'C3'), fecha = '2026-11-06 08:00:00' WHERE sys_pk = " + str(id3), @null)
+	ref r = elem.report(cfg, "v14_saldos", from.json("{\"periodo\":\"2026-01-01,2026-12-31\"}"))
+	do num(r, "error/code", 217, "tope de renglones")
+	cfg<"report_max_rows">: 1000
+	ref r = rep(cfg, "v14_saldos", "{\"periodo\":\"2026-01-01,2026-12-31\"}", "el tope no se queda en la conexión")
+	do num(r, "data/count", 2, "dos renglones")
+	do exito(cfg, "V14Grupo", "create", "{}", "{\"clave\":\"FIN\"}", "después de un informe se puede escribir")
+
+	do elem.close(cfg)
+	do print("")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+}
