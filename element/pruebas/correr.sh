@@ -36,6 +36,6 @@ fi
 echo "== 5. generadores (viewmodel y JS)"
 for f in ddm.dkh element.dkh induxsoft.abstracts.ddm; do ln -sf ../../../src/$f "$AQUI/modelo/$f"; done
 (cd "$AQUI/modelo" && "$DKL" ../generadores.dkl model=ventas.ddm -hide-log | tail -1) || fallas=$((fallas+1))
-if command -v node >/dev/null; then (cd "$AQUI" && node --check salidas/modelo.js && node --test js.test.mjs client.test.mjs 2>&1 | grep -E "^# (pass|fail)") || fallas=$((fallas+1)); fi
+if command -v node >/dev/null; then (cd "$AQUI" && node --check salidas/modelo.js && node --test js.test.mjs client.test.mjs js14.test.mjs 2>&1 | grep -E "^# (pass|fail)") || fallas=$((fallas+1)); fi
 echo "== resultado: $fallas grupo(s) con fallas"
 exit $fallas

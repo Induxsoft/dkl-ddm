@@ -19,6 +19,103 @@ module "Generador de clases JS de elementos:"
 		return "'" + replace(replace(s, "\\", "\\\\"), "'", "\\'") + "'"
 	}
 
+	// Árbol de una expresión 1.4 a JS. "" = solo la calcula el servidor (fechas, user(), var(), next(), input., previous.)
+	elem.js.__ast::&n
+	{
+		k = @@(n, "$k")
+		if @@(n, "$ty") == "d" { return "" }
+		if k == "num" { return str(@@(n, "#v")) }
+		if k == "str" { return elem.js.__q(@@(n, "$v")) }
+		if k == "null" { return "null" }
+		if k == "id"
+		{
+			if @@(n, "#ref") { return "" }
+			g = "_g(r, " + elem.js.__q(@@(n, "$p")) + ")"
+			if @@(n, "$ty") == "n" { return "_v(" + g + ")" }
+			return g
+		}
+		if k == "neg"
+		{
+			a = elem.js.__ast(@@(n, "&a"))
+			if a == "" { return "" }
+			return "(-" + a + ")"
+		}
+		if k == "bin" { return elem.js.__astbin(n) }
+		if k == "agg"
+		{
+			e = "null"
+			c = "null"
+			if field.exist(n, "e")
+			{
+				e = elem.js.__astval(@@(n, "&e"))
+				if e == "" { return "" }
+				e = "(r) => " + e
+			}
+			if field.exist(n, "c")
+			{
+				c = elem.js.__ast(@@(n, "&c"))
+				if c == "" { return "" }
+				c = "(r) => " + c
+			}
+			return "_agg14(r[" + elem.js.__q(@@(n, "$col")) + "], " + e + ", " + c + ", " + elem.js.__q(@@(n, "$fn")) + ")"
+		}
+		if k != "fn" { return "" }
+		f = @@(n, "$f")
+		if not(isanyword(f, "isnull,concat,upper,lower,trim,padleft,padright,round,abs,if,ifnull,not")) { return "" }
+		ref args = @@(n, "&args")
+		ref l = list.create()
+		for i = 0; i < list.count(args)
+		{
+			ref a1 = list.obj(args, i)
+			cond = (f == "if" && i == 0) || f == "not"
+			if cond || isanyword(f, "round,abs") { t = elem.js.__ast(a1) }
+			else { t = elem.js.__astval(a1) }
+			if t == "" { return "" }
+			do list.addstr(l, t)
+		}
+		if f == "if" { return "(" + list.str(l, 0) + " ? " + list.str(l, 1) + " : " + list.str(l, 2) + ")" }
+		if f == "not" { return "(" + list.str(l, 0) + " ? 0 : 1)" }
+		if f == "abs" { return "Math.abs(" + list.str(l, 0) + ")" }
+		if f == "isnull" { return "_nul(" + list.str(l, 0) + ")" }
+		if f == "ifnull" { return "(_nul(" + list.str(l, 0) + ") ? " + list.str(l, 1) + " : " + list.str(l, 0) + ")" }
+		if f == "round" { return "_round(" + list.str(l, 0) + ", " + ifstr(list.count(l) > 1, elem.js.__at(l, 1), "0") + ")" }
+		return "_" + f + "(" + list.join(l, ", ") + ")"
+	}
+
+	elem.js.__at::&l, i
+	{
+		if i >= list.count(l) { return "" }
+		return list.str(l, i)
+	}
+
+	// Un valor sin convertir a número: un campo vacío sigue siendo nulo
+	elem.js.__astval::&n
+	{
+		if @@(n, "$k") == "id" && @@(n, "$ty") == "n" && not(@@(n, "#ref")) { return "_z(_g(r, " + elem.js.__q(@@(n, "$p")) + "))" }
+		return elem.js.__ast(n)
+	}
+
+	elem.js.__astbin::&n
+	{
+		op = @@(n, "$op")
+		ref na = @@(n, "&a")
+		ref nb = @@(n, "&b")
+		if isanyword(op, "==,!=") && (@@(na, "$k") == "null" || @@(nb, "$k") == "null")
+		{
+			if @@(na, "$k") == "null" { v = elem.js.__astval(nb) }
+			else { v = elem.js.__astval(na) }
+			if v == "" { return "" }
+			return ifstr(op == "==", "_nul(", "!_nul(") + v + ")"
+		}
+		a = elem.js.__ast(na)
+		b = elem.js.__ast(nb)
+		if a == "" || b == "" { return "" }
+		if op == "/" { return "_div(" + a + ", " + b + ")" }
+		if op == "and" { op = "&&" }
+		if op == "or" { op = "||" }
+		return "(" + a + " " + op + " " + b + ")"
+	}
+
 	// Traduce el código de una expresión (compute/virtual) a una expresión JS sobre la fila `r`.
 	// Devuelve "" si no se puede traducir.
 	elem.js.__expr::&code
@@ -27,6 +124,12 @@ module "Generador de clases JS de elementos:"
 		if k == "str" { return elem.js.__q(@@(code, "$value")) }
 		if k == "strfield" { return "r[" + elem.js.__q(@@(code, "$value")) + "]" }
 		if @@(code, "#uses_db") { return "" }
+		if k == "ast"
+		{
+			ja = elem.js.__ast(@@(code, "&ast"))
+			if ja == "" { return "" }
+			return "_n(" + ja + ")"
+		}
 		ref tk = elem.x.tokens(@@(code, "$source"))
 		n = list.count(tk)
 		out = ""
@@ -236,6 +339,21 @@ module "Generador de clases JS de elementos:"
 		do list.addstr(L, "const _ifnull = (v, d) => (v === null || v === undefined) ? d : _v(v);")
 		do list.addstr(L, "const _if = (c, a, b) => (c ? a : b);")
 		do list.addstr(L, "const _not = (x) => (x ? 0 : 1);")
+		do list.addstr(L, "const _g = (r, p) => p.split('.').reduce((a, k) => (a === null || a === undefined) ? null : a[k], r);")
+		do list.addstr(L, "const _nul = (v) => v === null || v === undefined || v === '';")
+		do list.addstr(L, "const _z = (v) => _nul(v) ? null : _v(v);")
+		do list.addstr(L, "const _div = (a, b) => (_v(b) === 0 ? 0 : _v(a) / _v(b));")
+		do list.addstr(L, "const _t = (v) => _nul(v) ? '' : (typeof v === 'boolean' ? (v ? '1' : '0') : (typeof v === 'number' ? String(_fix(v)) : String(v)));")
+		do list.addstr(L, "const _concat = (...a) => a.map(_t).join('');")
+		do list.addstr(L, "const _upper = (v) => _nul(v) ? null : _t(v).toUpperCase();")
+		do list.addstr(L, "const _lower = (v) => _nul(v) ? null : _t(v).toLowerCase();")
+		do list.addstr(L, "const _trim = (v) => _nul(v) ? null : _t(v).trim();")
+		do list.addstr(L, "const _padleft = (v, n, c) => _t(v).padStart(n, c === undefined ? ' ' : _t(c));")
+		do list.addstr(L, "const _padright = (v, n, c) => _t(v).padEnd(n, c === undefined ? ' ' : _t(c));")
+		do list.addstr(L, "const _agg14 = (rows, e, c, fn) => {")
+		do list.addstr(L, "  rows = (Array.isArray(rows) ? rows : []).filter((r) => !c || c(r));")
+		do list.addstr(L, "  return fn === 'count' ? rows.length : _agg(rows.map((r) => ({ v: e(r) })).filter((r) => fn === 'sum' || !_nul(r.v)), 'v', fn);")
+		do list.addstr(L, "};")
 		do list.addstr(L, "const _pad = (n) => String(n).padStart(2, '0');")
 		do list.addstr(L, "const _iso = (d, t) => {")
 		do list.addstr(L, "  const D = d.getFullYear() + '-' + _pad(d.getMonth() + 1) + '-' + _pad(d.getDate());")
@@ -306,6 +424,7 @@ module "Generador de clases JS de elementos:"
 				new w {}
 				w<"field">: @@(o, "$when/field")
 				w<"in*">: @@(o, "&when/in")
+				if @@(o, "#when/nullok") { w<"nullok">: 1 }
 				d<"when*">: w
 			}
 			else { d<"when*">: @null }
@@ -330,6 +449,7 @@ module "Generador de clases JS de elementos:"
 		do list.addstr(L, "    if (!o) return false;")
 		do list.addstr(L, "    if (!o.when) return true;")
 		do list.addstr(L, "    const v = this[o.when.field];")
+		do list.addstr(L, "    if (v === null || v === undefined || v === '') return !!o.when.nullok;")
 		do list.addstr(L, "    return o.when.in.some((x) => x == v);")
 		do list.addstr(L, "  }")
 		do list.addstr(L, "  recalc() {")

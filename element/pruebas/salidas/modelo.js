@@ -19,6 +19,21 @@ const _agg = (rows, f, fn) => {
 const _ifnull = (v, d) => (v === null || v === undefined) ? d : _v(v);
 const _if = (c, a, b) => (c ? a : b);
 const _not = (x) => (x ? 0 : 1);
+const _g = (r, p) => p.split('.').reduce((a, k) => (a === null || a === undefined) ? null : a[k], r);
+const _nul = (v) => v === null || v === undefined || v === '';
+const _z = (v) => _nul(v) ? null : _v(v);
+const _div = (a, b) => (_v(b) === 0 ? 0 : _v(a) / _v(b));
+const _t = (v) => _nul(v) ? '' : (typeof v === 'boolean' ? (v ? '1' : '0') : (typeof v === 'number' ? String(_fix(v)) : String(v)));
+const _concat = (...a) => a.map(_t).join('');
+const _upper = (v) => _nul(v) ? null : _t(v).toUpperCase();
+const _lower = (v) => _nul(v) ? null : _t(v).toLowerCase();
+const _trim = (v) => _nul(v) ? null : _t(v).trim();
+const _padleft = (v, n, c) => _t(v).padStart(n, c === undefined ? ' ' : _t(c));
+const _padright = (v, n, c) => _t(v).padEnd(n, c === undefined ? ' ' : _t(c));
+const _agg14 = (rows, e, c, fn) => {
+  rows = (Array.isArray(rows) ? rows : []).filter((r) => !c || c(r));
+  return fn === 'count' ? rows.length : _agg(rows.map((r) => ({ v: e(r) })).filter((r) => fn === 'sum' || !_nul(r.v)), 'v', fn);
+};
 const _pad = (n) => String(n).padStart(2, '0');
 const _iso = (d, t) => {
   const D = d.getFullYear() + '-' + _pad(d.getMonth() + 1) + '-' + _pad(d.getDate());
@@ -80,6 +95,7 @@ export class DocVenta {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -105,6 +121,7 @@ export class Factura {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -130,6 +147,7 @@ export class NotaCredito {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -155,6 +173,7 @@ export class VentaMostrador {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -180,6 +199,7 @@ export class PartidaVenta {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -205,6 +225,7 @@ export class VentaConGanchos {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -230,6 +251,7 @@ export class Cliente {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -255,6 +277,7 @@ export class Cotizacion {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -280,6 +303,7 @@ export class Producto {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -305,6 +329,7 @@ export class ClienteApi {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -330,6 +355,7 @@ export class ClienteSinLimite {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -355,6 +381,7 @@ export class ClienteBreve {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -380,6 +407,7 @@ export class FacturaPublica {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {
@@ -405,6 +433,7 @@ export class VentaResumen {
     if (!o) return false;
     if (!o.when) return true;
     const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
     return o.when.in.some((x) => x == v);
   }
   recalc() {

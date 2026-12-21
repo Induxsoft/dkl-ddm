@@ -114,6 +114,13 @@ module "Documento de ejemplo de elementos:"
 			doc<name>: elem.sample.__text(name, entity, pk, @@(f, "#size"))
 			return 1
 		}
+		if type == "json"
+		{
+			new js {}
+			js<"ejemplo">: pk
+			doc<name + "*">: js
+			return 1
+		}
 		if type == "int"
 		{
 			v = pk

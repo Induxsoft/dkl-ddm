@@ -17,6 +17,7 @@ program "pruebas-element-14"
 	#include "../../src/element.xml.dkh"
 	#include "../../src/element.api.dkh"
 	#include "../../src/element.client.dkh"
+	#include "../../src/element.js.dkh"
 
 	@pasan = 0
 	@fallas = 0
@@ -268,6 +269,8 @@ program "pruebas-element-14"
 
 	ref args = commandline("=")
 	@adj = @@(args, "$adj")
+	@jsout = @adj + "/modelo14.js"
+	if @@(args, "$jsout") != "" { @jsout = @@(args, "$jsout") }
 	do dir.ensure(@adj)
 	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
 	if @@(args, "$engine") != "" { cfg<"engine">: @@(args, "$engine") }
@@ -627,6 +630,23 @@ program "pruebas-element-14"
 	do verifica(contains(to.json(cm), "\"attachments\":{\"foto\":{\"accept\":[\".png\",\"application/pdf\"],\"max\":1}}"), "accept y max del archivo")
 	ref cm = elem.client_meta(elem.model(cfg), "V14Consulta")
 	do verifica(@@(cm, "#readonly") == 1 && not(field.exist(@@(cm, "&operations"), "update")), "readonly sin operaciones que escriben")
+
+	do print("== viewmodel de ejemplo, XML y JS")
+	ref Sg = elem.model(cfg)
+	ref vm = elem.sample_viewmodel(Sg, "V14Doc")
+	ref o1 = @@(vm, "&documento/output")
+	do verifica(contains(@@(o1, "$titulo"), "-") && @@(o1, "#total") > 0, "viewmodel calculado con el mini lenguaje 1.4")
+	ref vm = elem.sample_viewmodel(Sg, "V14Cliente")
+	do verifica(@@(vm, "#documento/output/opciones/ejemplo") == 1, "json en el viewmodel")
+	jsm = elem.js_module(Sg)
+	do file.wtext(@adj + "/modelo14.mjs", jsm)
+	do file.wtext(@jsout, jsm)
+	do verifica(contains(jsm, "_agg14(r['partidas']"), "agregado con expresión en JS")
+	ref c1 = run(cfg, "V14Cliente", "read", "{\"key\":{\"codigo\":\"C1\"}}", "{}")
+	ref cd1 = @@(c1, "&data")
+	ref ty1 = elem.xml.typesof(elem.element(Sg, "V14Cliente"))
+	xm = elem.xml.document(cd1, "document", "V14Cliente", ty1)
+	do verifica(contains(xm, "name=\"opciones\""), "json en XML")
 
 	do print("== informes from sql")
 	cfg<"report_cache">: 0

@@ -260,11 +260,15 @@ OK     only de la operación
 OK     null en when
 OK     accept y max del archivo
 OK     readonly sin operaciones que escriben
+== viewmodel de ejemplo, XML y JS
+OK     viewmodel calculado con el mini lenguaje 1.4
+OK     json en el viewmodel
+OK     agregado con expresión en JS
+OK     json en XML
 == informes from sql
 OK     from sql tal cual
 OK     renglones de la consulta
 OK     etiqueta: las columnas que no son números
-DBG {"ok":1,"data":{"report":"v14_saldos","title":"v14_saldos","source":"sql","groups":[{"by":"","title":"","period":"","cols":["cliente","ultimo"]}],"measures":[{"name":"total","title":"total","fn":"sum","field":"total","type":"number"},{"name":"docs","title":"docs","fn":"sum","field":"docs","type":"number"}],"columns":[{"name":"cliente","type":"string"},{"name":"total","type":"decimal"},{"name":"docs","type":"decimal"},{"name":"ultimo","type":"date"}],"rows":[{"level":1,"keys":[{"cliente":"C1","ultimo":"2027-01-04"}],"labels":["C1 \u2014 2027-01-04"],"key":{"cliente":"C1","ultimo":"2027-01-04"},"label":"C1 \u2014 2027-01-04","cliente":"C1","total":150.50,"docs":2,"ultimo":"2027-01-04","count":1}],"totals":{"total":150.50,"docs":2},"count":1,"params":{"periodo":{"from":"2026-01-01","to":"2026-12-31"}},"order":"","limit":0,"note":"Suma de documentos por cliente"},"warnings":[]}
 OK     cada columna con su nombre
 OK     fecha como aaaa-mm-dd
 OK     número como número
@@ -275,7 +279,6 @@ OK     sin renglones, las columnas se conocen
 OK     periodo sin datos
 OK     sin renglones
 OK     variante por motor con WITH
-DBG {"ok":1,"data":{"report":"v14_uno","title":"Saldo al d\u00EDa","source":"sql","groups":[],"measures":[{"name":"saldo","title":"saldo","fn":"sum","field":"saldo","type":"number"},{"name":"n","title":"n","fn":"sum","field":"n","type":"number"}],"columns":[{"name":"saldo","type":"decimal"},{"name":"n","type":"decimal"}],"rows":[],"totals":{"saldo":150.50,"n":2},"count":1,"params":{"al":"2026-12-31"},"order":"","limit":0,"note":""},"warnings":[]}
 OK     un renglón de números son los totales
 OK     group y measure sobre la consulta
 OK     total de la medida
@@ -294,5 +297,5 @@ OK     el tope no se queda en la conexión
 OK     dos renglones
 OK     después de un informe se puede escribir
 
-Pasan: 275  Fallan: 0
+Pasan: 279  Fallan: 0
 

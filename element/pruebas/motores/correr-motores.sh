@@ -46,7 +46,7 @@ for E in $MOTORES; do
 	[ $mal = 0 ] || { fallas=$((fallas+1)); continue; }
 	for P in pruebas api pruebas14; do
 		M=ventas; [ $P = pruebas14 ] && M=v14
-		(cd "$RUN" && "$DKL" "$PR/$P.dkl" db=$QN model=$M.ddm engine=$E adj="$RUN/adj-$E" -hide-log) > "$SAL/$P-$E.txt" 2>&1
+		(cd "$RUN" && "$DKL" "$PR/$P.dkl" db=$QN model=$M.ddm engine=$E adj="$RUN/adj-$E" jsout="$SAL/modelo14.mjs" -hide-log) > "$SAL/$P-$E.txt" 2>&1
 		grep -v "^OK" "$SAL/$P-$E.txt" | grep -v "^== \|^motor: \|^$"
 		r=$(grep -E "^Pasan:" "$SAL/$P-$E.txt" || echo "sin resumen (error)")
 		echo "   $P.dkl: $r"

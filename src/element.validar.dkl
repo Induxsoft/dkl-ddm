@@ -295,7 +295,7 @@ program "validar-element"
 		{
 			new u3 {}
 			do ubica(fuentes, en, "", u3)
-			do anota(@avisos, @@(u3, "$file"), @@(u3, "#line"), en, 131, str(nh) + " gancho(s) DKL declarados: deben ser solo lógica de negocio (folios, importes, totales y cambios de estado se declaran con set/compute)")
+			do anota(@avisos, @@(u3, "$file"), @@(u3, "#line"), en, 131, str(nh) + " gancho(s) DKL declarados: deben ser solo lógica de negocio (folios, importes, totales, cambios de estado, filtros fijos, dueños, archivos y consultas SQL de informes se declaran)")
 		}
 		return nh
 	}
