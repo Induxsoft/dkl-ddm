@@ -1,5 +1,6 @@
 #!/bin/bash
 # correr.sh — corre todas las pruebas de ddm-element en el laboratorio local.
+# SIN_BD=1 omite los pasos 3 y 4 (los cubre motores/correr-motores.sh en los cuatro motores).
 # Uso: correr.sh <carpeta-lab>   (carpeta con connections.xml del grupo ddmelem y adapters.xml; ver README.md)
 set -uo pipefail
 LAB=${1:?carpeta del laboratorio}
@@ -21,6 +22,7 @@ echo "== 2b. conversión JSON a XML (element.xml.dkh)"
 x=$(cd "$AQUI/xml" && mkdir -p out && DEVKRON_CULTURE=es-MX "$DKL" prueba-xml.dkl -hide-log 2>&1 | grep "^Pasan:" || echo "sin resumen (error)")
 echo "   $x"
 echo "$x" | grep -q "Fallan: 0" || fallas=$((fallas+1))
+if [ "${SIN_BD:-0}" = "0" ]; then
 echo "== 3. motor contra MySQL"
 "$AQUI/preparar.sh" "$LAB" ddmelem >/dev/null
 salida=$(cd "$LAB" && "$DKL" "$AQUI/pruebas.dkl" db=lab@ddmelem model=ventas.ddm -hide-log 2>&1)
@@ -30,6 +32,7 @@ echo "== 4. endpoint REST (simulado en consola, sobre los datos del paso 3)"
 salida=$(cd "$LAB" && "$DKL" "$AQUI/api.dkl" db=lab@ddmelem model=ventas.ddm -hide-log 2>&1)
 echo "$salida" | grep -v "^OK"
 echo "$salida" | grep -q "Fallan: 0" || fallas=$((fallas+1))
+fi
 echo "== 5. generadores (viewmodel y JS)"
 for f in ddm.dkh element.dkh induxsoft.abstracts.ddm; do ln -sf ../../../src/$f "$AQUI/modelo/$f"; done
 (cd "$AQUI/modelo" && "$DKL" ../generadores.dkl model=ventas.ddm -hide-log | tail -1) || fallas=$((fallas+1))
