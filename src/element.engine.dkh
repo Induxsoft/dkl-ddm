@@ -6140,7 +6140,12 @@ module "Motor de elementos:"
 			ek = findstr(em, "} ")
 			if findstr(em, "{") == 0 && ek > 1 && ek < 6
 			{
-				er<"http">: val(substring(em, 1, ek - 1))
+				// "{1} Error al invocar…" es de Devkron, no un estado HTTP: con él nginx respondía 502
+				eh = val(substring(em, 1, ek - 1))
+				if eh >= 400 && eh < 600
+				{
+					er<"http">: eh
+				}
 				er<"message">: trim(substring(em, ek + 2, length(em) - ek - 2))
 			}
 			res<"ok">: 0

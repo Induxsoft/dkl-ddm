@@ -245,6 +245,26 @@ OK     la referencia es la que da la función
 OK     guarda y después borra lo anterior
 OK     borrado físico
 OK     el borrado se lleva el archivo
+== endpoint: archivos, readonly y sobre
+OK     POST multipart con el archivo y el documento en data
+OK     GET del archivo
+OK     GET de un campo que no es archivo
+OK     PUT multipart sin data: los campos del formulario
+OK     un tipo no admitido: 422
+OK     alta en un readonly: 404
+OK     DELETE se lleva el archivo
+OK     un elemento que no existe: 404
+== descripción para el cliente
+OK     guarda on
+OK     only de la operación
+OK     null en when
+OK     accept y max del archivo
+OK     readonly sin operaciones que escriben
+== viewmodel de ejemplo, XML y JS
+OK     viewmodel calculado con el mini lenguaje 1.4
+OK     json en el viewmodel
+OK     agregado con expresión en JS
+OK     json en XML
 == informes from sql
 OK     from sql tal cual
 OK     renglones de la consulta
@@ -277,5 +297,5 @@ OK     el tope no se queda en la conexión
 OK     dos renglones
 OK     después de un informe se puede escribir
 
-Pasan: 262  Fallan: 0
+Pasan: 279  Fallan: 0
 

@@ -16,7 +16,7 @@
 		GET  ./?_view=meta            descripción del elemento para el cliente (JSON)
 		GET  ./?_view=informe-<nombre>[&formato=csv|json]  informe declarado (report) con filtros, totales, impresión y CSV
 		GET  ./<id>/   read           GET ./_new/  blank
-		GET  ./<id>/?_view=archivo-<campo>   archivo de un attachment (1.4)
+		GET  ./<id>/archivo-<campo>/       archivo de un attachment (1.4)
 		POST ./_new/   create         POST ./<id>/  update (CRUD-L lo trata como PATCH)
 		POST ./<id>/<operación>/      operación propia (CRUD-L la entrega en _view)
 		DELETE ./<id>/ delete
@@ -129,6 +129,8 @@ module "Enlace CRUD-L de elementos:"
 		{
 			rn = list.str(rk, i)
 			if @@(rs, "$" + rn + "/source") == "element" && tolower(@@(rs, "$" + rn + "/of")) == tolower(@elem_name) { mios<"r" + md5(rn)>: 1 }
+			// un informe from sql (1.4) no tiene elemento: sale en el índice de la entidad de análisis
+			if @@(rs, "$" + rn + "/source") == "sql" { mios<"r" + md5(rn)>: 1 }
 		}
 		ref ds = @@(V, "&dashboards")
 		ref dk = list.create_from_fields(ds)
@@ -1038,7 +1040,7 @@ module "Enlace CRUD-L de elementos:"
 		return elem.crudl.run(db, "list", @elem_name, params, @null)
 	}
 
-	// GET ./<id>/?_view=archivo-<campo>: el archivo de un attachment
+	// GET ./<id>/archivo-<campo>/: el archivo de un attachment (con la regla de rutas de V12, ?_view= se pierde cuando hay id)
 	elem.crudl.archivo::&db, &params, campo
 	{
 		@elem_cfg<"db*">: db
