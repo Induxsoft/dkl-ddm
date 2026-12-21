@@ -3184,10 +3184,10 @@ module "Motor de elementos:"
 		if isset("@elem__rc_mode") { return @elem__rc_mode }
 		@elem__rc_mode = 0
 		ref @elem__rc_mem = record.create()
-		ref lib = _import_library("Devkron.Ext.Threads.dll")
-		do _map_function(lib, "Devkron.Ext.Threads.Cache", "SetStr", "elem.__rc_setstr", "System.String, System.String, System.Decimal", "void")
-		do _map_function(lib, "Devkron.Ext.Threads.Cache", "TypeOf", "elem.__rc_type", "System.String", "#")
-		do _map_function(lib, "Devkron.Ext.Threads.Cache", "Str", "elem.__rc_str", "System.String", "$")
+		ref @elem__rc_lib = _import_library("Devkron.Ext.Threads.dll")
+		do _map_function(@elem__rc_lib, "Devkron.Ext.Threads.Cache", "SetStr", "elem.__rc_setstr", "System.String, System.String, System.Decimal", "void")
+		do _map_function(@elem__rc_lib, "Devkron.Ext.Threads.Cache", "TypeOf", "elem.__rc_type", "System.String", "#")
+		do _map_function(@elem__rc_lib, "Devkron.Ext.Threads.Cache", "Str", "elem.__rc_str", "System.String", "$")
 		// la biblioteca puede «cargarse» y fallar al primer uso (ruta relativa bajo FastCGI): se prueba aquí
 		prueba = elem.__rc_type("elem.__rc_prueba")
 		@elem__rc_mode = 1
