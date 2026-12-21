@@ -177,7 +177,7 @@ module "Expresiones de elementos:"
 		{
 			if @@(list.obj(tk, k + 1), "$t") == "("
 			{
-				if not(isanyword(lv, "now,today")) || k + 2 >= n { do elem.__err(120, "hours()/days() solo admite now() o today() como función en: " + expr) }
+				if not(isanyword(lv, "now,today")) || (k + 2 >= n) { do elem.__err(120, "hours()/days() solo admite now() o today() como función en: " + expr) }
 				if @@(list.obj(tk, k + 2), "$t") != ")" { do elem.__err(120, lv + "() no lleva argumentos en: " + expr) }
 				pos<"k">: k + 3
 				if lv == "now" { return "ndatetime.now()" }
@@ -200,10 +200,16 @@ module "Expresiones de elementos:"
 		return "elem.dt(@elem__x," + elem.x.__q(path) + ")"
 	}
 
-	// Traduce la expresión. Devuelve {kind: "num"|"str"|"strfield", dkl, value, uses_db, aggregates}
+	// Traduce la expresión. Devuelve {kind: "num"|"str"|"strfield", dkl, value, uses_db, aggregates} (forma de 1.3) o
+	// {kind: "ast", ast, type, uses_db, aggregates, uses_input, uses_prev, paths} si usa algo de 1.4 (ESPEC §4.5)
 	elem.x.compile::expr, &st
 	{
 		ref tk = elem.x.tokens(expr)
+		if elem.x.__es14(tk, st)
+		{
+			ref ra = elem.x.__compile14(expr, tk, st)
+			return ra
+		}
 		new r {}
 		r<"source">: expr
 		r<"kind">: "num"
@@ -361,5 +367,1094 @@ module "Expresiones de elementos:"
 		if depth != 0 { do elem.__err(120, "Paréntesis desbalanceados en: " + expr) }
 		r<"dkl">: out
 		return r
+	}
+
+	// ================================================================ 1.4: árbol con tipos (ESPEC §4.5)
+	// Una expresión que solo usa lo de 1.3 se sigue traduciendo a DKL (arriba) y da exactamente lo mismo. En cuanto usa
+	// algo nuevo (texto, nulos, fechas como valor, rutas por referencia, input., previous., user(), var(), agregados de
+	// una expresión, división) se compila a un árbol que elem.x.ev evalúa: con tipos, sin evaluar la rama que no toca.
+	// Tipos: n número, s texto, d fecha (número AAAAMMDD.HHMMSS), z nulo, x se sabe al evaluar.
+	@ELEM_X_FUNCS14 = "user,var,isnull,concat,upper,lower,trim,padleft,padright,adddays,round,abs,if,ifnull,now,today,next,not,hours,days,sum,count,min,max,avg"
+
+	elem.x.__clase::ty
+	{
+		if elem.__isnumtype(ty) || ty == "money" { return "n" }
+		if ty == "date" || ty == "datetime" { return "d" }
+		return "s"
+	}
+
+	elem.x.__es14::&tk, &st
+	{
+		n = list.count(tk)
+		nif = 0
+		ntx = 0
+		i = 0
+		while i < n
+		{
+			ref t = list.obj(tk, i)
+			tt = @@(t, "$t")
+			tv = @@(t, "$v")
+			nt = ""
+			if i + 1 < n { nt = @@(list.obj(tk, i + 1), "$t") }
+			if tt == "str" && n > 1 { return @true }
+			if tt == "op" && tv == "/" { return @true }
+			if tt == "id"
+			{
+				lv = tolower(tv)
+				if nt == "("
+				{
+					if isanyword(lv, "user,var,isnull,concat,upper,lower,trim,padleft,padright,adddays") { return @true }
+					if lv == "if" { nif = 1 }
+					if isanyword(lv, "sum,count,min,max,avg") && (i + 3 < n)
+					{
+						// fn(coleccion.campo) y count(coleccion) son la forma de 1.3: se saltan
+						if @@(list.obj(tk, i + 3), "$t") != ")" { return @true }
+						i = i + 3
+					}
+					if lv == "ifnull" && (i + 3 < n)
+					{
+						if @@(list.obj(tk, i + 3), "$t") != "," { return @true }
+					}
+					if lv == "next" && (i + 3 < n)
+					{
+						if @@(list.obj(tk, i + 3), "$t") == "," { i = i + 5 }
+						else { i = i + 3 }
+					}
+					if isanyword(lv, "hours,days")
+					{
+						// hours(a, b) y days(a, b) con campos, rutas, now() o today(): forma de 1.3
+						prof = 1
+						j = i + 2
+						while j < n && prof > 0
+						{
+							tj = @@(list.obj(tk, j), "$t")
+							vj = tolower(@@(list.obj(tk, j), "$v"))
+							if tj == "(" { prof = prof + 1 }
+							if tj == ")" { prof = prof - 1 }
+							if tj == "op" || tj == "num" { return @true }
+							if tj == "id" && (elem.__starts(vj, "input.") || elem.__starts(vj, "previous.")) { return @true }
+							j = j + 1
+						}
+						i = j - 1
+					}
+				}
+				else
+				{
+					if lv == "null" { return @true }
+					if contains(tv, ".") { return @true }
+					if field.exist(st, "refs")
+					{
+						if field.exist(@@(st, "&refs"), tv) { return @true }
+					}
+					if field.exist(@@(st, "&fields"), tv) || field.exist(@@(st, "&virtuals"), tv)
+					{
+						ty = elem.x.__field(st, tv, tv)
+						if ty == "date" || ty == "datetime" { return @true }
+						if not(elem.__isnumtype(ty)) { ntx = ntx + 1 }
+					}
+				}
+			}
+			i = i + 1
+		}
+		if nif == 1 && ntx > 0 { return @true }
+		return @false
+	}
+
+	elem.x.__pt::&P
+	{
+		k = @@(P, "#k")
+		ref tk = @@(P, "&tk")
+		if k >= list.count(tk) { return "" }
+		return @@(list.obj(tk, k), "$t")
+	}
+
+	elem.x.__pv::&P
+	{
+		k = @@(P, "#k")
+		ref tk = @@(P, "&tk")
+		if k >= list.count(tk) { return "" }
+		return @@(list.obj(tk, k), "$v")
+	}
+
+	elem.x.__avanza::&P
+	{
+		P<"k">: @@(P, "#k") + 1
+		return 1
+	}
+
+	elem.x.__espera::&P, t
+	{
+		if elem.x.__pt(P) != t { do elem.__err(120, "Se esperaba '" + t + "' en la expresión: " + @@(P, "$expr")) }
+		do elem.x.__avanza(P)
+		return 1
+	}
+
+	elem.x.__prec::t, v
+	{
+		if t == "id"
+		{
+			lv = tolower(v)
+			if lv == "or" { return 1 }
+			if lv == "and" { return 2 }
+			return 0
+		}
+		if t != "op" { return 0 }
+		if isanyword(v, "+,-") { return 4 }
+		if isanyword(v, "*,/") { return 5 }
+		return 3
+	}
+
+	// Ruta: campo, virtual o referencia de la estructura, o referencia.campo (cualquier profundidad). Deja el nodo
+	elem.x.__ruta::&P, &st, path, clase
+	{
+		expr = @@(P, "$expr")
+		new n {}
+		n<"k">: clase
+		n<"p">: path
+		ref segs = split(path, ".")
+		ref cur = st
+		m = list.count(segs)
+		for j = 0; j < m - 1
+		{
+			sg = list.str(segs, j)
+			hay = 0
+			if field.exist(cur, "refs")
+			{
+				if field.exist(@@(cur, "&refs"), sg)
+				{
+					ref cur = @@(cur, "&refs/" + sg)
+					hay = 1
+				}
+			}
+			if hay == 0 && field.exist(cur, "parts")
+			{
+				if field.exist(@@(cur, "&parts"), sg)
+				{
+					ref cur = @@(cur, "&parts/" + sg)
+					hay = 1
+				}
+			}
+			if hay == 0 { do elem.__err(121, "'" + sg + "' no es una referencia ni una parte ('" + path + "') en la expresión: " + expr) }
+		}
+		last = list.str(segs, m - 1)
+		esref = 0
+		if field.exist(cur, "refs") { esref = field.exist(@@(cur, "&refs"), last) }
+		if esref
+		{
+			n<"ref">: 1
+			n<"ty">: "n"
+			return n
+		}
+		if field.exist(cur, "parts")
+		{
+			if field.exist(@@(cur, "&parts"), last)
+			{
+				n<"ref">: 1
+				n<"ty">: "n"
+				return n
+			}
+		}
+		ty = ""
+		if field.exist(@@(cur, "&fields"), last) { ty = @@(cur, "$fields/" + last + "/type") }
+		else
+		{
+			hayv = 0
+			if field.exist(cur, "virtuals") { hayv = field.exist(@@(cur, "&virtuals"), last) }
+			if hayv == 0
+			{
+				if m > 1 { do elem.__err(121, "'" + last + "' no es un campo declarado de la referencia ('" + path + "'; agréguelo a su lista de campos) en la expresión: " + expr) }
+				do elem.__err(121, "'" + last + "' no es un campo en la expresión: " + expr)
+			}
+			ty = @@(cur, "$virtuals/" + last + "/type")
+		}
+		n<"ty">: elem.x.__clase(ty)
+		if @@(n, "$ty") == "d" { n<"dt">: ty }
+		return n
+	}
+
+	elem.x.__ncount::&args
+	{
+		return list.count(args)
+	}
+
+	elem.x.__pide::&P, &args, a, b, uso
+	{
+		c = list.count(args)
+		if c < a || c > b { do elem.__err(120, uso + " en la expresión: " + @@(P, "$expr")) }
+		return 1
+	}
+
+	// Un texto literal no entra en la aritmética; una fecha se opera con addDays, days y hours
+	elem.x.__exnum::&P, &n, quien
+	{
+		if @@(n, "$ty") == "d" { do elem.__err(120, quien + " no opera con fechas (use addDays, days u hours) en la expresión: " + @@(P, "$expr")) }
+		if @@(n, "$k") == "str" { do elem.__err(120, quien + " no opera con texto (use concat) en la expresión: " + @@(P, "$expr")) }
+		return 1
+	}
+
+	elem.x.__exfecha::&P, &n, quien
+	{
+		t = @@(n, "$ty")
+		if t == "n" || (t == "s" && @@(n, "$k") != "str") { do elem.__err(120, quien + " espera una fecha en la expresión: " + @@(P, "$expr")) }
+		return 1
+	}
+
+	elem.x.__une::&P, &a, &b, quien
+	{
+		ta = @@(a, "$ty")
+		tb = @@(b, "$ty")
+		if ta == "z" { return tb }
+		if tb == "z" || ta == tb { return ta }
+		if ta == "x" || tb == "x" { return "x" }
+		do elem.__err(120, quien + ": los dos valores deben ser del mismo tipo en la expresión: " + @@(P, "$expr"))
+		return "x"
+	}
+
+	elem.x.__prim::&P, &st
+	{
+		expr = @@(P, "$expr")
+		tt = elem.x.__pt(P)
+		tv = elem.x.__pv(P)
+		if tt == "" { do elem.__err(120, "Expresión incompleta: " + expr) }
+		if tt == "param" { do elem.__err(120, "Los parámetros (@" + tv + ") solo se usan en where y measure de un report: " + expr) }
+		new n {}
+		do elem.x.__avanza(P)
+		if tt == "num"
+		{
+			n<"k">: "num"
+			n<"v">: val(tv)
+			n<"ty">: "n"
+			return n
+		}
+		if tt == "str"
+		{
+			n<"k">: "str"
+			n<"v">: tv
+			n<"ty">: "s"
+			return n
+		}
+		if tt == "("
+		{
+			ref e = elem.x.__expr(P, st, 0)
+			do elem.x.__espera(P, ")")
+			return e
+		}
+		if tt == "op" && tv == "-"
+		{
+			ref a = elem.x.__prim(P, st)
+			do elem.x.__exnum(P, a, "-")
+			n<"k">: "neg"
+			n<"a*">: a
+			n<"ty">: "n"
+			return n
+		}
+		if tt != "id" { do elem.__err(120, "Símbolo inesperado '" + tv + "' en la expresión: " + expr) }
+		lv = tolower(tv)
+		if elem.x.__pt(P) != "("
+		{
+			if isanyword(lv, "and,or,not") { do elem.__err(120, "'" + tv + "' fuera de lugar en la expresión: " + expr) }
+			if lv == "null"
+			{
+				n<"k">: "null"
+				n<"ty">: "z"
+				return n
+			}
+			if elem.__starts(lv, "input.") && not(elem.x.__esref(st, "input"))
+			{
+				ip = substring(tv, 6, length(tv) - 6)
+				P<"uses_input">: 1
+				i0 = list.str(split(ip, "."), 0)
+				if isset("@elem__xinputs")
+				{
+					if field.exist(@elem__xinputs, i0)
+					{
+						n<"k">: "in"
+						n<"p">: ip
+						n<"ty">: elem.x.__clase(@@(@elem__xinputs, "$" + i0 + "/type"))
+						if @@(n, "$ty") == "d" { n<"dt">: @@(@elem__xinputs, "$" + i0 + "/type") }
+						return n
+					}
+				}
+				ref r1 = elem.x.__ruta(P, st, ip, "in")
+				return r1
+			}
+			if elem.__starts(lv, "previous.") && not(elem.x.__esref(st, "previous"))
+			{
+				P<"uses_prev">: 1
+				ref r2 = elem.x.__ruta(P, st, substring(tv, 9, length(tv) - 9), "prev")
+				return r2
+			}
+			ref r3 = elem.x.__ruta(P, st, tv, "id")
+			if contains(tv, ".") { do list.addstr(@@(P, "&paths"), tv) }
+			return r3
+		}
+		if not(isanyword(lv, @ELEM_X_FUNCS14)) { do elem.__err(120, "Función desconocida '" + tv + "' en: " + expr) }
+		do elem.x.__avanza(P)
+		if isanyword(lv, "sum,count,min,max,avg")
+		{
+			ref ag = elem.x.__agg(P, st, lv)
+			return ag
+		}
+		if lv == "next"
+		{
+			f1 = elem.x.__pv(P)
+			do elem.x.__espera(P, "id")
+			do elem.x.__field(st, f1, expr)
+			f2 = ""
+			if elem.x.__pt(P) == ","
+			{
+				do elem.x.__avanza(P)
+				f2 = elem.x.__pv(P)
+				do elem.x.__espera(P, "id")
+				do elem.x.__field(st, f2, expr)
+			}
+			do elem.x.__espera(P, ")")
+			n<"k">: "next"
+			n<"f">: f1
+			n<"g">: f2
+			n<"ty">: "n"
+			P<"uses_db">: 1
+			return n
+		}
+		ref args = list.create()
+		if elem.x.__pt(P) != ")"
+		{
+			do list.add(args, elem.x.__expr(P, st, 0))
+			while elem.x.__pt(P) == ","
+			{
+				do elem.x.__avanza(P)
+				do list.add(args, elem.x.__expr(P, st, 0))
+			}
+		}
+		do elem.x.__espera(P, ")")
+		c = list.count(args)
+		n<"k">: "fn"
+		n<"f">: lv
+		n<"args*">: args
+		n<"ty">: "n"
+		if isanyword(lv, "user,now,today") { do elem.x.__pide(P, args, 0, 0, tv + "() no lleva argumentos") }
+		if lv == "user"
+		{
+			P<"uses_cb">: 1
+			n<"ty">: "s"
+		}
+		if isanyword(lv, "now,today")
+		{
+			n<"ty">: "d"
+			n<"dt">: ifstr(lv == "now", "datetime", "date")
+		}
+		if lv == "var"
+		{
+			do elem.x.__pide(P, args, 1, 2, "var('nombre'[, omisión])")
+			if @@(list.obj(args, 0), "$k") != "str" { do elem.__err(120, "var() espera el nombre entre comillas simples en: " + expr) }
+			P<"uses_cb">: 1
+			n<"ty">: "x"
+			if c == 2
+			{
+				if @@(list.obj(args, 1), "$ty") != "z" { n<"ty">: @@(list.obj(args, 1), "$ty") }
+			}
+		}
+		if lv == "isnull" { do elem.x.__pide(P, args, 1, 1, "isnull(valor)") }
+		if lv == "not" { do elem.x.__pide(P, args, 1, 1, "not(condición)") }
+		if lv == "concat"
+		{
+			do elem.x.__pide(P, args, 1, 99, "concat(a, b, …)")
+			n<"ty">: "s"
+		}
+		if isanyword(lv, "upper,lower,trim")
+		{
+			do elem.x.__pide(P, args, 1, 1, tv + "(texto)")
+			n<"ty">: "s"
+		}
+		if isanyword(lv, "padleft,padright")
+		{
+			do elem.x.__pide(P, args, 2, 3, tv + "(texto, largo[, 'relleno'])")
+			do elem.x.__exnum(P, list.obj(args, 1), tv)
+			n<"ty">: "s"
+		}
+		if lv == "round" || lv == "abs"
+		{
+			do elem.x.__pide(P, args, 1, if(lv == "abs", 1, 2), tv + "(número" + ifstr(lv == "abs", ")", "[, decimales])"))
+			for i = 0; i < c
+			{
+				do elem.x.__exnum(P, list.obj(args, i), tv)
+			}
+		}
+		if lv == "adddays"
+		{
+			do elem.x.__pide(P, args, 2, 2, "addDays(fecha, días)")
+			do elem.x.__exfecha(P, list.obj(args, 0), "addDays()")
+			do elem.x.__exnum(P, list.obj(args, 1), "addDays()")
+			n<"ty">: "d"
+			n<"dt">: ifstr(@@(list.obj(args, 0), "$dt") == "", "datetime", @@(list.obj(args, 0), "$dt"))
+		}
+		if isanyword(lv, "hours,days")
+		{
+			do elem.x.__pide(P, args, 2, 2, tv + "(fecha, fecha)")
+			do elem.x.__exfecha(P, list.obj(args, 0), tv + "()")
+			do elem.x.__exfecha(P, list.obj(args, 1), tv + "()")
+		}
+		if lv == "if"
+		{
+			do elem.x.__pide(P, args, 3, 3, "if(condición, a, b)")
+			n<"ty">: elem.x.__une(P, list.obj(args, 1), list.obj(args, 2), "if()")
+			n<"dt">: @@(list.obj(args, 1), "$dt")
+			if @@(n, "$dt") == "" { n<"dt">: @@(list.obj(args, 2), "$dt") }
+		}
+		if lv == "ifnull"
+		{
+			do elem.x.__pide(P, args, 2, 2, "ifnull(valor, omisión)")
+			n<"ty">: elem.x.__une(P, list.obj(args, 0), list.obj(args, 1), "ifnull()")
+			n<"dt">: @@(list.obj(args, 0), "$dt")
+		}
+		return n
+	}
+
+	elem.x.__esref::&st, name
+	{
+		if not(field.exist(st, "refs")) { return @false }
+		return field.exist(@@(st, "&refs"), name)
+	}
+
+	// sum|min|max|avg(coleccion.campo), sum|min|max|avg(coleccion, expresión[, condición]), count(coleccion[, condición])
+	elem.x.__agg::&P, &st, fn
+	{
+		expr = @@(P, "$expr")
+		nm = elem.x.__pv(P)
+		if elem.x.__pt(P) != "id" { do elem.__err(120, fn + "() espera una colección en: " + expr) }
+		do elem.x.__avanza(P)
+		ref pp = split(nm, ".")
+		cn = list.str(pp, 0)
+		hay = 0
+		if field.exist(st, "collections") { hay = field.exist(@@(st, "&collections"), cn) }
+		if hay == 0 { do elem.__err(121, "'" + cn + "' no es una colección en: " + expr) }
+		ref cst = @@(st, "&collections/" + cn)
+		new n {}
+		n<"k">: "agg"
+		n<"fn">: fn
+		n<"col">: cn
+		n<"ty">: "n"
+		P<"aggregates">: 1
+		// los renglones se evalúan con su propia estructura; las rutas de renglón no cuentan como rutas de la raíz
+		ref rutas = @@(P, "&paths")
+		P<"paths*">: list.create()
+		ref e = @null
+		ref c = @null
+		if fn == "count"
+		{
+			if list.count(pp) > 1 { do elem.__err(120, "count() espera la colección (y una condición) en: " + expr) }
+			if elem.x.__pt(P) == ","
+			{
+				do elem.x.__avanza(P)
+				ref c = elem.x.__expr(P, cst, 0)
+			}
+		}
+		else
+		{
+			if list.count(pp) > 1
+			{
+				ref e = elem.x.__ruta(P, cst, substring(nm, length(cn) + 1, length(nm) - length(cn) - 1), "id")
+			}
+			else
+			{
+				if elem.x.__pt(P) != "," { do elem.__err(120, fn + "() espera coleccion.campo o (coleccion, expresión[, condición]) en: " + expr) }
+				do elem.x.__avanza(P)
+				ref e = elem.x.__expr(P, cst, 0)
+			}
+			if elem.x.__pt(P) == ","
+			{
+				do elem.x.__avanza(P)
+				ref c = elem.x.__expr(P, cst, 0)
+			}
+			if @@(e, "$ty") == "s" && isanyword(@@(e, "$k"), "str,fn") { do elem.__err(120, fn + "() no opera con texto en: " + expr) }
+			if @@(e, "$ty") == "d"
+			{
+				if isanyword(fn, "sum,avg") { do elem.__err(120, fn + "() no opera con fechas en: " + expr) }
+				n<"ty">: "d"
+				n<"dt">: @@(e, "$dt")
+			}
+			n<"e*">: e
+		}
+		if not(isnull(c)) { n<"c*">: c }
+		do elem.x.__espera(P, ")")
+		P<"paths*">: rutas
+		return n
+	}
+
+	elem.x.__expr::&P, &st, minp
+	{
+		ref izq = elem.x.__prim(P, st)
+		seguir = @true
+		while seguir
+		{
+			tt = elem.x.__pt(P)
+			tv = elem.x.__pv(P)
+			pr = elem.x.__prec(tt, tv)
+			if pr == 0 || pr <= minp { seguir = @false }
+			else
+			{
+				do elem.x.__avanza(P)
+				ref der = elem.x.__expr(P, st, pr)
+				op = tolower(tv)
+				if op == "=" { op = "==" }
+				if op == "<>" { op = "!=" }
+				if pr >= 4
+				{
+					do elem.x.__exnum(P, izq, op)
+					do elem.x.__exnum(P, der, op)
+				}
+				ref b = record.create()
+				b<"k">: "bin"
+				b<"op">: op
+				b<"a*">: izq
+				b<"b*">: der
+				b<"ty">: "n"
+				ref izq = b
+			}
+		}
+		return izq
+	}
+
+	elem.x.__compile14::expr, &tk, &st
+	{
+		new P {}
+		P<"tk*">: tk
+		P<"k">: 0
+		P<"expr">: expr
+		P<"uses_db">: 0
+		P<"uses_input">: 0
+		P<"uses_prev">: 0
+		P<"uses_cb">: 0
+		P<"aggregates">: 0
+		P<"paths*">: list.create()
+		ref a = elem.x.__expr(P, st, 0)
+		if @@(P, "#k") < list.count(tk) { do elem.__err(120, "Sobra '" + elem.x.__pv(P) + "' en la expresión: " + expr) }
+		new r {}
+		r<"source">: expr
+		r<"kind">: "ast"
+		r<"ast*">: a
+		r<"type">: @@(a, "$ty")
+		r<"uses_db">: @@(P, "#uses_db")
+		r<"uses_input">: @@(P, "#uses_input")
+		r<"uses_prev">: @@(P, "#uses_prev")
+		r<"uses_cb">: @@(P, "#uses_cb")
+		r<"aggregates">: @@(P, "#aggregates")
+		r<"paths*">: @@(P, "&paths")
+		return r
+	}
+
+	// ---------------------------------------------------------------- evaluación del árbol
+	// x = {row, st, env, element, table}. Devuelve {t: n|s|d|z, v}
+	elem.x.__nv::v
+	{
+		new r {}
+		r<"t">: "n"
+		r<"v">: v
+		return r
+	}
+
+	elem.x.__sv::v
+	{
+		new r {}
+		r<"t">: "s"
+		r<"v">: v
+		return r
+	}
+
+	elem.x.__dv::v, dt
+	{
+		new r {}
+		if v == 0
+		{
+			r<"t">: "z"
+			return r
+		}
+		r<"t">: "d"
+		r<"v">: v
+		r<"dt">: dt
+		return r
+	}
+
+	elem.x.__zv::
+	{
+		new r {}
+		r<"t">: "z"
+		return r
+	}
+
+	// Texto de un número sin ceros sobrantes (7040.00 → 7040; 2.50 → 2.5): igual en todos los motores
+	elem.x.__n2s::v
+	{
+		s = str(v)
+		if not(contains(s, ".")) { return s }
+		while substring(s, length(s) - 1, 1) == "0"
+		{
+			s = substring(s, 0, length(s) - 1)
+		}
+		if substring(s, length(s) - 1, 1) == "." { s = substring(s, 0, length(s) - 1) }
+		return s
+	}
+
+	// Número de fecha de un texto aaaa-mm-dd[ T]hh:mm:ss (0 si no es fecha)
+	elem.x.__s2d::s
+	{
+		t = replace(replace(replace(replace(s, "-", ""), ":", ""), "T", ""), " ", "")
+		if length(t) < 8 { return 0 }
+		d = val(substring(t, 0, 8))
+		if length(t) >= 14 { d = d + val(substring(t, 8, 6)) / 1000000 }
+		return d
+	}
+
+	elem.x.__num::&v
+	{
+		t = @@(v, "$t")
+		if t == "z" { return 0 }
+		if t == "s" { return val(@@(v, "$v")) }
+		return @@(v, "#v")
+	}
+
+	elem.x.__str::&v
+	{
+		t = @@(v, "$t")
+		if t == "z" { return "" }
+		if t == "s" { return @@(v, "$v") }
+		if t == "d" { return elem.__d2iso(@@(v, "#v"), ifstr(@@(v, "$dt") == "", "datetime", @@(v, "$dt"))) }
+		return elem.x.__n2s(@@(v, "#v"))
+	}
+
+	elem.x.__fecha::&v
+	{
+		t = @@(v, "$t")
+		if t == "z" { return 0 }
+		if t == "s" { return elem.x.__s2d(@@(v, "$v")) }
+		return @@(v, "#v")
+	}
+
+	// Cierto: número distinto de cero, texto no vacío, fecha
+	elem.x.__cierto::&v
+	{
+		t = @@(v, "$t")
+		if t == "z" { return @false }
+		if t == "s" { return @@(v, "$v") != "" }
+		return @@(v, "#v") != 0
+	}
+
+	// Valor de una ruta sobre un registro, con el tipo del nodo. Si el documento trae la referencia solo con su
+	// identidad (lo que llega al escribir), se lee de la base una vez (elem.__ref_load)
+	elem.x.__lee::&x, &row, &n, carga
+	{
+		ref cur = row
+		ref segs = split(@@(n, "$p"), ".")
+		m = list.count(segs)
+		ref st = @@(x, "&st")
+		ref z = elem.x.__zv()
+		for j = 0; j < m - 1
+		{
+			sg = list.str(segs, j)
+			if not(elem.__has(cur, sg)) { return z }
+			if field.typeof(cur, sg) != 3 { return z }
+			ref sub = @@(cur, "&" + sg)
+			if carga
+			{
+				hay = 0
+				if field.exist(st, "refs") { hay = field.exist(@@(st, "&refs"), sg) }
+				if hay
+				{
+					ref st = @@(st, "&refs/" + sg)
+					if not(field.exist(sub, list.str(segs, j + 1))) { do elem.__ref_load(@@(x, "&env"), st, sub) }
+				}
+				else { ref st = @@(st, "&parts/" + sg) }
+			}
+			ref cur = sub
+		}
+		last = list.str(segs, m - 1)
+		if not(elem.__has(cur, last)) { return z }
+		ty = field.typeof(cur, last)
+		if @@(n, "#ref")
+		{
+			if ty != 3
+			{
+				ref rv = elem.x.__nv(val(field.dstr(cur, last, "0")))
+				return rv
+			}
+			ref o = @@(cur, "&" + last)
+			if elem.__has(o, "__fk")
+			{
+				ref rv = elem.x.__nv(@@(o, "#__fk"))
+				return rv
+			}
+			if elem.__has(o, "sys_pk")
+			{
+				ref rv = elem.x.__nv(@@(o, "#sys_pk"))
+				return rv
+			}
+			ref ok = list.create_from_fields(o)
+			if list.count(ok) > 0
+			{
+				if field.typeof(o, list.str(ok, 0)) == 2
+				{
+					ref rv = elem.x.__nv(@@(o, "#" + list.str(ok, 0)))
+					return rv
+				}
+			}
+			ref rv = elem.x.__nv(1)
+			return rv
+		}
+		nt = @@(n, "$ty")
+		if nt == "n"
+		{
+			if ty == 1
+			{
+				if trim(@@(cur, "$" + last)) == "" { return z }
+				ref rv = elem.x.__nv(val(@@(cur, "$" + last)))
+			}
+			else { ref rv = elem.x.__nv(@@(cur, "#" + last)) }
+			return rv
+		}
+		if nt == "d"
+		{
+			// fecha vacía en texto = nulo
+			if ty == 2 { ref rv = elem.x.__dv(@@(cur, "#" + last), @@(n, "$dt")) }
+			else { ref rv = elem.x.__dv(elem.x.__s2d(@@(cur, "$" + last)), @@(n, "$dt")) }
+			return rv
+		}
+		if ty == 2 { ref rv = elem.x.__sv(elem.x.__n2s(@@(cur, "#" + last))) }
+		else
+		{
+			if ty == 3 { ref rv = elem.x.__sv(to.json(@@(cur, "&" + last))) }
+			else { ref rv = elem.x.__sv(@@(cur, "$" + last)) }
+		}
+		return rv
+	}
+
+	elem.x.__compara::op, &na, &a, &nb, &b
+	{
+		ta = @@(a, "$t")
+		tb = @@(b, "$t")
+		// contra el literal null: igualdad estricta de nulo
+		if @@(na, "$k") == "null" || @@(nb, "$k") == "null"
+		{
+			ig = ta == "z" && tb == "z"
+			if op == "==" { return ig }
+			if op == "!=" { return not(ig) }
+			return @false
+		}
+		if ta == "z" && tb == "z"
+		{
+			return isanyword(op, "==,<=,>=")
+		}
+		c = 0
+		if ta == "d" || tb == "d" { c = elem.x.__fecha(a) - elem.x.__fecha(b) }
+		else
+		{
+			if (ta == "s" || ta == "z") && (tb == "s" || tb == "z")
+			{
+				sa = elem.x.__str(a)
+				sb = elem.x.__str(b)
+				if sa != sb { c = elem.x.__cmpstr(sa, sb) }
+			}
+			else { c = elem.x.__num(a) - elem.x.__num(b) }
+		}
+		if op == "==" { return c == 0 }
+		if op == "!=" { return c != 0 }
+		if op == "<" { return c < 0 }
+		if op == "<=" { return c <= 0 }
+		if op == ">" { return c > 0 }
+		return c >= 0
+	}
+
+	do _map_function(-1, "System.String", "CompareOrdinal", "elem.x.__cmpstr", "System.String, System.String", "#")
+
+	elem.x.ev::&x, &n
+	{
+		k = @@(n, "$k")
+		if k == "num"
+		{
+			ref r = elem.x.__nv(@@(n, "#v"))
+			return r
+		}
+		if k == "str"
+		{
+			ref r = elem.x.__sv(@@(n, "$v"))
+			return r
+		}
+		if k == "null"
+		{
+			ref r = elem.x.__zv()
+			return r
+		}
+		if k == "id"
+		{
+			ref r = elem.x.__lee(x, @@(x, "&row"), n, 1)
+			return r
+		}
+		if k == "in"
+		{
+			ref env = @@(x, "&env")
+			ref o = @null
+			if not(isnull(env)) { ref o = @@(env, "&xinput") }
+			if isnull(o) { ref r = elem.x.__zv() }
+			else { ref r = elem.x.__lee(x, o, n, 0) }
+			return r
+		}
+		if k == "prev"
+		{
+			ref o = @@(x, "&prev")
+			if isnull(o) { ref r = elem.x.__zv() }
+			else { ref r = elem.x.__lee(x, o, n, 0) }
+			return r
+		}
+		if k == "neg"
+		{
+			ref r = elem.x.__nv(0 - elem.x.__num(elem.x.ev(x, @@(n, "&a"))))
+			return r
+		}
+		if k == "next"
+		{
+			ref r = elem.x.__nv(elem.next(x, @@(n, "$f"), @@(n, "$g")))
+			return r
+		}
+		if k == "bin"
+		{
+			op = @@(n, "$op")
+			ref a = elem.x.ev(x, @@(n, "&a"))
+			if op == "and" || op == "or"
+			{
+				ca = elem.x.__cierto(a)
+				if op == "and" && not(ca)
+				{
+					ref r = elem.x.__nv(0)
+					return r
+				}
+				if op == "or" && ca
+				{
+					ref r = elem.x.__nv(1)
+					return r
+				}
+				ref r = elem.x.__nv(if(elem.x.__cierto(elem.x.ev(x, @@(n, "&b"))), 1, 0))
+				return r
+			}
+			ref b = elem.x.ev(x, @@(n, "&b"))
+			if isanyword(op, "==,!=,<,<=,>,>=")
+			{
+				ref r = elem.x.__nv(if(elem.x.__compara(op, @@(n, "&a"), a, @@(n, "&b"), b), 1, 0))
+				return r
+			}
+			va = elem.x.__num(a)
+			vb = elem.x.__num(b)
+			v = 0
+			if op == "+" { v = va + vb }
+			if op == "-" { v = va - vb }
+			if op == "*" { v = va * vb }
+			if op == "/"
+			{
+				// entre cero da cero, como en el navegador (ESPEC §4.5)
+				if vb != 0 { v = va / vb }
+			}
+			ref r = elem.x.__nv(v)
+			return r
+		}
+		if k == "agg"
+		{
+			ref r = elem.x.__evagg(x, n)
+			return r
+		}
+		ref r = elem.x.__evfn(x, n)
+		return r
+	}
+
+	elem.x.__evagg::&x, &n
+	{
+		ref row = @@(x, "&row")
+		cn = @@(n, "$col")
+		fn = @@(n, "$fn")
+		esd = @@(n, "$ty") == "d"
+		ref l = @null
+		if elem.__has(row, cn) { ref l = @@(row, "&" + cn) }
+		acc = 0
+		cnt = 0
+		if not(isnull(l))
+		{
+			ref y = record.create()
+			y<"st*">: @@(x, "&st/collections/" + cn)
+			y<"env*">: @@(x, "&env")
+			y<"element*">: @null
+			y<"table">: @@(x, "$st/collections/" + cn + "/entity")
+			y<"prev*">: @null
+			ref e = @@(n, "&e")
+			ref c = @@(n, "&c")
+			hayc = field.exist(n, "c")
+			for i = 0; i < list.count(l)
+			{
+				y<"row*">: list.obj(l, i)
+				entra = @true
+				if hayc { entra = elem.x.__cierto(elem.x.ev(y, c)) }
+				if entra
+				{
+					v = 0
+					vale = @true
+					if fn != "count"
+					{
+						ref ve = elem.x.ev(y, e)
+						if esd
+						{
+							v = elem.x.__fecha(ve)
+							vale = v != 0
+						}
+						else { v = elem.x.__num(ve) }
+					}
+					if vale
+					{
+						if cnt == 0 && (fn == "min" || fn == "max") { acc = v }
+						if fn == "sum" || fn == "avg" { acc = acc + v }
+						if fn == "min" && v < acc { acc = v }
+						if fn == "max" && v > acc { acc = v }
+						cnt = cnt + 1
+					}
+				}
+			}
+		}
+		if fn == "count" { acc = cnt }
+		if fn == "avg" && cnt > 0 { acc = acc / cnt }
+		if esd { ref r = elem.x.__dv(acc, @@(n, "$dt")) }
+		else { ref r = elem.x.__nv(acc) }
+		return r
+	}
+
+	elem.x.__evfn::&x, &n
+	{
+		f = @@(n, "$f")
+		ref A = @@(n, "&args")
+		if f == "if"
+		{
+			if elem.x.__cierto(elem.x.ev(x, list.obj(A, 0))) { ref r = elem.x.ev(x, list.obj(A, 1)) }
+			else { ref r = elem.x.ev(x, list.obj(A, 2)) }
+			return r
+		}
+		if f == "user"
+		{
+			ref r = elem.__cb_user(@@(x, "&env"))
+			return r
+		}
+		if f == "var"
+		{
+			ref r = elem.__cb_var(@@(x, "&env"), @@(list.obj(A, 0), "$v"), list.count(A) > 1)
+			if @@(r, "$t") == "z" && list.count(A) > 1
+			{
+				ref r = elem.x.ev(x, list.obj(A, 1))
+				return r
+			}
+			// el valor toma el tipo de la omisión
+			if @@(n, "$ty") == "n" && @@(r, "$t") == "s"
+			{
+				ref r = elem.x.__nv(val(@@(r, "$v")))
+				return r
+			}
+			if @@(n, "$ty") == "s" && @@(r, "$t") == "n" { ref r = elem.x.__sv(elem.x.__str(r)) }
+			return r
+		}
+		if f == "now"
+		{
+			ref r = elem.x.__dv(ndatetime.now(), "datetime")
+			return r
+		}
+		if f == "today"
+		{
+			ref r = elem.x.__dv(trun(ndatetime.now()), "date")
+			return r
+		}
+		ref a = elem.x.ev(x, list.obj(A, 0))
+		c = list.count(A)
+		if f == "isnull"
+		{
+			ref r = elem.x.__nv(if(@@(a, "$t") == "z", 1, 0))
+			return r
+		}
+		if f == "ifnull"
+		{
+			if @@(a, "$t") == "z" { ref r = elem.x.ev(x, list.obj(A, 1)) }
+			else { ref r = a }
+			return r
+		}
+		if f == "not"
+		{
+			ref r = elem.x.__nv(if(elem.x.__cierto(a), 0, 1))
+			return r
+		}
+		if f == "concat"
+		{
+			s = elem.x.__str(a)
+			for i = 1; i < c
+			{
+				s = s + elem.x.__str(elem.x.ev(x, list.obj(A, i)))
+			}
+			ref r = elem.x.__sv(s)
+			return r
+		}
+		if isanyword(f, "upper,lower,trim")
+		{
+			// el nulo sigue nulo (guardar upper(rfc) de un campo vacío no lo convierte en texto vacío)
+			if @@(a, "$t") == "z" { return a }
+			s = elem.x.__str(a)
+			if f == "upper" { s = toupper(s) }
+			if f == "lower" { s = tolower(s) }
+			if f == "trim" { s = trim(s) }
+			ref r = elem.x.__sv(s)
+			return r
+		}
+		if isanyword(f, "padleft,padright")
+		{
+			s = elem.x.__str(a)
+			w = elem.x.__num(elem.x.ev(x, list.obj(A, 1)))
+			if w > 4000 { w = 4000 }
+			q = " "
+			if c > 2 { q = elem.x.__str(elem.x.ev(x, list.obj(A, 2))) }
+			if q == "" { q = " " }
+			q = substring(q, 0, 1)
+			while length(s) < w
+			{
+				if f == "padleft" { s = q + s }
+				else { s = s + q }
+			}
+			ref r = elem.x.__sv(s)
+			return r
+		}
+		if f == "abs"
+		{
+			v = elem.x.__num(a)
+			if v < 0 { v = 0 - v }
+			ref r = elem.x.__nv(v)
+			return r
+		}
+		if f == "round"
+		{
+			d = 0
+			if c > 1 { d = elem.x.__num(elem.x.ev(x, list.obj(A, 1))) }
+			ref r = elem.x.__nv(elem.round(elem.x.__num(a), d))
+			return r
+		}
+		if f == "adddays"
+		{
+			fe = elem.x.__fecha(a)
+			dd = elem.x.__num(elem.x.ev(x, list.obj(A, 1)))
+			if fe == 0
+			{
+				ref r = elem.x.__zv()
+				return r
+			}
+			h = fe - trun(fe)
+			ref r = elem.x.__dv(ndatetime.add(trun(fe), trun(dd), "d") + h, @@(n, "$dt"))
+			return r
+		}
+		if f == "hours" || f == "days"
+		{
+			fa = elem.x.__fecha(a)
+			fb = elem.x.__fecha(elem.x.ev(x, list.obj(A, 1)))
+			if f == "hours" { ref r = elem.x.__nv(elem.hours(fa, fb)) }
+			else { ref r = elem.x.__nv(elem.days(fa, fb)) }
+			return r
+		}
+		do elem.__err(120, "Función desconocida '" + f + "'")
+		return a
 	}
 }

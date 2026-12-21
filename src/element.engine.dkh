@@ -79,6 +79,13 @@ module "Motor de elementos:"
 			return 1
 		}
 		ty = field.typeof(src, sk)
+		if type == "json"
+		{
+			// objeto o lista tal cual; un texto que es un objeto o lista JSON se deserializa (ESPEC §3.19)
+			if ty == 1 { do elem.__fromjson(dst, k, @@(src, "$" + sk)) }
+			else { do elem.__cp(src, sk, dst, k) }
+			return 1
+		}
 		if elem.__isnumtype(type)
 		{
 			if ty == 1
@@ -104,6 +111,41 @@ module "Motor de elementos:"
 		if ty == 2 { dst<k>: str(@@(src, "#" + sk)) }
 		else { dst<k>: @@(src, "$" + sk) }
 		return 1
+	}
+
+	// Columna json: del texto guardado al valor. Solo se interpreta un objeto o una lista; otro texto queda como texto
+	elem.__fromjson::&dst, k, s
+	{
+		t = trim(s)
+		if t == ""
+		{
+			dst<k + "*">: @null
+			return 1
+		}
+		if not(elem.__starts(t, "{")) && not(elem.__starts(t, "["))
+		{
+			dst<k>: s
+			return 1
+		}
+		ref o = from.json(t)
+		dst<k + "*">: o
+		return 1
+		exception
+		{
+			do pop_exception()
+			dst<k>: s
+			return 1
+		}
+	}
+
+	// Texto que se guarda en una columna json
+	elem.__jsontext::&src, k
+	{
+		if not(elem.__has(src, k)) { return "" }
+		ty = field.typeof(src, k)
+		if ty == 1 { return @@(src, "$" + k) }
+		if ty == 2 { return elem.x.__n2s(@@(src, "#" + k)) }
+		return to.json(@@(src, "&" + k))
 	}
 
 	elem.__errcode::msg
@@ -170,15 +212,57 @@ module "Motor de elementos:"
 		do list.add(where, c)
 	}
 
-	// Condiciones de fixed y borrado lógico del elemento sobre el alias dado
-	elem.__scope_where::&env, &E, alias, &where, &params
+	// columna in (valores) con parámetros enlazados; nullok agrega «o nulo»; sin valores: nadie
+	elem.__cond_in::&env, &where, &params, col, &vals, nullok
+	{
+		ref pl = list.create()
+		for j = 0; j < list.count(vals)
+		{
+			n = @@(env, "#pc")
+			env<"pc">: n + 1
+			pn = "w" + str(n)
+			if list.type(vals, j) == 2 { params<pn>: list.num(vals, j) }
+			else { params<pn>: list.str(vals, j) }
+			do list.addstr(pl, pn)
+		}
+		ref conds = list.create()
+		new l {}
+		l<"col">: col
+		if list.count(pl) > 0 || not(nullok)
+		{
+			new c {}
+			c<"left*">: l
+			c<"op">: "in"
+			c<"params*">: pl
+			do list.add(conds, c)
+		}
+		if nullok { do elem.__cond_raw(conds, col, "null") }
+		if list.count(conds) == 1
+		{
+			do list.add(where, list.obj(conds, 0))
+			return 1
+		}
+		new o {}
+		o<"op">: "or"
+		o<"conds*">: conds
+		do list.add(where, o)
+		return 1
+	}
+
+	// Condiciones de fixed y borrado lógico del elemento sobre el alias dado (el conjunto de documentos del elemento:
+	// también es el de los folios y el de next)
+	elem.__base_where::&env, &E, alias, &where, &params
 	{
 		ref fx = @@(E, "&fixed")
 		ref fk = list.create_from_fields(fx)
 		for i = 0; i < list.count(fk)
 		{
 			ref f = @@(fx, "&" + list.str(fk, i))
-			do elem.__cond_eq(env, where, params, alias + "." + @@(f, "$column"), f, "value")
+			if field.exist(f, "in")
+			{
+				if @@(env, "#noscope") != 2 { do elem.__cond_in(env, where, params, alias + "." + @@(f, "$column"), @@(f, "&in"), @@(f, "#nullok")) }
+			}
+			else { do elem.__cond_eq(env, where, params, alias + "." + @@(f, "$column"), f, "value") }
 		}
 		if @@(E, "$deletion") == "logical"
 		{
@@ -190,6 +274,480 @@ module "Motor de elementos:"
 			}
 			else { do elem.__cond_raw(where, alias + "." + @@(E, "$deleted"), "notdeleted") }
 		}
+	}
+
+	// Lo que el elemento alcanza (ESPEC §3.23): lo anterior más su where y los registros propios (own)
+	elem.__scope_where::&env, &E, alias, &where, &params
+	{
+		do elem.__base_where(env, E, alias, where, params)
+		if @@(env, "#noscope") { return 1 }
+		if field.exist(E, "where") { do elem.__where_list(env, E, alias, @@(E, "&where"), where, params) }
+		if field.exist(E, "own")
+		{
+			ref ow = elem.__owners(env, E)
+			if not(@@(ow, "#all")) { do elem.__cond_in(env, where, params, alias + "." + @@(E, "$own/column"), @@(ow, "&owners"), 0) }
+		}
+		return 1
+	}
+
+	elem.__where_list::&env, &E, alias, &ws, &where, &params
+	{
+		for i = 0; i < list.count(ws)
+		{
+			ref w = list.obj(ws, i)
+			if field.exist(w, "expr") { do elem.__where_expr(env, E, alias, w, where, params) }
+			else { do elem.__cond_in(env, where, params, alias + "." + @@(w, "$column"), @@(w, "&in"), @@(w, "#nullok")) }
+		}
+		return 1
+	}
+
+	// where "expresión": con campos propios, la condición directa; con rutas por referencia, llave in (subconsulta)
+	elem.__where_expr::&env, &E, alias, &w, &where, &params
+	{
+		eng = @@(env, "$eng")
+		tc0 = @@(env, "#tc")
+		ac0 = @@(env, "#ac")
+		ta = alias
+		if @@(w, "#deep") { ta = "s0" }
+		ref want = record.create()
+		ref wp = @@(w, "&paths")
+		for i = 0; i < list.count(wp)
+		{
+			// solo las uniones de las rutas con punto
+			if contains(list.str(wp, i), ".") { want<list.str(wp, i)>: 1 }
+		}
+		new q {}
+		q<"from">: @@(E, "$entity")
+		q<"alias">: ta
+		q<"columns*">: list.create()
+		q<"joins*">: list.create()
+		ref map = record.create()
+		if @@(w, "#deep")
+		{
+			env<"tc">: 1
+			do elem.__plan(env, E, q, ta, "", map, want, @true)
+		}
+		do elem.__rootmap(E, ta, map)
+		new c {}
+		c<"op">: "raw"
+		c<"sql">: elem.__sqlx_cond(env, map, params, @@(w, "$expr"))
+		if not(@@(w, "#deep")) { do list.add(where, c) }
+		else
+		{
+			ref sw = list.create()
+			do list.add(sw, c)
+			q<"where*">: sw
+			new pc1 {}
+			new pe {}
+			pe<"col">: ta + "." + @@(E, "$pk")
+			pc1<"expr*">: pe
+			pc1<"as">: "pk"
+			ref cl = list.create()
+			do list.add(cl, pc1)
+			q<"columns*">: cl
+			new cx {}
+			cx<"op">: "raw"
+			cx<"sql">: elem.q.ident(eng, alias + "." + @@(E, "$pk")) + " IN (" + elem.q.select(eng, q) + ")"
+			do list.add(where, cx)
+		}
+		env<"tc">: tc0
+		env<"ac">: ac0
+		return 1
+	}
+
+	// Campos y referencias del primer nivel -> columna (para expresiones sin uniones)
+	elem.__rootmap::&E, alias, &map
+	{
+		ref fs = @@(E, "&fields")
+		ref fk = list.create_from_fields(fs)
+		for i = 0; i < list.count(fk)
+		{
+			new m {}
+			m<"col">: alias + "." + @@(fs, "$" + list.str(fk, i) + "/column")
+			m<"type">: @@(fs, "$" + list.str(fk, i) + "/type")
+			map<list.str(fk, i) + "*">: m
+		}
+		ref gn = elem.__words("refs,parts")
+		for g = 0; g < 2
+		{
+			ref rs = @@(E, "&" + list.str(gn, g))
+			ref rk = list.create_from_fields(rs)
+			for i = 0; i < list.count(rk)
+			{
+				new m {}
+				m<"col">: alias + "." + @@(rs, "$" + list.str(rk, i) + "/column")
+				m<"type">: "int"
+				m<"ref">: 1
+				map<list.str(rk, i) + "*">: m
+			}
+		}
+		if @@(E, "$deleted") != ""
+		{
+			new md {}
+			md<"col">: alias + "." + @@(E, "$deleted")
+			md<"type">: "bool"
+			md<"sys">: 1
+			map<"sys_deleted*">: md
+		}
+		return 1
+	}
+
+	// 1 si el documento está dentro de lo que el elemento alcanza
+	elem.__visible::&env, &E, id
+	{
+		ref where = list.create()
+		ref params = record.create()
+		new h {}
+		h<"v">: id
+		do elem.__cond_eq(env, where, params, "t0." + @@(E, "$pk"), h, "v")
+		do elem.__scope_where(env, E, "t0", where, params)
+		new q {}
+		q<"from">: @@(E, "$entity")
+		q<"alias">: "t0"
+		q<"where*">: where
+		ref dbx = @@(env, "&db")
+		return dbr.num(dbx, elem.q.count(@@(env, "$eng"), q), params) > 0
+	}
+
+	// ================================================================ punteros a función de la configuración (ESPEC §9)
+	// Todas reciben un contexto (f::&ctx) y devuelven 1 o 0; lo que calculan lo dejan en ctx. El motor no sabe de qué
+	// sistema salen: lo decide el adaptador que llena cfg.
+	elem.__cfgctx::&env, phase
+	{
+		new ctx {}
+		new ev {}
+		if elem.__has(env, "E") { ev<"element">: @@(env, "$E/name") }
+		ev<"operation">: @@(env, "$opname")
+		ev<"phase">: phase
+		ctx<"event*">: ev
+		ctx<"database*">: @@(env, "&db")
+		if elem.__has(env, "E") { ctx<"element*">: @@(env, "&E") }
+		ctx<"operation">: @@(env, "$opname")
+		ctx<"warnings*">: @@(env, "&warnings")
+		ctx<"user">: @@(env, "$user")
+		return ctx
+	}
+
+	// cfg.user: texto con el usuario, o el nombre de una función terminado en () que lo deja en ctx.value
+	elem.__user_init::&env, &cfg
+	{
+		u = trim(@@(cfg, "$user"))
+		env<"user">: u
+		env<"user_set">: u != ""
+		if length(u) > 2
+		{
+			if substring(u, length(u) - 2, 2) == "()"
+			{
+				env<"user">: ""
+				ref ctx = elem.__cfgctx(env, "user")
+				ctx<"value">: ""
+				r = elem.__cfgcall(ctx, substring(u, 0, length(u) - 2))
+				if r != 0 { env<"user">: @@(ctx, "$value") }
+			}
+		}
+		return 1
+	}
+
+	elem.__cb_user::&env
+	{
+		if not(@@(env, "#user_set")) { do elem.__err(219, "La expresión usa user() y la configuración no dice quién es el usuario (cfg.user)") }
+		if @@(env, "$user") == ""
+		{
+			ref z = elem.x.__zv()
+			return z
+		}
+		ref v = elem.x.__sv(@@(env, "$user"))
+		return v
+	}
+
+	// var('nombre'[, omisión]): cfg.var recibe ctx.name y deja ctx.value; 0 = no definida. Se consulta una vez por ejecución
+	elem.__cb_var::&env, name, hayom
+	{
+		if not(field.exist(env, "vars")) { env<"vars*">: record.create() }
+		ref vs = @@(env, "&vars")
+		vk = "v" + md5(name)
+		if not(field.exist(vs, vk))
+		{
+			fn = @@(env, "$var")
+			ref v = elem.x.__zv()
+			if fn == ""
+			{
+				if not(hayom) { do elem.__err(219, "La expresión usa var('" + name + "') sin valor por omisión y la configuración no tiene la función cfg.var") }
+			}
+			else
+			{
+				ref ctx = elem.__cfgctx(env, "var")
+				ctx<"name">: name
+				ctx<"value*">: @null
+				r = elem.__cfgcall(ctx, fn)
+				if r != 0 && elem.__has(ctx, "value")
+				{
+					if field.typeof(ctx, "value") == 2 { ref v = elem.x.__nv(@@(ctx, "#value")) }
+					else { ref v = elem.x.__sv(@@(ctx, "$value")) }
+				}
+			}
+			vs<vk + "*">: v
+		}
+		ref o = @@(vs, "&" + vk)
+		if @@(o, "$t") == "z" && not(hayom) { do elem.__err(219, "La variable '" + name + "' no está definida y var() no trae valor por omisión") }
+		return o
+	}
+
+	// cfg.owners(elemento, operación): ctx.all = 1 (todos), ctx.owners (lista) y ctx.value (dueño de lo que se crea);
+	// 0 = no ve nada. Sin función configurada, own no filtra. Se consulta una vez por ejecución y elemento
+	elem.__owners::&env, &E
+	{
+		if not(field.exist(env, "ownc")) { env<"ownc*">: record.create() }
+		ref oc = @@(env, "&ownc")
+		k = "o" + md5(@@(E, "$name"))
+		if field.exist(oc, k) { return @@(oc, "&" + k) }
+		new o {}
+		o<"all">: 1
+		o<"owners*">: list.create()
+		if @@(env, "$owners") != ""
+		{
+			ref ctx = elem.__cfgctx(env, "owners")
+			ctx<"element*">: E
+			ctx<"event/element">: @@(E, "$name")
+			ctx<"field">: @@(E, "$own/field")
+			ctx<"all">: 0
+			ctx<"owners*">: list.create()
+			ctx<"value*">: @null
+			r = elem.__cfgcall(ctx, @@(env, "$owners"))
+			o<"all">: 0
+			if r != 0
+			{
+				if @@(ctx, "#all") { o<"all">: 1 }
+				if elem.__has(ctx, "owners") { o<"owners*">: @@(ctx, "&owners") }
+				do elem.__cp(ctx, "value", o, "value")
+			}
+		}
+		oc<k + "*">: o
+		return o
+	}
+
+	// Dueño en un alta (own): quien ve todo puede fijarlo; los demás solo uno de los suyos (por omisión, ctx.value)
+	elem.__impose_owner::&env, &E, &doc
+	{
+		if not(field.exist(E, "own")) || @@(env, "$owners") == "" { return 0 }
+		ref o = elem.__owners(env, E)
+		fn = @@(E, "$own/field")
+		esref = @@(E, "#own/ref")
+		tiene = not(elem.__vacio(doc, fn))
+		if not(tiene)
+		{
+			new h {}
+			if elem.__has(o, "value") { do elem.__cp(o, "value", h, "v") }
+			else
+			{
+				ref l = @@(o, "&owners")
+				if list.count(l) == 1
+				{
+					if list.type(l, 0) == 2 { h<"v">: list.num(l, 0) }
+					else { h<"v">: list.str(l, 0) }
+				}
+			}
+			if elem.__has(h, "v")
+			{
+				if esref
+				{
+					ref m = elem.__memberof(E, fn)
+					new rv {}
+					do elem.__cp(h, "v", rv, elem.__pkexposed(m))
+					doc<fn + "*">: rv
+				}
+				else { do elem.__setval(doc, fn, h, "v", @@(E, "$own/type")) }
+				return 1
+			}
+			if @@(o, "#all") { return 1 }
+			do elem.__err(220, "No se puede crear en '" + @@(E, "$name") + "': falta el dueño ('" + fn + "') y el usuario no tiene uno asignado")
+		}
+		return 1
+	}
+
+	// Máscara de un folio: texto opaco para el motor; cfg.mask deja el valor en ctx.value
+	elem.__cb_mask::&env, &fo, &doc
+	{
+		fn = @@(env, "$mask")
+		if fn == "" { do elem.__err(219, "El folio '" + @@(fo, "$name") + "' usa mask y la configuración no tiene la función cfg.mask") }
+		ref ctx = elem.__cfgctx(env, "mask")
+		ctx<"field">: @@(fo, "$name")
+		ctx<"column">: @@(fo, "$column")
+		ctx<"table">: @@(env, "$E/entity")
+		ctx<"mask">: @@(fo, "$mask")
+		ctx<"group">: @@(fo, "$group")
+		ctx<"doc*">: doc
+		ctx<"value*">: @null
+		r = elem.__cfgcall(ctx, fn)
+		if r == 0 || not(elem.__has(ctx, "value")) { do elem.__err(211, "La función de máscara no dio valor para '" + @@(fo, "$name") + "'") }
+		do elem.__setval(doc, @@(fo, "$name"), ctx, "value", @@(fo, "$type"))
+		return 1
+	}
+
+	// Datos de la referencia (lo que declara el elemento) cuando el documento solo trae su identidad
+	elem.__ref_load::&env, &r, &sub
+	{
+		if isnull(env) { return 0 }
+		id = 0
+		col = @@(r, "$target")
+		if elem.__has(sub, "__fk") { id = @@(sub, "#__fk") }
+		if id == 0 && elem.__has(sub, elem.__pkexposed(r))
+		{
+			id = @@(sub, "#" + elem.__pkexposed(r))
+			col = @@(r, "$pk")
+		}
+		if id == 0 { return 0 }
+		if not(field.exist(env, "refc")) { env<"refc*">: record.create() }
+		ref rc = @@(env, "&refc")
+		k = "r" + md5(@@(r, "$entity") + "|" + @@(r, "$from") + "|" + @@(r, "$name") + "|" + @@(r, "$column") + "|" + col + "|" + str(id))
+		if not(field.exist(rc, k))
+		{
+			ref where = list.create()
+			ref qp = record.create()
+			new h {}
+			h<"v">: id
+			do elem.__cond_eq(env, where, qp, "t0." + col, h, "v")
+			ref rows = elem.__rows(env, r, @null, @@(r, "$entity"), where, qp, @null, @false, @null, 0, 0)
+			if list.count(rows) == 0 { rc<k + "*">: record.create() }
+			else { rc<k + "*">: list.obj(rows, 0) }
+		}
+		ref full = @@(rc, "&" + k)
+		ref ks = list.create_from_fields(full)
+		for i = 0; i < list.count(ks)
+		{
+			if not(field.exist(sub, list.str(ks, i))) { do elem.__cp(full, list.str(ks, i), sub, list.str(ks, i)) }
+		}
+		return 1
+	}
+
+	// Renglones guardados por tabla (previous. y guardas when): se arma una vez al leer lo guardado
+	elem.__index_prev::&env, &st, table, &d
+	{
+		if isnull(d) { return 0 }
+		if not(field.exist(env, "xprev")) { env<"xprev*">: record.create() }
+		ref xp = @@(env, "&xprev")
+		if not(field.exist(xp, table)) { xp<table + "*">: list.create() }
+		do list.add(@@(xp, "&" + table), d)
+		ref ps = @@(st, "&parts")
+		ref pk = list.create_from_fields(ps)
+		for i = 0; i < list.count(pk)
+		{
+			if elem.__has(d, list.str(pk, i)) { do elem.__index_prev(env, @@(ps, "&" + list.str(pk, i)), @@(ps, "$" + list.str(pk, i) + "/entity"), @@(d, "&" + list.str(pk, i))) }
+		}
+		ref cs = @@(st, "&collections")
+		ref ck = list.create_from_fields(cs)
+		for i = 0; i < list.count(ck)
+		{
+			if elem.__has(d, list.str(ck, i))
+			{
+				ref rows = @@(d, "&" + list.str(ck, i))
+				for j = 0; j < list.count(rows)
+				{
+					do elem.__index_prev(env, @@(cs, "&" + list.str(ck, i)), @@(cs, "$" + list.str(ck, i) + "/entity"), list.obj(rows, j))
+				}
+			}
+		}
+		return 1
+	}
+
+	elem.__prev_of::&env, &st, table, &row
+	{
+		if isnull(env) { return @null }
+		if not(field.exist(env, "xprev")) { return @null }
+		ref xp = @@(env, "&xprev")
+		if not(field.exist(xp, table)) { return @null }
+		return elem.__match_row(st, row, @@(xp, "&" + table))
+	}
+
+	// Renglón guardado que corresponde a uno que llega: por su llave o por una clave declarada completa
+	elem.__match_row::&st, &row, &prows
+	{
+		if isnull(prows) || isnull(row) { return @null }
+		pkn = elem.__pkexposed(st)
+		id = 0
+		if elem.__has(row, pkn) { id = val(field.dstr(row, pkn, "0")) }
+		ref ks = @@(st, "&keys")
+		for m = 0; m < list.count(prows)
+		{
+			ref pr = list.obj(prows, m)
+			if id > 0
+			{
+				if @@(pr, "#" + pkn) == id { return pr }
+			}
+			else
+			{
+				for q = 0; q < list.count(ks)
+				{
+					ref k = list.obj(ks, q)
+					igual = list.count(k) > 0
+					for j = 0; j < list.count(k)
+					{
+						kn = list.str(k, j)
+						if not(elem.__has(row, kn)) { igual = @false }
+						else
+						{
+							if @@(row, "$" + kn) != @@(pr, "$" + kn) { igual = @false }
+						}
+					}
+					if igual { return pr }
+				}
+			}
+		}
+		return @null
+	}
+
+	// El valor guardado de un campo está en la lista de una compuerta (when); null en la lista = vacío
+	elem.__when_ok::&w, &prev
+	{
+		fn = @@(w, "$field")
+		if not(elem.__has(prev, fn)) { return @@(w, "#nullok") == 1 }
+		ref ins = @@(w, "&in")
+		new h {}
+		do elem.__cp(prev, fn, h, "v")
+		if field.typeof(h, "v") == 3
+		{
+			ref o = @@(prev, "&" + fn)
+			ref ok = list.create_from_fields(o)
+			if elem.__has(o, "sys_pk") { h<"v">: @@(o, "#sys_pk") }
+			else
+			{
+				if list.count(ok) > 0 { do elem.__cp(o, list.str(ok, 0), h, "v") }
+			}
+		}
+		for i = 0; i < list.count(ins)
+		{
+			if list.type(ins, i) == 2
+			{
+				if @@(h, "#v") == list.num(ins, i) { return @true }
+			}
+			else
+			{
+				if @@(h, "$v") == list.str(ins, i) { return @true }
+			}
+		}
+		return @false
+	}
+
+	// Un miembro con guardas (protected … on/when) no se toma de la entrada en esta operación
+	elem.__guarded::&env, &m, &prev
+	{
+		if not(field.exist(m, "guards")) { return @false }
+		ref gl = @@(m, "&guards")
+		for i = 0; i < list.count(gl)
+		{
+			ref g = list.obj(gl, i)
+			ref ol = @@(g, "&ops")
+			aplica = list.count(ol) == 0
+			if not(aplica) { aplica = elem.__inlist(ol, @@(env, "$opname")) }
+			if not(aplica) && @@(env, "$opname") == "save" { aplica = elem.__inlist(ol, @@(env, "$modo")) }
+			if aplica && field.exist(g, "when")
+			{
+				if isnull(prev) { aplica = @false }
+				else { aplica = elem.__when_ok(@@(g, "&when"), prev) }
+			}
+			if aplica { return @true }
+		}
+		return @false
 	}
 
 	// ================================================================ evaluación de expresiones
@@ -301,7 +859,7 @@ module "Motor de elementos:"
 		if isnull(env) { return 0 }
 		ref where = list.create()
 		ref params = record.create()
-		if not(isnull(@@(x, "&element"))) { do elem.__scope_where(env, @@(x, "&element"), "t0", where, params) }
+		if not(isnull(@@(x, "&element"))) { do elem.__base_where(env, @@(x, "&element"), "t0", where, params) }
 		if grp != ""
 		{
 			ref row = @@(x, "&row")
@@ -326,6 +884,13 @@ module "Motor de elementos:"
 		if isset("@elem__x") { ref anterior = @elem__x }
 		ref @elem__x = x
 		k = @@(code, "$kind")
+		if k == "ast"
+		{
+			// condición: 1 o 0 (los valores con tipo pasan por elem.__assign)
+			x<"prev*">: elem.__prev_of(env, st, table, row)
+			ref av = elem.x.ev(x, @@(code, "&ast"))
+			row<"__r">: if(elem.x.__cierto(av), 1, 0)
+		}
 		if k == "str"
 		{
 			row<"__r">: @@(code, "$value")
@@ -346,6 +911,20 @@ module "Motor de elementos:"
 	// Evalúa una expresión y guarda el resultado en row[name] según el tipo del campo
 	elem.__assign::&env, &st, &E, table, &row, name, type, &code
 	{
+		if @@(code, "$kind") == "ast"
+		{
+			new x {}
+			x<"row*">: row
+			x<"st*">: st
+			x<"env*">: env
+			x<"element*">: E
+			x<"table">: table
+			x<"prev*">: @null
+			if @@(code, "#uses_prev") { x<"prev*">: elem.__prev_of(env, st, table, row) }
+			ref av = elem.x.ev(x, @@(code, "&ast"))
+			do elem.__putval(row, name, type, av)
+			return 1
+		}
 		do elem.__eval(env, st, E, table, row, code)
 		if field.typeof(row, "__r") == 2 && isanyword(type, "datetime,date,time")
 		{
@@ -356,6 +935,41 @@ module "Motor de elementos:"
 			do elem.__cp(row, "__r", row, name)
 		}
 		do field.remove(row, "__r")
+		return 1
+	}
+
+	// Valor con tipo {t, v} -> campo del tipo declarado
+	elem.__putval::&row, name, type, &av
+	{
+		t = @@(av, "$t")
+		if t == "z"
+		{
+			row<name + "*">: @null
+			return 1
+		}
+		if elem.__isnumtype(type)
+		{
+			if t == "s"
+			{
+				if trim(@@(av, "$v")) == "" { row<name + "*">: @null }
+				else { row<name>: val(@@(av, "$v")) }
+			}
+			else { row<name>: @@(av, "#v") }
+			return 1
+		}
+		if isanyword(type, "datetime,date,time")
+		{
+			if t == "s"
+			{
+				if trim(@@(av, "$v")) == "" { row<name + "*">: @null }
+				else { row<name>: @@(av, "$v") }
+				return 1
+			}
+			if @@(av, "#v") == 0 { row<name + "*">: @null }
+			else { row<name>: elem.__d2iso(@@(av, "#v"), type) }
+			return 1
+		}
+		row<name>: elem.x.__str(av)
 		return 1
 	}
 
@@ -540,16 +1154,20 @@ module "Motor de elementos:"
 		for i = 0; i < list.count(fk)
 		{
 			fn = list.str(fk, i)
-			if field.exist(map, prefix + fn) { do elem.__cp(row, @@(map, "$" + prefix + fn + "/as"), d, fn) }
-		}
-		// sys_deleted de la tabla (borrado lógico): sirve en filtros y expresiones (where de un informe), no viaja
-		if @@(st, "$deleted") != "" && not(field.exist(map, prefix + "sys_deleted"))
-		{
-			new md {}
-			md<"col">: alias + "." + @@(st, "$deleted")
-			md<"type">: "bool"
-			md<"sys">: 1
-			map<prefix + "sys_deleted*">: md
+			if field.exist(map, prefix + fn)
+			{
+				ras = @@(map, "$" + prefix + fn + "/as")
+				do elem.__cp(row, ras, d, fn)
+				if isnull(@@(row, "&" + ras))
+				{
+					// un renglón que otro sistema dejó sin versión se lee con versión 0 (ESPEC §7.4)
+					if @@(fs, "$" + fn + "/column") == @@(st, "$recver") && elem.__isnumtype(@@(fs, "$" + fn + "/type")) && prefix == "" { d<fn>: 0 }
+				}
+				else
+				{
+					if @@(fs, "$" + fn + "/type") == "json" { do elem.__fromjson(d, fn, @@(row, "$" + ras)) }
+				}
+			}
 		}
 		ref groups = list.create()
 		do list.add(groups, @@(st, "&refs"))
@@ -907,8 +1525,9 @@ module "Motor de elementos:"
 	}
 
 	// ================================================================ entrada
-	// Toma del JSON recibido solo lo que el elemento permite escribir (más la identidad)
-	elem.__take::&st, &in, isroot
+	// Toma del JSON recibido solo lo que el elemento permite escribir (más la identidad). prev = lo guardado de este nivel
+	// (guardas when); only = miembros que acepta la operación (nulo = todos). La identidad siempre pasa.
+	elem.__take::&env, &st, &in, isroot, &prev, &only
 	{
 		new d {}
 		if isnull(in) { return d }
@@ -918,12 +1537,26 @@ module "Motor de elementos:"
 		{
 			fn = list.str(fk, i)
 			ref f = @@(fs, "&" + fn)
-			if field.exist(in, fn)
+			llega = field.exist(in, fn)
+			if isroot && @@(f, "#attachment")
+			{
+				if elem.__file_of(env, fn) { llega = @true }
+			}
+			if llega
 			{
 				col = @@(f, "$column")
-				if not(@@(f, "#protected")) || isanyword(col, "sys_pk,sys_guid,sys_recver") || @@(f, "#ident")
+				ident = isanyword(col, "sys_pk,sys_guid,sys_recver") || @@(f, "#ident")
+				pasa = ident
+				if not(ident)
 				{
-					do elem.__setval(d, fn, in, fn, @@(f, "$type"))
+					pasa = not(@@(f, "#protected"))
+					if pasa && not(isnull(only)) { pasa = elem.__inlist(only, fn) }
+					if pasa { pasa = not(elem.__guarded(env, f, prev)) }
+				}
+				if pasa
+				{
+					if @@(f, "#attachment") && isroot { do elem.__att_take(env, d, in, fn) }
+					else { do elem.__setval(d, fn, in, fn, @@(f, "$type")) }
 				}
 			}
 		}
@@ -933,7 +1566,10 @@ module "Motor de elementos:"
 		{
 			rn = list.str(rk, i)
 			ref r = @@(rs, "&" + rn)
-			if field.exist(in, rn) && not(@@(r, "#protected"))
+			pasa = field.exist(in, rn) && not(@@(r, "#protected"))
+			if pasa && not(isnull(only)) { pasa = elem.__inlist(only, rn) }
+			if pasa { pasa = not(elem.__guarded(env, r, prev)) }
+			if pasa
 			{
 				if isnull(@@(in, "&" + rn)) { d<rn + "*">: @null }
 				else
@@ -989,10 +1625,19 @@ module "Motor de elementos:"
 		for i = 0; i < list.count(pk)
 		{
 			pn = list.str(pk, i)
-			if field.exist(in, pn)
+			ref pst = @@(ps, "&" + pn)
+			pasa = field.exist(in, pn) && not(@@(pst, "#protected"))
+			if pasa && not(isnull(only)) { pasa = elem.__inlist(only, pn) }
+			if pasa { pasa = not(elem.__guarded(env, pst, prev)) }
+			if pasa
 			{
 				if isnull(@@(in, "&" + pn)) { d<pn + "*">: @null }
-				else { d<pn + "*">: elem.__take(@@(ps, "&" + pn), @@(in, "&" + pn), @false) }
+				else
+				{
+					ref pprev = @null
+					if elem.__has(prev, pn) { ref pprev = @@(prev, "&" + pn) }
+					d<pn + "*">: elem.__take(env, pst, @@(in, "&" + pn), @false, pprev, @null)
+				}
 			}
 		}
 		ref cs = @@(st, "&collections")
@@ -1000,13 +1645,20 @@ module "Motor de elementos:"
 		for i = 0; i < list.count(ck)
 		{
 			cn = list.str(ck, i)
-			if elem.__has(in, cn)
+			ref cst = @@(cs, "&" + cn)
+			pasa = elem.__has(in, cn) && not(@@(cst, "#protected"))
+			if pasa && not(isnull(only)) { pasa = elem.__inlist(only, cn) }
+			if pasa { pasa = not(elem.__guarded(env, cst, prev)) }
+			if pasa
 			{
 				ref lin = @@(in, "&" + cn)
 				ref lout = list.create()
+				ref prows = @null
+				if elem.__has(prev, cn) { ref prows = @@(prev, "&" + cn) }
 				for j = 0; j < list.count(lin)
 				{
-					do list.add(lout, elem.__take(@@(cs, "&" + cn), list.obj(lin, j), @false))
+					ref rprev = elem.__match_row(cst, list.obj(lin, j), prows)
+					do list.add(lout, elem.__take(env, cst, list.obj(lin, j), @false, rprev, @null))
 				}
 				d<cn + "*">: lout
 			}
@@ -1076,7 +1728,7 @@ module "Motor de elementos:"
 			if elem.__isnumtype(ty) { d<fn>: 0 }
 			else
 			{
-				if isanyword(ty, "datetime,date,time") { d<fn + "*">: @null }
+				if isanyword(ty, "datetime,date,time,json") { d<fn + "*">: @null }
 				else { d<fn>: "" }
 			}
 		}
@@ -1107,7 +1759,7 @@ module "Motor de elementos:"
 		ref fk = list.create_from_fields(fx)
 		for i = 0; i < list.count(fk)
 		{
-			do elem.__cp(@@(fx, "&" + list.str(fk, i)), "value", doc, list.str(fk, i))
+			if not(field.exist(@@(fx, "&" + list.str(fk, i)), "in")) { do elem.__cp(@@(fx, "&" + list.str(fk, i)), "value", doc, list.str(fk, i)) }
 		}
 	}
 
@@ -1121,43 +1773,56 @@ module "Motor de elementos:"
 		for i = 0; i < list.count(fk)
 		{
 			ref fo = @@(fos, "&" + list.str(fk, i))
-			ref where = list.create()
-			ref qp = record.create()
-			do elem.__scope_where(env, E, "t0", where, qp)
-			gn = @@(fo, "$group")
-			if gn != ""
+			// optional (1.4): lo que capturó el usuario se respeta
+			asigna = @true
+			if @@(fo, "#optional") { asigna = elem.__vacio(doc, @@(fo, "$name")) }
+			if asigna
 			{
-				if elem.__has(doc, gn) { do elem.__cond_eq(env, where, qp, "t0." + @@(fo, "$groupcolumn"), doc, gn) }
-				else { do elem.__cond_raw(where, "t0." + @@(fo, "$groupcolumn"), "null") }
+				if @@(fo, "$mask") != "" { do elem.__cb_mask(env, fo, doc) }
+				else { do elem.__folio1(env, E, fo, doc, eng) }
 			}
-			pre = @@(fo, "$prefix")
-			ref dbx = @@(env, "&db")
-			if elem.__isnumtype(@@(fo, "$type"))
-			{
-				n = dbr.num(dbx, elem.q.next(eng, @@(E, "$entity"), @@(fo, "$column"), where), qp)
-				doc<@@(fo, "$name")>: n
-			}
-			else
-			{
-				n = @@(env, "#pc")
-				env<"pc">: n + 1
-				pn = "w" + str(n)
-				qp<pn>: pre
-				new c {}
-				new cl {}
-				cl<"col">: "t0." + @@(fo, "$column")
-				new cr {}
-				cr<"param">: pn
-				c<"left*">: cl
-				c<"op">: "starts"
-				c<"right*">: cr
-				do list.add(where, c)
-				num = dbr.num(dbx, elem.q.next_prefixed(eng, @@(E, "$entity"), @@(fo, "$column"), length(pre), where), qp)
-				dg = @@(fo, "#digits")
-				txt = str(num)
-				if dg > 0 { txt = elem.__pad(num, dg) }
-				doc<@@(fo, "$name")>: pre + txt
-			}
+		}
+		return 1
+	}
+
+	elem.__folio1::&env, &E, &fo, &doc, eng
+	{
+		ref where = list.create()
+		ref qp = record.create()
+		do elem.__base_where(env, E, "t0", where, qp)
+		gn = @@(fo, "$group")
+		if gn != ""
+		{
+			if elem.__has(doc, gn) { do elem.__cond_eq(env, where, qp, "t0." + @@(fo, "$groupcolumn"), doc, gn) }
+			else { do elem.__cond_raw(where, "t0." + @@(fo, "$groupcolumn"), "null") }
+		}
+		pre = @@(fo, "$prefix")
+		ref dbx = @@(env, "&db")
+		if elem.__isnumtype(@@(fo, "$type"))
+		{
+			n = dbr.num(dbx, elem.q.next(eng, @@(E, "$entity"), @@(fo, "$column"), where), qp)
+			doc<@@(fo, "$name")>: n
+		}
+		else
+		{
+			n = @@(env, "#pc")
+			env<"pc">: n + 1
+			pn = "w" + str(n)
+			qp<pn>: pre
+			new c {}
+			new cl {}
+			cl<"col">: "t0." + @@(fo, "$column")
+			new cr {}
+			cr<"param">: pn
+			c<"left*">: cl
+			c<"op">: "starts"
+			c<"right*">: cr
+			do list.add(where, c)
+			num = dbr.num(dbx, elem.q.next_prefixed(eng, @@(E, "$entity"), @@(fo, "$column"), length(pre), where), qp)
+			dg = @@(fo, "#digits")
+			txt = str(num)
+			if dg > 0 { txt = elem.__pad(num, dg) }
+			doc<@@(fo, "$name")>: pre + txt
 		}
 		return 1
 	}
@@ -1201,6 +1866,56 @@ module "Motor de elementos:"
 			if field.typeof(doc, "__r") == 2 { r = @@(doc, "#__r") }
 			do field.remove(doc, "__r")
 			if r == 0 { do elem.__err(210, @@(ck, "$message")) }
+		}
+		return 1
+	}
+
+	// check de las partes y de los renglones de las colecciones que llegaron en la entrada (ESPEC §7.2)
+	elem.__rowchecks::&env, &st, &doc, &in, todo
+	{
+		ref ps = @@(st, "&parts")
+		ref pk = list.create_from_fields(ps)
+		for i = 0; i < list.count(pk)
+		{
+			pn = list.str(pk, i)
+			if elem.__has(doc, pn) && (todo || elem.__has(in, pn))
+			{
+				ref pst = @@(ps, "&" + pn)
+				do elem.__rowcheck(env, pst, @@(doc, "&" + pn), pn)
+				do elem.__rowchecks(env, pst, @@(doc, "&" + pn), @@(doc, "&" + pn), @true)
+			}
+		}
+		ref cs = @@(st, "&collections")
+		ref ck = list.create_from_fields(cs)
+		for i = 0; i < list.count(ck)
+		{
+			cn = list.str(ck, i)
+			if elem.__has(doc, cn) && (todo || elem.__has(in, cn))
+			{
+				ref cst = @@(cs, "&" + cn)
+				ref rows = @@(doc, "&" + cn)
+				for j = 0; j < list.count(rows)
+				{
+					do elem.__rowcheck(env, cst, list.obj(rows, j), cn + ", renglón " + str(j + 1))
+					do elem.__rowchecks(env, cst, list.obj(rows, j), list.obj(rows, j), @true)
+				}
+			}
+		}
+		return 1
+	}
+
+	elem.__rowcheck::&env, &st, &row, donde
+	{
+		if not(field.exist(st, "checks")) { return 1 }
+		ref cks = @@(st, "&checks")
+		for i = 0; i < list.count(cks)
+		{
+			ref ck = list.obj(cks, i)
+			do elem.__eval(env, st, @null, @@(st, "$entity"), row, @@(ck, "&code"))
+			r = 0
+			if field.typeof(row, "__r") == 2 { r = @@(row, "#__r") }
+			do field.remove(row, "__r")
+			if r == 0 { do elem.__err(210, @@(ck, "$message") + " (" + donde + ")") }
 		}
 		return 1
 	}
@@ -1354,7 +2069,8 @@ module "Motor de elementos:"
 			if not(@@(f, "#system")) && field.exist(doc, fn)
 			{
 				do list.addstr(cols, @@(f, "$column"))
-				do elem.__cp(doc, fn, p, "p_" + @@(f, "$column"))
+				if @@(f, "$type") == "json" && elem.__has(doc, fn) { p<"p_" + @@(f, "$column")>: elem.__jsontext(doc, fn) }
+				else { do elem.__cp(doc, fn, p, "p_" + @@(f, "$column")) }
 			}
 		}
 		ref rs = @@(st, "&refs")
@@ -1513,7 +2229,8 @@ module "Motor de elementos:"
 		ref fk = list.create_from_fields(fs)
 		for i = 0; i < list.count(fk)
 		{
-			do elem.__cp(doc, list.str(fk, i), sn, list.str(fk, i))
+			if @@(fs, "$" + list.str(fk, i) + "/type") == "json" { sn<list.str(fk, i)>: elem.__jsontext(doc, list.str(fk, i)) }
+			else { do elem.__cp(doc, list.str(fk, i), sn, list.str(fk, i)) }
 		}
 		return sn
 	}
@@ -1529,7 +2246,20 @@ module "Motor de elementos:"
 			fn = list.str(fk, i)
 			if not(@@(fs, "#" + fn + "/system")) && field.exist(doc, fn)
 			{
-				if @@(sn, "$" + fn) != @@(doc, "$" + fn) || elem.__has(sn, fn) != elem.__has(doc, fn)
+				cambio = @false
+				if @@(fs, "$" + fn + "/type") == "json"
+				{
+					jt = elem.__jsontext(doc, fn)
+					if @@(sn, "$" + fn) != jt
+					{
+						col = @@(fs, "$" + fn + "/column")
+						do list.addstr(cols, col)
+						if jt == "" { p<"p_" + col + "*">: @null }
+						else { p<"p_" + col>: jt }
+					}
+				}
+				else { cambio = @@(sn, "$" + fn) != @@(doc, "$" + fn) || elem.__has(sn, fn) != elem.__has(doc, fn) }
+				if cambio
 				{
 					col = @@(fs, "$" + fn + "/column")
 					do list.addstr(cols, col)
@@ -1660,7 +2390,20 @@ module "Motor de elementos:"
 		return ctx
 	}
 
+	// Función de la configuración (cfg.user, var, mask, owners, events, attachment): el mismo contrato que un gancho
+	elem.__cfgcall::&ctx, fn
+	{
+		r = elem.__callq(ctx, fn, "La función de configuración")
+		return r
+	}
+
 	elem.__call::&ctx, fn
+	{
+		r = elem.__callq(ctx, fn, "El gancho")
+		return r
+	}
+
+	elem.__callq::&ctx, fn, quien
 	{
 		ref anterior = @null
 		if isset("@elem__ctx") { ref anterior = @elem__ctx }
@@ -1673,7 +2416,7 @@ module "Motor de elementos:"
 		{
 			msg = last_error()
 			ref @elem__ctx = anterior
-			if findstr(msg, "no reconocida o no registrada") >= 0 && findstr(msg, fn) >= 0 { do elem.__err(214, "La función del gancho '" + fn + "' no existe en el programa") }
+			if findstr(msg, "no reconocida o no registrada") >= 0 && findstr(msg, fn) >= 0 { do elem.__err(214, ifstr(quien == "El gancho", "La función del gancho '", quien + " '") + fn + "' no existe en el programa") }
 			if findstr(msg, "[ddm-element ") >= 0 { do rise_error(1, msg) }
 			// rise_error(4xx o 5xx, texto) en un gancho = rechazo de negocio: el texto llega tal cual al usuario y
 			// el código es el HTTP de la respuesta (ESPEC §8.3). Cualquier otra falla lleva el nombre del gancho.
@@ -1689,7 +2432,7 @@ module "Motor de elementos:"
 					do elem.__err(211, "{" + str(hc) + "} " + ht)
 				}
 			}
-			do elem.__err(211, "El gancho '" + fn + "' falló: " + msg)
+			do elem.__err(211, quien + " '" + fn + "' falló: " + msg)
 		}
 	}
 
@@ -1740,26 +2483,41 @@ module "Motor de elementos:"
 		return 1
 	}
 
+	// Eventos del controlador (cfg.events): before = antes de la transacción; within = después de pos, dentro de ella;
+	// after = al final, fuera de ella. Solo en operaciones que escriben. El motor pasa la acción y el contexto; qué se
+	// dispara con ellos lo decide quien configura. 0 en before y within rechaza; en after es una advertencia (ESPEC §8.5)
+	elem.__event::&env, &ctx, &op, phase
+	{
+		fn = @@(env, "$events")
+		if fn == "" { return 1 }
+		ctx<"event/phase">: phase
+		ctx<"action">: @@(op, "$action")
+		if phase == "after" { return elem.__event_after(env, ctx, fn) }
+		r = elem.__cfgcall(ctx, fn)
+		if r == 0 { do elem.__err(211, "La operación fue rechazada por los eventos de '" + @@(op, "$name") + "'") }
+		return 1
+	}
+
+	elem.__event_after::&env, &ctx, fn
+	{
+		r = elem.__cfgcall(ctx, fn)
+		if r == 0 { do elem.__warn(env, 401, "Los eventos posteriores devolvieron 0; el documento ya quedó guardado") }
+		return 1
+		exception
+		{
+			do elem.__warn(env, 401, "Los eventos posteriores fallaron; el documento ya quedó guardado: " + elem.__errmsg(last_error()))
+			do pop_exception()
+			return 0
+		}
+	}
+
 	elem.__gate::&op, &prev
 	{
 		if isnull(@@(op, "&when")) || isnull(prev) { return 1 }
 		ref w = @@(op, "&when")
 		fn = @@(w, "$field")
 		ref ins = @@(w, "&in")
-		for i = 0; i < list.count(ins)
-		{
-			if list.type(ins, i) == 2
-			{
-				if elem.__has(prev, fn)
-				{
-					if @@(prev, "#" + fn) == list.num(ins, i) { return 1 }
-				}
-			}
-			else
-			{
-				if @@(prev, "$" + fn) == list.str(ins, i) { return 1 }
-			}
-		}
+		if elem.__when_ok(w, prev) { return 1 }
 		do elem.__err(203, "La operación '" + @@(op, "$name") + "' no procede: " + fn + " = " + @@(prev, "$" + fn) + " no está en " + to.json(ins))
 		return 0
 	}
@@ -1839,15 +2597,23 @@ module "Motor de elementos:"
 		if @@(E, "#external") { return elem.__ext_check_recver(env, E, id, input, required) }
 		if not(elem.__has(input, "sys_recver"))
 		{
-			if required { do elem.__err(210, "Falta sys_recver (concurrencia optimista)") }
-			return 1
+			// nulo explícito = versión 0: un renglón que otro sistema escribió sin versión (ESPEC §7.4)
+			nulo = @false
+			if not(isnull(input)) { nulo = field.exist(input, "sys_recver") }
+			if not(nulo)
+			{
+				if required { do elem.__err(210, "Falta sys_recver (concurrencia optimista)") }
+				return 1
+			}
 		}
 		eng = @@(env, "$eng")
 		ref qp = record.create()
 		qp<"v">: id
 		ref dbx = @@(env, "&db")
 		actual = dbr.num(dbx, elem.q.lock_value(eng, @@(E, "$entity"), rv, @@(E, "$pk")), qp)
-		if actual != @@(input, "#sys_recver") { do elem.__err(206, "El documento cambió desde que se leyó (sys_recver " + str(@@(input, "#sys_recver")) + ", guardado " + str(actual) + ")") }
+		llego = 0
+		if elem.__has(input, "sys_recver") { llego = @@(input, "#sys_recver") }
+		if actual != llego { do elem.__err(206, "El documento cambió desde que se leyó (sys_recver " + str(llego) + ", guardado " + str(actual) + ")") }
 		return 1
 	}
 
@@ -1909,6 +2675,32 @@ module "Motor de elementos:"
 		return out
 	}
 
+	// Condición (where de un elemento o de un informe): además, un valor suelto cuenta como verdadero si no es cero
+	elem.__sqlx_cond::&env, &map, &qp, expr
+	{
+		ref tk = elem.x.tokens(expr)
+		env<"xcond">: 1
+		out = elem.__sqlx_r(env, map, qp, expr, tk, 0, list.count(tk))
+		env<"xcond">: 0
+		return out
+	}
+
+	// user() y var() en SQL: su valor va como parámetro enlazado
+	elem.__sqlx_val::&env, &qp, &v
+	{
+		if @@(v, "$t") == "z" { return "NULL" }
+		n = @@(env, "#pc")
+		env<"pc">: n + 1
+		pn = "w" + str(n)
+		if @@(v, "$t") == "n"
+		{
+			qp<pn>: @@(v, "#v")
+			return "@" + pn
+		}
+		qp<pn>: @@(v, "$v")
+		return elem.q.strparam(@@(env, "$eng"), pn)
+	}
+
 	// Traduce los tokens [a, b) de una expresión de medida; las funciones pasan por la capa (elem.q.fn)
 	elem.__sqlx_r::&env, &map, &qp, expr, &tk, a, b
 	{
@@ -1953,30 +2745,54 @@ module "Motor de elementos:"
 				env<"pc">: n + 1
 				pn = "w" + str(n)
 				qp<pn>: tv
-				out = out + elem.q.strparam(eng, pn)
+				if elem.__sqlx_isdate(map, tk, i, tv) { out = out + elem.q.dateparam(eng, pn) }
+				else { out = out + elem.q.strparam(eng, pn) }
 			}
 			if tt == "op"
 			{
 				op = tv
 				if op == "==" { op = "=" }
 				if op == "!=" { op = "<>" }
-				out = out + " " + op + " "
+				esnulo = @false
+				if nt == "id" { esnulo = tolower(@@(list.obj(tk, i + 1), "$v")) == "null" }
+				if esnulo && isanyword(op, "=,<>")
+				{
+					// x = null, x <> null: prueba de nulo
+					out = out + ifstr(op == "=", " IS NULL", " IS NOT NULL")
+					nxt = i + 2
+				}
+				else { out = out + " " + op + " " }
 			}
 			if tt == "(" || tt == ")" || tt == "," { out = out + tv }
 			if tt == "id"
 			{
 				lv = tolower(tv)
+				// en una condición, un campo o función solos (entre and, or, not, paréntesis o los extremos)
+				solo = @false
+				if @@(env, "#xcond") && eng != "MY_SQL"
+				{
+					solo = i == a
+					if i > a
+					{
+						pt1 = @@(list.obj(tk, i - 1), "$t")
+						solo = pt1 == "(" || (pt1 == "id" && isanyword(tolower(@@(list.obj(tk, i - 1), "$v")), "and,or,not"))
+					}
+				}
 				if isanyword(lv, "and,or,not") { out = out + " " + toupper(lv) + " " }
-				else
+				if lv == "null" && nt != "(" { out = out + "NULL" }
+				if not(isanyword(lv, "and,or,not")) && (lv != "null" || nt == "(")
 				{
 					if nt == "("
 					{
-						if not(isanyword(lv, "if,ifnull,isnull,round,abs,datediff,today,year,month")) { do elem.__err(124, "Función '" + tv + "' no admitida en una medida: " + expr) }
+						if not(isanyword(lv, @ELEM_SQL_FUNCS)) { do elem.__err(124, "Función '" + tv + "' no admitida en una medida: " + expr) }
 						// argumentos: tokens entre el paréntesis y su cierre, separados por comas de primer nivel
 						ref args = list.create()
 						j = i + 2
 						st = j
 						depth = 1
+						// dentro de una función los argumentos son valores, salvo la condición de if
+						cond0 = @@(env, "#xcond")
+						env<"xcond">: if(lv == "if", 1, 0)
 						while j < b && depth > 0
 						{
 							tj = @@(list.obj(tk, j), "$t")
@@ -1988,12 +2804,43 @@ module "Motor de elementos:"
 							}
 							if tj == "," && depth == 1
 							{
-								do list.addstr(args, elem.__sqlx_r(env, map, qp, expr, tk, st, j))
+								if lv == "var" { do list.addstr(args, "") }
+								else { do list.addstr(args, elem.__sqlx_r(env, map, qp, expr, tk, st, j)) }
+								env<"xcond">: 0
 								st = j + 1
 							}
 							j = j + 1
 						}
-						out = out + elem.q.fn(eng, tv, args)
+						env<"xcond">: cond0
+						if solo { solo = elem.__sqlx_fin(tk, j, b) }
+						if lv == "user"
+						{
+							ref uv = elem.__cb_user(env)
+							out = out + elem.__sqlx_val(env, qp, uv)
+						}
+						if lv == "var"
+						{
+							ref vv = elem.__cb_var(env, @@(list.obj(tk, i + 2), "$v"), list.count(args) > 1)
+							if @@(vv, "$t") == "z" { out = out + list.str(args, 1) }
+							else
+							{
+								// con omisión numérica el valor va como número
+								esnum = @false
+								if list.count(args) > 1 { esnum = @@(list.obj(tk, i + 4), "$t") == "num" }
+								if esnum && @@(vv, "$t") == "s" { ref vv = elem.x.__nv(val(@@(vv, "$v"))) }
+								out = out + elem.__sqlx_val(env, qp, vv)
+							}
+						}
+						if not(isanyword(lv, "user,var"))
+						{
+							if solo && lv == "isnull" { out = out + "(" + list.str(args, 0) + " IS NULL)" }
+							else
+							{
+								fsql = elem.q.fn(eng, tv, args)
+								if solo { fsql = "(" + fsql + " <> 0)" }
+								out = out + fsql
+							}
+						}
 						nxt = j
 					}
 					else
@@ -2001,13 +2848,46 @@ module "Motor de elementos:"
 						// la ruta se valida como sentencia: un error dentro de una expresión llega como «Tipos no coinciden»
 						if not(field.exist(map, tv)) { do elem.__err(303, "Campo desconocido en la expresión: '" + tv + "'") }
 						xc = elem.__pathcol(map, tv)
-						out = out + elem.q.ident(eng, xc)
+						if solo { solo = elem.__sqlx_fin(tk, i + 1, b) }
+						if solo { out = out + "(" + elem.q.ident(eng, xc) + " <> 0)" }
+						else { out = out + elem.q.ident(eng, xc) }
 					}
 				}
 			}
 			i = nxt
 		}
 		return out
+	}
+
+	// lo que sigue cierra un término lógico: fin, ), and u or
+	elem.__sqlx_fin::&tk, j, b
+	{
+		if j >= b { return @true }
+		t = @@(list.obj(tk, j), "$t")
+		if t == ")" { return @true }
+		if t == "id" { return isanyword(tolower(@@(list.obj(tk, j), "$v")), "and,or") }
+		return @false
+	}
+
+	// literal 'aaaa-mm-dd' comparado con un campo de fecha: parámetro de fecha
+	elem.__sqlx_isdate::&map, &tk, i, v
+	{
+		if not(elem.__isodate(v)) { return @false }
+		n = list.count(tk)
+		k = -1
+		if i >= 2
+		{
+			if @@(list.obj(tk, i - 1), "$t") == "op" { k = i - 2 }
+		}
+		if k < 0 && (i + 2 < n)
+		{
+			if @@(list.obj(tk, i + 1), "$t") == "op" { k = i + 2 }
+		}
+		if k < 0 { return @false }
+		p = @@(list.obj(tk, k), "$v")
+		if @@(list.obj(tk, k), "$t") != "id" { return @false }
+		if not(field.exist(map, p)) { return @false }
+		return isanyword(@@(map, "$" + p + "/type"), "date,datetime")
 	}
 
 	// Columna de un summary: fn(campo), fn(expresión), count() o count(campo = valor) (parámetro enlazado)
@@ -2177,6 +3057,8 @@ module "Motor de elementos:"
 		ref where = list.create()
 		ref qp = record.create()
 		do elem.__scope_where(env, E, "t0", where, qp)
+		// operation "list" { where … }: solo la lista (la lectura por liga no lo aplica)
+		if field.exist(op, "where") { do elem.__where_list(env, E, "t0", @@(op, "&where"), where, qp) }
 		for i = 0; i < list.count(filter)
 		{
 			ref f = list.obj(filter, i)
@@ -2506,7 +3388,7 @@ module "Motor de elementos:"
 		{
 			new cx {}
 			cx<"op">: "raw"
-			cx<"sql">: elem.__sqlx(env, map, qp, @@(list.obj(wx, i), "$expr"))
+			cx<"sql">: elem.__sqlx_cond(env, map, qp, @@(list.obj(wx, i), "$expr"))
 			do list.add(where, cx)
 		}
 		// niveles: por cada group, su llave (gN, texto para comparar), sus columnas de salida y su orden
@@ -3246,7 +4128,19 @@ module "Motor de elementos:"
 		env<"db*">: @@(cfg, "&db")
 		env<"eng">: ifstr(@@(cfg, "$engine") == "", "MY_SQL", @@(cfg, "$engine"))
 		env<"authorize">: @@(cfg, "$authorize")
-		env<"user">: @@(cfg, "$user")
+		env<"user">: ""
+		env<"user_set">: 0
+		env<"var">: @@(cfg, "$var")
+		env<"mask">: @@(cfg, "$mask")
+		env<"owners">: @@(cfg, "$owners")
+		env<"events">: @@(cfg, "$events")
+		env<"attachment">: @@(cfg, "$attachment")
+		env<"attachment_dir">: @@(cfg, "$attachment_dir")
+		if field.exist(cfg, "files") { env<"files*">: @@(cfg, "&files") }
+		env<"opname">: "report"
+		env<"modo">: ""
+		env<"noscope">: 0
+		env<"xcond">: 0
 		env<"warnings*">: warnings
 		env<"pc">: 0
 		env<"now">: ""
@@ -3296,6 +4190,63 @@ module "Motor de elementos:"
 		return 1
 	}
 
+	// Lo que además distingue el resultado en la caché: dueños (own), usuario (user()) y variables (var())
+	elem.__rcache_ctx::&env, &S, &R
+	{
+		ref tx = list.create()
+		ref wx = @@(R, "&wherex")
+		if not(isnull(wx))
+		{
+			for i = 0; i < list.count(wx)
+			{
+				do list.addstr(tx, @@(list.obj(wx, i), "$expr"))
+			}
+		}
+		ref ms = @@(R, "&measures")
+		ref mk = list.create_from_fields(ms)
+		for i = 0; i < list.count(mk)
+		{
+			do list.addstr(tx, @@(ms, "$" + list.str(mk, i) + "/xexpr"))
+		}
+		out = ""
+		if @@(R, "$source") == "element"
+		{
+			ref E = @@(S, "&elements/" + @@(R, "$of"))
+			if field.exist(E, "own")
+			{
+				ref ow = elem.__owners(env, E)
+				out = out + "|own:" + str(@@(ow, "#all")) + to.json(@@(ow, "&owners"))
+			}
+			if field.exist(E, "where")
+			{
+				ref ew = @@(E, "&where")
+				for i = 0; i < list.count(ew)
+				{
+					do list.addstr(tx, @@(list.obj(ew, i), "$expr"))
+				}
+			}
+		}
+		for i = 0; i < list.count(tx)
+		{
+			ref tk = elem.x.tokens(list.str(tx, i))
+			for j = 0; j < list.count(tk) - 2
+			{
+				if @@(list.obj(tk, j), "$t") == "id" && @@(list.obj(tk, j + 1), "$t") == "("
+				{
+					fv = tolower(@@(list.obj(tk, j), "$v"))
+					if fv == "user" { out = out + "|user:" + @@(env, "$user") }
+					if fv == "var"
+					{
+						vn = @@(list.obj(tk, j + 2), "$v")
+						ref v = elem.__cb_var(env, vn, @true)
+						out = out + "|var:" + vn + "=" + @@(v, "$t") + @@(v, "$v")
+					}
+				}
+			}
+		}
+		return out
+	}
+
 	// Ejecuta (o toma de la caché) un informe con sus parámetros efectivos
 	elem.__report_run::&env, &cfg, &S, &V, &R, &eff
 	{
@@ -3304,7 +4255,7 @@ module "Motor de elementos:"
 		ck = ""
 		if ttl > 0
 		{
-			ck = "elem.rpt:" + md5(@@(cfg, "$qname") + "|" + @@(env, "$eng") + "|" + @@(V, "$signature") + "|" + @@(R, "$name") + "|" + to.json(eff))
+			ck = "elem.rpt:" + md5(@@(cfg, "$qname") + "|" + @@(env, "$eng") + "|" + @@(V, "$signature") + "|" + @@(R, "$name") + "|" + to.json(eff) + elem.__rcache_ctx(env, S, R))
 			ref hit = elem.__rc_get(ck)
 			if not(isnull(hit)) { return hit }
 		}
@@ -3345,6 +4296,7 @@ module "Motor de elementos:"
 		new res {}
 		ref warnings = list.create()
 		ref env = elem.__env(cfg, warnings)
+		do elem.__user_init(env, cfg)
 		ref S = elem.model(cfg)
 		env<"entities*">: @@(S, "&entities")
 		do elem.q.tables(@@(S, "&entities"))
@@ -3371,6 +4323,7 @@ module "Motor de elementos:"
 		new res {}
 		ref warnings = list.create()
 		ref env = elem.__env(cfg, warnings)
+		do elem.__user_init(env, cfg)
 		ref S = elem.model(cfg)
 		env<"entities*">: @@(S, "&entities")
 		do elem.q.tables(@@(S, "&entities"))
@@ -3652,6 +4605,7 @@ module "Motor de elementos:"
 		new res {}
 		ref warnings = list.create()
 		ref env = elem.__env(cfg, warnings)
+		do elem.__user_init(env, cfg)
 		ref S = elem.model(cfg)
 		env<"entities*">: @@(S, "&entities")
 		do elem.q.tables(@@(S, "&entities"))
@@ -3799,6 +4753,7 @@ module "Motor de elementos:"
 		new res {}
 		ref warnings = list.create()
 		ref env = elem.__env(cfg, warnings)
+		do elem.__user_init(env, cfg)
 		ref S = elem.model(cfg)
 		env<"entities*">: @@(S, "&entities")
 		do elem.q.tables(@@(S, "&entities"))
@@ -3905,9 +4860,16 @@ module "Motor de elementos:"
 		ctx<"doc*">: prev
 		do elem.__authorize(env, ctx, op)
 		do elem.__hooks(env, ctx, op, "pre")
+		do elem.__event(env, ctx, op, "before")
 		do elem.__begin(env)
 		do elem.__check_recver(env, E, id, input, @false)
 		do elem.__hooks(env, ctx, op, "init")
+		// require y check (1.4) sobre lo guardado, con sus colecciones; input. y las entradas, sobre la petición
+		if list.count(@@(op, "&requires")) + list.count(@@(op, "&checks")) > 0
+		{
+			do elem.__index_prev(env, E, @@(E, "$entity"), prev)
+			do elem.__validate(env, E, op, prev, input)
+		}
 		if @@(E, "$deletion") == "logical"
 		{
 			ref cl = list.create()
@@ -3942,14 +4904,18 @@ module "Motor de elementos:"
 				}
 			}
 		}
-		do elem.__hooks(env, ctx, op, "pos")
-		do elem.__commit(env)
 		new out {}
 		out<elem.__pkexposed(E)>: id
 		out<"deleted">: 1
 		out<"deletion">: @@(E, "$deletion")
 		ctx<"eventdata/output*">: out
+		do elem.__hooks(env, ctx, op, "pos")
+		do elem.__event(env, ctx, op, "within")
+		if @@(E, "$deletion") != "logical" { do elem.__att_ofdoc(env, E, prev) }
+		do elem.__commit(env)
+		do elem.__att_clean(env, E)
 		do elem.__ext(env, ctx, op)
+		do elem.__event(env, ctx, op, "after")
 		return out
 	}
 
@@ -3966,8 +4932,10 @@ module "Motor de elementos:"
 			ref keys = @@(E, "&keys")
 			if id == 0
 			{
-				// una clave completa en la entrada que ya existe es un alta duplicada
+				// una clave completa en la entrada que ya existe es un alta duplicada (aunque el usuario no la vea)
+				env<"noscope">: 1
 				id = elem.__find(env, E, @null, input)
+				env<"noscope">: 0
 			}
 			if id > 0 { do elem.__err(212, "Ya existe un documento con esa clave en '" + @@(E, "$name") + "' (sys_pk " + str(id) + ")") }
 			id = 0
@@ -3984,6 +4952,13 @@ module "Motor de elementos:"
 					do elem.__err(209, "save requiere una clave declarada completa: " + to.json(ks0))
 				}
 				modo = "create"
+				if field.exist(E, "where") || field.exist(E, "own")
+				{
+					env<"noscope">: 1
+					oculto = elem.__find(env, E, @null, input)
+					env<"noscope">: 0
+					if oculto > 0 { do elem.__err(212, "Ya existe un documento con esa clave en '" + @@(E, "$name") + "', fuera de lo que este elemento alcanza") }
+				}
 			}
 			else { modo = "update" }
 		}
@@ -4001,7 +4976,12 @@ module "Motor de elementos:"
 			if isnull(prev) { do elem.__err(205, "No existe el documento en '" + @@(E, "$name") + "'") }
 		}
 		do elem.__gate(op, prev)
-		ref taken = elem.__take(E, input, @true)
+		do elem.__index_prev(env, E, @@(E, "$entity"), prev)
+		env<"modo">: modo
+		env<"xinput*">: input
+		ref only = @null
+		if field.exist(op, "only") { ref only = @@(op, "&only") }
+		ref taken = elem.__take(env, E, input, @true, prev, only)
 		ref doc = @null
 		if modo == "create" || modo == "draft"
 		{
@@ -4018,6 +4998,7 @@ module "Motor de elementos:"
 			do elem.__overlay(doc, taken)
 		}
 		do elem.__impose_fixed(E, doc)
+		if modo == "create" { do elem.__impose_owner(env, E, doc) }
 		// newer: guardar solo si lo que llega es más reciente
 		nf = @@(op, "$newer")
 		if opname == "save" && nf != "" && not(isnull(prev))
@@ -4044,7 +5025,12 @@ module "Motor de elementos:"
 		do elem.__authorize(env, ctx, op)
 		do elem.__hooks(env, ctx, op, "pre")
 		escribe = @@(op, "#write")
-		if escribe { do elem.__begin(env) }
+		do elem.__att_validate(env, E)
+		if escribe
+		{
+			do elem.__event(env, ctx, op, "before")
+			do elem.__begin(env)
+		}
 		if escribe && id > 0 { do elem.__check_recver(env, E, id, input, opname == "update") }
 		do elem.__resolve_refs(env, E, doc, "")
 		do elem.__defaults(env, E, E, doc)
@@ -4060,18 +5046,32 @@ module "Motor de elementos:"
 		do elem.__validate(env, E, op, doc, input)
 		if escribe
 		{
+			do elem.__rowchecks(env, E, doc, input, id == 0)
 			do elem.__check_required(E, doc, "", id == 0)
+			do elem.__att_store(env, E, doc, prev)
 			ref noextra = record.create()
 			id = elem.__write(env, E, @@(E, "$entity"), doc, prev, noextra, scope)
 		}
 		ref sn = elem.__snapshot(E, doc)
 		do elem.__hooks(env, ctx, op, "pos")
-		if escribe { do elem.__rewrite_pos(env, E, id, sn, doc) }
+		if escribe
+		{
+			do elem.__event(env, ctx, op, "within")
+			do elem.__rewrite_pos(env, E, id, sn, doc)
+		}
 		ref out = doc
 		if escribe
 		{
+			// un alta debe quedar dentro de lo que el elemento alcanza (where, fixed in, own); otras operaciones pueden sacarla
+			if modo == "create" && (field.exist(E, "where") || field.exist(E, "own") || elem.__fixed_in(E))
+			{
+				if not(elem.__visible(env, E, id)) { do elem.__err(220, "El documento queda fuera de lo que '" + @@(E, "$name") + "' alcanza (where, fixed in u own)") }
+			}
 			do elem.__commit(env)
+			do elem.__att_clean(env, E)
+			env<"noscope">: 2
 			ref out = elem.__read(env, E, id)
+			env<"noscope">: 0
 		}
 		else
 		{
@@ -4079,8 +5079,387 @@ module "Motor de elementos:"
 			do elem.__virtuals(env, E, doc)
 		}
 		ctx<"eventdata/output*">: out
-		if escribe { do elem.__ext(env, ctx, op) }
+		if escribe
+		{
+			do elem.__ext(env, ctx, op)
+			do elem.__event(env, ctx, op, "after")
+		}
 		return out
+	}
+
+	elem.__fixed_in::&E
+	{
+		ref fx = @@(E, "&fixed")
+		ref fk = list.create_from_fields(fx)
+		for i = 0; i < list.count(fk)
+		{
+			if field.exist(@@(fx, "&" + list.str(fk, i)), "in") { return @true }
+		}
+		return @false
+	}
+
+	// ================================================================ archivos adjuntos (ESPEC §3.22)
+	// El campo guarda la referencia que da el almacén. Almacén: la función cfg.attachment (ctx.event.phase = save, delete
+	// o open) o la carpeta cfg.attachment_dir. Entrada: {"name", "type", "content" en base64}, o un archivo subido que el
+	// controlador deja en cfg.files.<campo> = {name, type, path}; null borra; un texto (la referencia que se leyó) se ignora.
+	elem.__file_of::&env, fn
+	{
+		if not(field.exist(env, "files")) { return @false }
+		if isnull(@@(env, "&files")) { return @false }
+		return elem.__has(@@(env, "&files"), fn)
+	}
+
+	elem.__att_take::&env, &d, &in, fn
+	{
+		if not(field.exist(env, "att")) { env<"att*">: record.create() }
+		ref atts = @@(env, "&att")
+		new a {}
+		if elem.__file_of(env, fn)
+		{
+			ref o = @@(env, "&files/" + fn)
+			a<"path">: @@(o, "$path")
+		}
+		else
+		{
+			if isnull(@@(in, "&" + fn))
+			{
+				d<fn + "*">: @null
+				a<"del">: 1
+				atts<fn + "*">: a
+				return 1
+			}
+			if field.typeof(in, fn) != 3 { return 0 }
+			ref o = @@(in, "&" + fn)
+			a<"content">: @@(o, "$content")
+		}
+		nm = replace(@@(o, "$name"), "\\", "/")
+		ref np = split(nm, "/")
+		nm = ""
+		if list.count(np) > 0 { nm = trim(list.str(np, list.count(np) - 1)) }
+		a<"name">: nm
+		a<"type">: tolower(@@(o, "$type"))
+		atts<fn + "*">: a
+		// mientras no se guarda, el campo lleva el nombre (sirve para require)
+		d<fn>: nm
+		return 1
+	}
+
+	elem.__att_init::
+	{
+		if isset("@elem__att_ok") { return 1 }
+		do _map_function(-1, "System.Convert", "FromBase64String", "elem.__b64bytes", "System.String", "*")
+		do _map_function(-1, "System.Convert", "ToHexString", "elem.__hex", "*System.Byte[], System.Int32, System.Int32", "$")
+		do _map_function(-1, "System.IO.File", "ReadAllBytes", "elem.__fbytes", "System.String", "*")
+		do _map_function(-1, "System.IO.File", "WriteAllBytes", "elem.__wbytes", "System.String, *System.Byte[]", "void")
+		@elem__att_ok = 1
+		return 1
+	}
+
+	elem.__ext_of::name
+	{
+		ref p = split(name, ".")
+		if list.count(p) < 2 { return "" }
+		e = tolower(list.str(p, list.count(p) - 1))
+		for i = 0; i < length(e)
+		{
+			if not(containschar(substring(e, i, 1), "abcdefghijklmnopqrstuvwxyz0123456789")) { return "" }
+		}
+		if length(e) > 10 { return "" }
+		return e
+	}
+
+	elem.__mime_of::e
+	{
+		if isanyword(e, "jpg,jpeg") { return "image/jpeg" }
+		if isanyword(e, "png,gif,webp,bmp") { return "image/" + e }
+		if e == "svg" { return "image/svg+xml" }
+		if e == "pdf" { return "application/pdf" }
+		if e == "xml" { return "text/xml" }
+		if e == "txt" { return "text/plain" }
+		if e == "csv" { return "text/csv" }
+		if e == "json" { return "application/json" }
+		if e == "zip" { return "application/zip" }
+		if e == "docx" { return "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }
+		if e == "xlsx" { return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }
+		if e == "pptx" { return "application/vnd.openxmlformats-officedocument.presentationml.presentation" }
+		return ""
+	}
+
+	// Los primeros bytes corresponden a la extensión (los tipos que se conocen); un ejecutable nunca pasa
+	elem.__magic_ok::e, h
+	{
+		if elem.__starts(h, "4D5A") || elem.__starts(h, "7F454C46") || elem.__starts(h, "2321") || elem.__starts(h, "3C3F706870") { return @false }
+		if e == "pdf" { return contains(h, "25504446") }
+		if e == "png" { return elem.__starts(h, "89504E47") }
+		if isanyword(e, "jpg,jpeg") { return elem.__starts(h, "FFD8FF") }
+		if e == "gif" { return elem.__starts(h, "47494638") }
+		if e == "bmp" { return elem.__starts(h, "424D") }
+		if e == "webp" { return elem.__starts(h, "52494646") && contains(h, "57454250") }
+		if isanyword(e, "zip,docx,xlsx,pptx") { return elem.__starts(h, "504B") }
+		return @true
+	}
+
+	elem.__att_bytes::&a, fn
+	{
+		do elem.__att_init()
+		if field.exist(a, "path") { ref b = elem.__fbytes(@@(a, "$path")) }
+		else { ref b = elem.__b64bytes(@@(a, "$content")) }
+		return b
+		exception
+		{
+			do pop_exception()
+			do elem.__err(222, "El archivo de '" + fn + "' no se pudo leer (content va en base64)")
+			return @null
+		}
+	}
+
+	elem.__att_validate::&env, &E
+	{
+		if not(field.exist(env, "att")) { return 0 }
+		ref atts = @@(env, "&att")
+		ref ak = list.create_from_fields(atts)
+		for i = 0; i < list.count(ak)
+		{
+			fn = list.str(ak, i)
+			ref a = @@(atts, "&" + fn)
+			if not(field.exist(a, "del"))
+			{
+				ref at = @@(E, "&attachments/" + fn)
+				if @@(env, "$attachment") == "" && @@(env, "$attachment_dir") == "" { do elem.__err(221, "El elemento guarda archivos ('" + fn + "') y la configuración no dice dónde (cfg.attachment o cfg.attachment_dir)") }
+				nm = @@(a, "$name")
+				e = elem.__ext_of(nm)
+				if nm == "" || e == "" { do elem.__err(222, "El archivo de '" + fn + "' necesita nombre con extensión") }
+				mt = elem.__mime_of(e)
+				if mt == "" { mt = @@(a, "$type") }
+				ref ac = @@(at, "&accept")
+				ok = list.count(ac) == 0
+				for j = 0; j < list.count(ac)
+				{
+					w = list.str(ac, j)
+					if w == "." + e || w == mt || w == "*/*" { ok = @true }
+					if length(w) > 2
+					{
+						if substring(w, length(w) - 2, 2) == "/*" && elem.__starts(mt, substring(w, 0, length(w) - 1)) { ok = @true }
+					}
+				}
+				if not(ok) { do elem.__err(222, "El archivo '" + nm + "' no es de un tipo admitido en '" + fn + "' (" + replace(replace(replace(to.json(ac), "\"", ""), "[", ""), "]", "") + ")") }
+				ref b = elem.__att_bytes(a, fn)
+				n = _get(b, "#Length")
+				mx = @@(at, "#max")
+				if mx == 0 { mx = 10 }
+				if n == 0 { do elem.__err(222, "El archivo '" + nm + "' está vacío") }
+				if n > mx * 1048576 { do elem.__err(222, "El archivo '" + nm + "' pasa del máximo de " + str(mx) + " MB") }
+				h = elem.__hex(b, 0, if(n < 16, n, 16))
+				if not(elem.__magic_ok(e, h)) { do elem.__err(222, "El contenido de '" + nm + "' no corresponde a su extensión") }
+				a<"ext">: e
+				a<"mime">: mt
+				a<"size">: n
+				a<"bytes*">: b
+			}
+		}
+		return 1
+	}
+
+	elem.__att_ctx::&env, phase, fn, value
+	{
+		ref ctx = elem.__cfgctx(env, phase)
+		ctx<"field">: fn
+		ctx<"value">: value
+		return ctx
+	}
+
+	// Guarda lo que llegó; lo anterior queda pendiente de borrar hasta confirmar
+	elem.__att_store::&env, &E, &doc, &prev
+	{
+		if not(field.exist(env, "att")) { return 0 }
+		if not(field.exist(env, "att_new")) { env<"att_new*">: list.create() }
+		if not(field.exist(env, "att_old")) { env<"att_old*">: list.create() }
+		ref atts = @@(env, "&att")
+		ref ak = list.create_from_fields(atts)
+		for i = 0; i < list.count(ak)
+		{
+			fn = list.str(ak, i)
+			ref a = @@(atts, "&" + fn)
+			if elem.__has(prev, fn)
+			{
+				if trim(@@(prev, "$" + fn)) != "" { do elem.__att_note(@@(env, "&att_old"), fn, @@(prev, "$" + fn)) }
+			}
+			if not(field.exist(a, "del"))
+			{
+				vref = ""
+				if @@(env, "$attachment") != ""
+				{
+					ref ctx = elem.__att_ctx(env, "save", fn, "")
+					new fi {}
+					fi<"name">: @@(a, "$name")
+					fi<"ext">: @@(a, "$ext")
+					fi<"type">: @@(a, "$mime")
+					fi<"size">: @@(a, "#size")
+					fi<"bytes*">: @@(a, "&bytes")
+					ctx<"file*">: fi
+					ctx<"doc*">: doc
+					r = elem.__cfgcall(ctx, @@(env, "$attachment"))
+					vref = @@(ctx, "$value")
+					if r == 0 || vref == "" { do elem.__err(221, "No se pudo guardar el archivo de '" + fn + "'") }
+				}
+				else
+				{
+					vref = tolower(@@(E, "$name")) + "/" + tolower(fn)
+					do dir.ensure(@@(env, "$attachment_dir") + "/" + vref)
+					vref = vref + "/" + dbr.str(@@(env, "&db"), elem.q.new_guid(@@(env, "$eng")), @null) + "." + @@(a, "$ext")
+					do elem.__wbytes(@@(env, "$attachment_dir") + "/" + vref, @@(a, "&bytes"))
+				}
+				do elem.__att_note(@@(env, "&att_new"), fn, vref)
+				sz = @@(E, "#attachments/" + fn + "/size")
+				if sz > 0 && length(vref) > sz { do elem.__err(221, "La referencia del archivo no cabe en '" + fn + "' (" + str(sz) + " caracteres)") }
+				doc<fn>: vref
+			}
+		}
+		return 1
+	}
+
+	elem.__att_note::&l, fn, v
+	{
+		new n {}
+		n<"field">: fn
+		n<"value">: v
+		do list.add(l, n)
+		return 1
+	}
+
+	// Un borrado físico se lleva sus archivos
+	elem.__att_ofdoc::&env, &E, &prev
+	{
+		if not(field.exist(E, "attachments")) { return 0 }
+		if @@(env, "$attachment") == "" && @@(env, "$attachment_dir") == "" { return 0 }
+		env<"att_old*">: list.create()
+		ref ak = list.create_from_fields(@@(E, "&attachments"))
+		for i = 0; i < list.count(ak)
+		{
+			if elem.__has(prev, list.str(ak, i))
+			{
+				if trim(@@(prev, "$" + list.str(ak, i))) != "" { do elem.__att_note(@@(env, "&att_old"), list.str(ak, i), @@(prev, "$" + list.str(ak, i))) }
+			}
+		}
+		return 1
+	}
+
+	// Después de confirmar: borra lo reemplazado. Una falla deja el archivo y una advertencia
+	elem.__att_clean::&env, &E
+	{
+		if field.exist(env, "att_new") { env<"att_new*">: list.create() }
+		if not(field.exist(env, "att_old")) { return 0 }
+		ref l = @@(env, "&att_old")
+		for i = 0; i < list.count(l)
+		{
+			do elem.__att_del(env, @@(list.obj(l, i), "$field"), @@(list.obj(l, i), "$value"))
+		}
+		return 1
+	}
+
+	// La operación falló: lo que se alcanzó a guardar se borra
+	elem.__att_undo::&env
+	{
+		if not(field.exist(env, "att_new")) { return 0 }
+		ref l = @@(env, "&att_new")
+		for i = 0; i < list.count(l)
+		{
+			do elem.__att_del(env, @@(list.obj(l, i), "$field"), @@(list.obj(l, i), "$value"))
+		}
+		return 1
+	}
+
+	elem.__att_del::&env, fn, v
+	{
+		if @@(env, "$attachment") != ""
+		{
+			ref ctx = elem.__att_ctx(env, "delete", fn, v)
+			r = elem.__cfgcall(ctx, @@(env, "$attachment"))
+			if r == 0 { do elem.__warn(env, 403, "El archivo anterior de '" + fn + "' no se pudo borrar") }
+			return r
+		}
+		p = elem.__att_path(env, v)
+		if p != ""
+		{
+			if file.exists(p) { do file.delete(p) }
+		}
+		return 1
+		exception
+		{
+			do pop_exception()
+			do elem.__warn(env, 403, "El archivo anterior de '" + fn + "' no se pudo borrar")
+			return 0
+		}
+	}
+
+	// Ruta de una referencia dentro de la carpeta ("" si no es una de las que genera el motor)
+	elem.__att_path::&env, v
+	{
+		if v == "" || contains(v, "..") || contains(v, "\\") || elem.__starts(v, "/") { return "" }
+		if list.count(split(v, "/")) != 3 { return "" }
+		return @@(env, "$attachment_dir") + "/" + v
+	}
+
+	// Archivo de un documento: {name, ext, type, path} (carpeta) o lo que la función deje en ctx.file (phase = open).
+	// Pasa por la operación read: mismos privilegios y mismo alcance
+	elem.attachment::&cfg, ename, fname, &params
+	{
+		ref res = elem.run(cfg, ename, "read", params, @null)
+		if not(@@(res, "#ok")) { return res }
+		new res2 {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		env<"opname">: "read"
+		ref S = elem.model(cfg)
+		ref E = elem.element(S, ename)
+		env<"E*">: E
+		do elem.__user_init(env, cfg)
+		hay = @false
+		if field.exist(E, "attachments")
+		{
+			ref ak = list.create_from_fields(@@(E, "&attachments"))
+			for i = 0; i < list.count(ak)
+			{
+				if tolower(list.str(ak, i)) == tolower(fname)
+				{
+					fname = list.str(ak, i)
+					hay = @true
+				}
+			}
+		}
+		if not(hay) { do elem.__err(205, "'" + fname + "' no es un archivo de '" + ename + "'") }
+		v = @@(res, "$data/" + fname)
+		if v == "" { do elem.__err(205, "El documento no tiene archivo en '" + fname + "'") }
+		new f {}
+		if @@(env, "$attachment") != ""
+		{
+			ref ctx = elem.__att_ctx(env, "open", fname, v)
+			ctx<"file*">: f
+			ctx<"doc*">: @@(res, "&data")
+			r = elem.__cfgcall(ctx, @@(env, "$attachment"))
+			if r == 0 { do elem.__err(205, "El archivo de '" + fname + "' no está disponible") }
+			ref f = @@(ctx, "&file")
+		}
+		else
+		{
+			p = elem.__att_path(env, v)
+			hayf = @false
+			if p != "" { hayf = file.exists(p) }
+			if not(hayf) { do elem.__err(205, "El archivo de '" + fname + "' no está disponible") }
+			f<"path">: p
+			f<"ext">: elem.__ext_of(v)
+			f<"name">: fname + "-" + field.dstr(@@(res, "&data"), elem.__pkexposed(E), "0") + "." + @@(f, "$ext")
+			f<"type">: elem.__mime_of(@@(f, "$ext"))
+			if @@(f, "$type") == "" { f<"type">: "application/octet-stream" }
+		}
+		res2<"ok">: 1
+		res2<"data*">: f
+		res2<"warnings*">: warnings
+		return res2
+		exception
+		{
+			return elem.__envelope_err(res2, warnings, env)
+		}
 	}
 
 	// ================================================================ API pública
@@ -4108,6 +5487,13 @@ module "Motor de elementos:"
 		cfg<"engine">: elem.__engine_of(qname)
 		cfg<"authorize">: ""
 		cfg<"user">: ""
+		// punteros a función de la capa genérica (1.4, ESPEC §9); vacíos = no configurados
+		cfg<"var">: ""
+		cfg<"mask">: ""
+		cfg<"owners">: ""
+		cfg<"events">: ""
+		cfg<"attachment">: ""
+		cfg<"attachment_dir">: ""
 		cfg<"db*">: dbr.open(qname)
 		cfg<"own_db">: @true
 		return cfg
@@ -4131,25 +5517,19 @@ module "Motor de elementos:"
 	{
 		new res {}
 		ref warnings = list.create()
-		new env {}
-		env<"db*">: @@(cfg, "&db")
-		env<"eng">: ifstr(@@(cfg, "$engine") == "", "MY_SQL", @@(cfg, "$engine"))
-		env<"authorize">: @@(cfg, "$authorize")
-		env<"user">: @@(cfg, "$user")
-		env<"warnings*">: warnings
-		env<"pc">: 0
-		env<"now">: ""
-		env<"tx_own">: @false
-		env<"collections_loaded">: @true
+		ref env = elem.__env(cfg, warnings)
+		env<"opname">: opname
 		ref S = elem.model(cfg)
 		env<"entities*">: @@(S, "&entities")
 		do elem.q.tables(@@(S, "&entities"))
 		ref E = elem.element(S, ename)
 		if @@(E, "#abstract") { do elem.__err(201, "El elemento '" + ename + "' es abstracto") }
+		env<"E*">: E
 		if opname == "report" { do elem.__err(202, "Los informes ya no cuelgan del elemento (dkl-ddm 1.3, D107): usa elem.report(cfg, nombre, params)") }
 		if not(field.exist(@@(E, "&operations"), opname)) { do elem.__err(202, "La operación '" + opname + "' no existe en '" + ename + "'") }
 		// tabla externa de solo lectura (política, sin llave o llave aún no escribible): nada que escriba
 		if @@(E, "#readonly") && not(isanyword(opname, "read,list,blank")) { do elem.__err(215, "La tabla '" + @@(E, "$entity") + "' es de solo lectura" + ifstr(@@(E, "$readonly_reason") == "", "", " (" + @@(E, "$readonly_reason") + ")")) }
+		do elem.__user_init(env, cfg)
 		ref op = @@(E, "&operations/" + opname)
 		ref data = @null
 		if opname == "read" { ref data = elem.__op_read(env, E, op, params, input) }
@@ -4166,6 +5546,7 @@ module "Motor de elementos:"
 			msg = last_error()
 			do elem.__rollback(env)
 			do pop_exception()
+			do elem.__att_undo(env)
 			new er {}
 			er<"code">: elem.__errcode(msg)
 			er<"message">: elem.__errmsg(msg)
@@ -4194,6 +5575,7 @@ module "Motor de elementos:"
 		if isanyword(str(c), "203,206,212") { return 409 }
 		if c == 204 || c == 215 { return 403 }
 		if c == 213 { return 404 }
+		if c == 220 || c == 222 { return 422 }
 		if c == 216 { return 504 }
 		if c == 217 { return 422 }
 		if c == 218 { return 400 }

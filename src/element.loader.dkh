@@ -13,7 +13,8 @@ module "Cargador de elementos DDM:"
 {
 	@ELEM_STD_OPS = "create,read,update,delete,list,blank,save"
 	@ELEM_SYS_VISIBLE = "sys_pk,sys_guid,sys_recver"
-	@ELEM_FORMAT_VERSION = 3
+	@ELEM_FORMAT_VERSION = 4
+	@ELEM_SQL_FUNCS = "if,ifnull,isnull,round,abs,datediff,today,year,month,user,var,adddays,upper,lower,trim,concat"
 
 	elem.__err::code, msg
 	{
@@ -353,11 +354,19 @@ module "Cargador de elementos DDM:"
 		if field.exist(visiting, name) { do elem.__err(109, "Ciclo de herencia en el elemento '" + name + "'") }
 		visiting<name>: 1
 		ref node = @@(raws, "&" + name)
+		// readonly (1.4, ESPEC §3.18): el elemento y todos sus descendientes quedan sin operaciones que escriban
+		ro = @@(node, "$attributes/readonly") == "1"
 		ref ps = elem.__words(@@(node, "$attributes/parents"))
 		for i = 0; i < list.count(ps)
 		{
 			do elem.__flatten(raws, list.str(ps, i), visiting, decls, info)
 			do list.addstr(@@(info, "&ancestors"), list.str(ps, i))
+			if field.exist(@@(info, "&ro"), list.str(ps, i)) { ro = @true }
+		}
+		if ro
+		{
+			ref iro = @@(info, "&ro")
+			iro<name>: 1
 		}
 		if @@(node, "$attributes/entity") != "" { info<"entity">: @@(node, "$attributes/entity") }
 		if @@(node, "$attributes/entity") != "" { info<"entity_from">: name }
@@ -640,6 +649,7 @@ module "Cargador de elementos DDM:"
 		ref pdecls = list.create()
 		ref ddecls = list.create()
 		ref vdecls = list.create()
+		ref kdecls = list.create()
 
 		for i = 0; i < list.count(decls)
 		{
@@ -647,6 +657,14 @@ module "Cargador de elementos DDM:"
 			dn = @@(d, "$name")
 			if @@(d, "$__from") == "" { d<"__from">: from }
 			dfrom = @@(d, "$__from")
+			// @"columna" json: el patrón de campo de ddm.dkh lo entrega como field; aquí es un miembro (ESPEC §3.19)
+			if dn == "field" && tolower(@@(d, "$attributes/type")) == "json"
+			{
+				d<"name">: "member"
+				ref dja = @@(d, "&attributes")
+				dja<"json">: "1"
+				dn = "member"
+			}
 			if dn == "member" || dn == "part"
 			{
 				col = @@(d, "$attributes/name")
@@ -686,6 +704,10 @@ module "Cargador de elementos DDM:"
 			{
 				do list.add(ddecls, d)
 			}
+			if dn == "check"
+			{
+				do list.add(kdecls, d)
+			}
 			if dn == "expose" || dn == "hide"
 			{
 				do list.add(vdecls, d)
@@ -694,7 +716,7 @@ module "Cargador de elementos DDM:"
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida dentro de " + kind + " (solo miembros y key; en '" + dfrom + "')")
 			}
-			if kind != "elemento" && not(isanyword(dn, "member,part,collection,key,compute,virtual,protected,default,expose,hide"))
+			if kind != "elemento" && not(isanyword(dn, "member,part,collection,key,compute,virtual,protected,default,expose,hide,check"))
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida dentro de " + kind + " (en '" + dfrom + "')")
 			}
@@ -838,6 +860,15 @@ module "Cargador de elementos DDM:"
 								if @@(mdecl, "$" + col + "/attributes/fields") != "" && @@(c, "$reference") == "" { do elem.__err(105, "La columna '" + col + "' de '" + entity + "' no es una referencia y declara campos") }
 							}
 							fields<exposed + "*">: elem.__field(c, exposed, dfrom)
+							if field.exist(mdecl, col)
+							{
+								if @@(mdecl, "$" + col + "/attributes/json") == "1"
+								{
+									if not(isanyword(@@(c, "$type"), "string,memo,mmemo,lmemo,char")) { do elem.__err(105, "json en '" + col + "' de '" + entity + "': la columna debe ser de texto (es " + @@(c, "$type") + ")") }
+									ref jf = @@(fields, "&" + exposed)
+									jf<"type">: "json"
+								}
+							}
 						}
 					}
 				}
@@ -903,30 +934,12 @@ module "Cargador de elementos DDM:"
 		st<"refs*">: refs
 		st<"parts*">: parts
 		st<"collections*">: colls
-		do elem.__checkkeys(S, st, entity, from)
-		// protected dentro de un bloque (colección, parte): se aplica a sus campos y referencias
+		do elem.__checkkeys(S, st, entity, from, exclude)
+		// protected: se aplica a los campos, referencias, partes y colecciones de este nivel (ESPEC §3.20)
 		for i = 0; i < list.count(pdecls)
 		{
-			ref pl = elem.__words(@@(list.obj(pdecls, i), "$attributes/fields"))
-			for j = 0; j < list.count(pl)
-			{
-				pn = list.str(pl, j)
-				hay = @false
-				if field.exist(fields, pn)
-				{
-					hay = @true
-					ref pf = @@(fields, "&" + pn)
-					pf<"protected">: @true
-				}
-				if field.exist(refs, pn)
-				{
-					hay = @true
-					ref pr = @@(refs, "&" + pn)
-					pr<"protected">: @true
-				}
-				if field.exist(vhidden, pn) { hay = @true }
-				if not(hay) && kind != "elemento" { do elem.__err(104, "protected '" + pn + "' no es un campo de " + kind + " (en '" + from + "')") }
-			}
+			ref pd1 = list.obj(pdecls, i)
+			do elem.__protect(st, pd1, kind, ifstr(@@(pd1, "$__from") == "", from, @@(pd1, "$__from")))
 		}
 		// default "campo" = "referencia.campo": valor predeterminado tomado de una referencia (ESPEC §3.15)
 		ref defs = record.create()
@@ -959,7 +972,7 @@ module "Cargador de elementos DDM:"
 			else
 			{
 				// default "campo" = "expresión" (p. ej. today()): se evalúa si el campo llega vacío y en blank
-				if list.count(sp) == 2 && not(contains(src, "(")) && not(field.exist(fields, list.str(sp, 0))) { do elem.__err(123, "default '" + dn2 + "': '" + list.str(sp, 0) + "' no es una referencia de " + kind + " (en '" + dfrom2 + "')") }
+				if list.count(sp) == 2 && not(containschar(src, "( +-*/")) && not(elem.__starts(src, "input.")) && not(field.exist(fields, list.str(sp, 0))) { do elem.__err(123, "default '" + dn2 + "': '" + list.str(sp, 0) + "' no es una referencia de " + kind + " (en '" + dfrom2 + "')") }
 				df<"kind">: "expr"
 				df<"code*">: elem.x.compile(src, st)
 				if @@(df, "#code/uses_db") { do elem.__err(120, "default '" + dn2 + "' no puede usar next() (use folio o set)") }
@@ -992,6 +1005,7 @@ module "Cargador de elementos DDM:"
 			ref vf = @@(virt, "&" + list.str(vk, i))
 			vf<"code*">: elem.x.compile(@@(vf, "$expr"), st)
 			if @@(vf, "#code/uses_db") { do elem.__err(120, "virtual '" + @@(vf, "$name") + "' no puede usar next(): se calcula al leer") }
+			if @@(vf, "#code/uses_input") || @@(vf, "#code/uses_prev") { do elem.__err(120, "virtual '" + @@(vf, "$name") + "' no puede usar input. ni previous.: se calcula al leer") }
 		}
 		for i = 0; i < list.count(xdecl)
 		{
@@ -1014,7 +1028,97 @@ module "Cargador de elementos DDM:"
 				ff<"computed">: @true
 			}
 		}
+		// check de una parte o de los renglones de una colección (1.4, ESPEC §7.2)
+		if list.count(kdecls) > 0
+		{
+			ref rck = list.create()
+			for i = 0; i < list.count(kdecls)
+			{
+				ref d = list.obj(kdecls, i)
+				new cv {}
+				cv<"expr">: @@(d, "$attributes/expr")
+				cv<"message">: @@(d, "$attributes/message")
+				cv<"from">: @@(d, "$__from")
+				cv<"code*">: elem.x.compile(@@(d, "$attributes/expr"), st)
+				if @@(cv, "#code/uses_db") { do elem.__err(120, "check no puede usar next() (en " + kind + ")") }
+				do list.add(rck, cv)
+			}
+			st<"checks*">: rck
+		}
 		return st
+	}
+
+	// protected "a, b" [on ops] [when "campo" in (…)] (ESPEC §3.20). Sin on ni when: el miembro nunca se toma de la
+	// entrada (protected); con on o when: guarda que evalúa elem.__guarded con la operación y lo guardado.
+	elem.__protect::&st, &d, kind, from
+	{
+		ref pl = elem.__words(@@(d, "$attributes/fields"))
+		ref ops = elem.__words(@@(d, "$attributes/ops"))
+		wf = @@(d, "$attributes/field")
+		ref g = @null
+		if list.count(ops) > 0 || wf != ""
+		{
+			ref g = record.create()
+			g<"ops*">: ops
+			g<"from">: from
+			if wf != "" { g<"when*">: elem.__whenof(st, wf, @@(d, "$attributes/states"), "protected … when de '" + from + "'") }
+		}
+		ref grupos = elem.__words("fields,refs,parts,collections")
+		for j = 0; j < list.count(pl)
+		{
+			pn = list.str(pl, j)
+			hay = @false
+			for i = 0; i < 4
+			{
+				ref gs = @@(st, "&" + list.str(grupos, i))
+				if field.exist(gs, pn)
+				{
+					hay = @true
+					ref pf = @@(gs, "&" + pn)
+					if isnull(g) { pf<"protected">: @true }
+					else
+					{
+						if not(field.exist(pf, "guards")) { pf<"guards*">: list.create() }
+						do list.add(@@(pf, "&guards"), g)
+					}
+				}
+			}
+			if field.exist(st, "hidden")
+			{
+				if field.exist(@@(st, "&hidden"), pn) { hay = @true }
+			}
+			if not(hay) { do elem.__err(104, "protected '" + pn + "' no es un campo, referencia, parte ni colección de " + kind + " (en '" + from + "')") }
+		}
+		return 1
+	}
+
+	// Compuerta «campo in (valores)»: {field, column, in, nullok}; null en la lista = el campo está vacío (nulo)
+	elem.__whenof::&st, wf, states, quien
+	{
+		new w {}
+		w<"field">: wf
+		if field.exist(@@(st, "&fields"), wf) { w<"column">: @@(st, "$fields/" + wf + "/column") }
+		else
+		{
+			hayr = @false
+			if field.exist(st, "refs") { hayr = field.exist(@@(st, "&refs"), wf) }
+			if not(hayr) { do elem.__err(104, quien + " usa '" + wf + "', que no es un campo") }
+			w<"column">: @@(st, "$refs/" + wf + "/column")
+			w<"ref">: 1
+		}
+		w<"in*">: elem.__states(states)
+		w<"nullok">: elem.__states_null(states)
+		return w
+	}
+
+	elem.__states_null::s
+	{
+		ref l = elem.__words(s)
+		for i = 0; i < list.count(l)
+		{
+			if tolower(list.str(l, i)) == "null" { return 1 }
+		}
+		return 0
 	}
 
 	// Columna de un nombre expuesto entre los campos (o "" si no existe)
@@ -1024,7 +1128,7 @@ module "Cargador de elementos DDM:"
 		return ""
 	}
 
-	elem.__checkkeys::&S, &st, entity, from
+	elem.__checkkeys::&S, &st, entity, from, link
 	{
 		ref keys = @@(st, "&keys")
 		ref t = @@(S, "&entities/" + entity)
@@ -1052,7 +1156,13 @@ module "Cargador de elementos DDM:"
 				if @@(ix, "#unique")
 				{
 					ref ixc = @@(ix, "&columns")
-					if list.count(ixc) == list.count(kc)
+					// en una colección el índice puede llevar además la columna de enlace (1.4): la clave vale dentro del documento
+					sobra = 0
+					if link != ""
+					{
+						if elem.__inlist(ixc, link) && not(elem.__inlist(kc, link)) { sobra = 1 }
+					}
+					if list.count(ixc) == list.count(kc) + sobra
 					{
 						todas = @true
 						for m = 0; m < list.count(kc)
@@ -1191,20 +1301,21 @@ module "Cargador de elementos DDM:"
 		for i = 0; i < list.count(l)
 		{
 			w = list.str(l, i)
-			if elem.__starts(w, "\"") || elem.__starts(w, "'")
+			if tolower(w) == "null" { w = "" }
+			if w != "" && (elem.__starts(w, "\"") || elem.__starts(w, "'"))
 			{
 				w = substring(w, 1, length(w) - 2)
 				do list.addstr(out, w)
 			}
 			else
 			{
-				do list.addnum(out, val(w))
+				if w != "" { do list.addnum(out, val(w)) }
 			}
 		}
 		return out
 	}
 
-	elem.__operations::&decls, &E, name
+	elem.__operations::&decls, &E, name, &ro
 	{
 		ref ops = record.create()
 		ref sl = elem.__words(@ELEM_STD_OPS)
@@ -1212,9 +1323,16 @@ module "Cargador de elementos DDM:"
 		{
 			ops<list.str(sl, i) + "*">: elem.__newop(list.str(sl, i), @true, "")
 		}
+		// input.x en las expresiones de las operaciones: también las entradas declaradas con input
+		ref @elem__xinputs = @@(E, "&inputs")
 		for i = 0; i < list.count(decls)
 		{
 			ref d = list.obj(decls, i)
+			if @@(d, "$name") == "operation" && field.exist(ro, @@(d, "$__from")) && tolower(@@(d, "$attributes/mode")) != "none"
+			{
+				ron = @@(d, "$attributes/name")
+				if isanyword(ron, "create,update,delete,save") || (not(isanyword(ron, @ELEM_STD_OPS)) && tolower(@@(d, "$attributes/mode")) != "nowrite") { do elem.__err(126, "El elemento '" + @@(d, "$__from") + "' es readonly y declara la operación '" + ron + "', que escribe (solo admite read, list, blank y operaciones nowrite)") }
+			}
 			if @@(d, "$name") == "operation"
 			{
 				on = @@(d, "$attributes/name")
@@ -1249,12 +1367,7 @@ module "Cargador de elementos DDM:"
 					if @@(d, "$attributes/field") != ""
 					{
 						wf = @@(d, "$attributes/field")
-						if not(field.exist(@@(E, "&fields"), wf)) { do elem.__err(104, "La compuerta when de '" + on + "' usa '" + wf + "', que no es un campo de '" + name + "'") }
-						new w {}
-						w<"field">: wf
-						w<"column">: @@(E, "$fields/" + wf + "/column")
-						w<"in*">: elem.__states(@@(d, "$attributes/states"))
-						op<"when*">: w
+						op<"when*">: elem.__whenof(E, wf, @@(d, "$attributes/states"), "La compuerta when de '" + on + "' de '" + name + "'")
 					}
 					ref hn = @@(d, "&nodes")
 					if not(isnull(hn))
@@ -1263,11 +1376,29 @@ module "Cargador de elementos DDM:"
 						{
 							ref h1 = list.obj(hn, j)
 							hname = @@(h1, "$name")
-							if isanyword(on, "read,list,blank,delete") && isanyword(hname, "set,require,check") { do elem.__err(111, "'" + hname + "' no se admite en la operación '" + on + "' (" + dfrom + ")") }
+							if (isanyword(on, "read,list,blank") && isanyword(hname, "set,require,check,only")) || (on == "delete" && isanyword(hname, "set,only")) { do elem.__err(111, "'" + hname + "' no se admite en la operación '" + on + "' (" + dfrom + ")") }
 							if on != "save" && isanyword(hname, "scope,newer") { do elem.__err(111, "'" + hname + "' solo se admite en la operación save (está en '" + on + "', " + dfrom + ")") }
 							if hname == "newer"
 							{
 								if not(field.exist(@@(E, "&fields"), @@(h1, "$attributes/field"))) { do elem.__err(104, "newer '" + @@(h1, "$attributes/field") + "' no es un campo de '" + name + "'") }
+							}
+							if hname == "where"
+							{
+								if on != "list" { do elem.__err(111, "where solo se admite en el elemento o en la operación list (está en '" + on + "', " + dfrom + ")") }
+								if not(field.exist(op, "where")) { op<"where*">: list.create() }
+								do list.add(@@(op, "&where"), elem.__whereof(E, name, h1, dfrom))
+							}
+							if hname == "only"
+							{
+								ref ow = elem.__words(@@(h1, "$attributes/fields"))
+								for k = 0; k < list.count(ow)
+								{
+									own1 = list.str(ow, k)
+									ref om = elem.__memberof(E, own1)
+									if isnull(om) { do elem.__err(104, "only '" + own1 + "' no es un miembro de '" + name + "' (operación '" + on + "')") }
+									if @@(om, "#protected") && not(@@(om, "#ident")) { do elem.__err(122, "only '" + own1 + "': el campo está protegido en '" + name + "' (operación '" + on + "')") }
+								}
+								op<"only*">: ow
 							}
 							if hname == "hook"
 							{
@@ -1320,13 +1451,115 @@ module "Cargador de elementos DDM:"
 							if hname == "confirm" { op<"confirm">: @@(h1, "$attributes/message") }
 							if hname == "scope" { op<"scope">: tolower(@@(h1, "$attributes/value")) }
 							if hname == "newer" { op<"newer">: @@(h1, "$attributes/field") }
-							if not(isanyword(hname, "hook,scope,newer,set,require,check,confirm")) { do elem.__err(111, "Construcción '" + hname + "' no admitida dentro de la operación '" + on + "'") }
+							if not(isanyword(hname, "hook,scope,newer,set,require,check,confirm,only,where")) { do elem.__err(111, "Construcción '" + hname + "' no admitida dentro de la operación '" + on + "'") }
 						}
 					}
 				}
 			}
 		}
+		ref @elem__xinputs = record.create()
+		// readonly: quedan las operaciones que no escriben
+		if @@(E, "#view_only")
+		{
+			ref ok = list.create_from_fields(ops)
+			for i = 0; i < list.count(ok)
+			{
+				if @@(ops, "#" + list.str(ok, i) + "/write") || isanyword(list.str(ok, i), "create,update,delete,save") { do field.remove(ops, list.str(ok, i)) }
+			}
+		}
 		return ops
+	}
+
+	// Miembro de un nivel por su nombre expuesto (campo, referencia, parte o colección); nulo si no existe
+	elem.__memberof::&st, name
+	{
+		ref grupos = elem.__words("fields,refs,parts,collections")
+		for i = 0; i < 4
+		{
+			ref gs = @@(st, "&" + list.str(grupos, i))
+			if not(isnull(gs))
+			{
+				if field.exist(gs, name) { return @@(gs, "&" + name) }
+			}
+		}
+		return @null
+	}
+
+	// Filtro fijo del elemento o de su lista (1.4, ESPEC §3.23): where "campo" = v | in (…) | "expresión"
+	elem.__whereof::&E, name, &d, from
+	{
+		quien = "where de '" + from + "'"
+		new w {}
+		w<"from">: from
+		if field.exist(@@(d, "&attributes"), "expr")
+		{
+			w<"expr">: trim(@@(d, "$attributes/expr"))
+			if @@(w, "$expr") == "" { do elem.__err(124, quien + ": vacío") }
+			ref xp = list.create()
+			ref @elem__rparams = record.create()
+			do elem.__xcheck(E, name, quien, @@(w, "$expr"), xp)
+			w<"paths*">: xp
+			w<"deep">: 0
+			for i = 0; i < list.count(xp)
+			{
+				xt = elem.__pathtype(E, list.str(xp, i))
+				if xt == "" { do elem.__err(104, quien + ": '" + list.str(xp, i) + "' no es una ruta de '" + name + "'") }
+				if contains(list.str(xp, i), ".") { w<"deep">: 1 }
+			}
+			return w
+		}
+		wf = trim(@@(d, "$attributes/field"))
+		ref m = elem.__memberof(E, wf)
+		if isnull(m) { do elem.__err(104, quien + ": '" + wf + "' no es un campo de '" + name + "'") }
+		w<"field">: wf
+		w<"column">: @@(m, "$column")
+		if @@(w, "$column") == "" { do elem.__err(104, quien + ": '" + wf + "' es una colección") }
+		if field.exist(@@(d, "&attributes"), "states")
+		{
+			w<"in*">: elem.__states(@@(d, "$attributes/states"))
+			w<"nullok">: elem.__states_null(@@(d, "$attributes/states"))
+		}
+		else
+		{
+			ref lv = list.create()
+			fty = @@(m, "$type")
+			if fty == "" || elem.__isnumtype(fty) { do list.addnum(lv, val(@@(d, "$attributes/value"))) }
+			else { do list.addstr(lv, @@(d, "$attributes/value")) }
+			w<"in*">: lv
+			w<"nullok">: 0
+		}
+		return w
+	}
+
+	// Las guardas on nombran operaciones del elemento (se comprueba con la lista ya resuelta)
+	elem.__guardcheck::&st, &ops, name
+	{
+		ref grupos = elem.__words("fields,refs,parts,collections")
+		for i = 0; i < 4
+		{
+			ref gs = @@(st, "&" + list.str(grupos, i))
+			ref gk = list.create()
+			if not(isnull(gs)) { ref gk = list.create_from_fields(gs) }
+			for j = 0; j < list.count(gk)
+			{
+				ref m = @@(gs, "&" + list.str(gk, j))
+				if field.exist(m, "guards")
+				{
+					ref gl = @@(m, "&guards")
+					for k = 0; k < list.count(gl)
+					{
+						ref ol = @@(list.obj(gl, k), "&ops")
+						for q = 0; q < list.count(ol)
+						{
+							o1 = list.str(ol, q)
+							if not(isanyword(o1, "create,update,save")) && not(field.exist(ops, o1)) { do elem.__err(104, "protected '" + list.str(gk, j) + "' on '" + o1 + "': no es una operación de '" + name + "'") }
+						}
+					}
+				}
+				if i >= 2 { do elem.__guardcheck(m, ops, name) }
+			}
+		}
+		return 1
 	}
 
 	// ---------------------------------------------------------------- elemento completo
@@ -1334,6 +1567,7 @@ module "Cargador de elementos DDM:"
 	elem.__xcheck::&E, name, quien, expr, &paths
 	{
 		ref xt = elem.x.tokens(expr)
+		if list.count(xt) == 0 { do elem.__err(124, quien + ": expresión vacía") }
 		for k = 0; k < list.count(xt)
 		{
 			ref xk = list.obj(xt, k)
@@ -1351,9 +1585,15 @@ module "Cargador de elementos DDM:"
 				if k + 1 < list.count(xt) { xn = @@(list.obj(xt, k + 1), "$t") }
 				if xn == "(" && not(isanyword(xv, "and,or,not"))
 				{
-					if not(isanyword(xv, "if,ifnull,isnull,round,abs,datediff,today,year,month")) { do elem.__err(124, quien + ": función '" + @@(xk, "$v") + "' no admitida en '" + expr + "' (if, ifnull, isnull, round, abs, datediff, today, year, month)") }
+					if not(isanyword(xv, @ELEM_SQL_FUNCS)) { do elem.__err(124, quien + ": función '" + @@(xk, "$v") + "' no admitida en '" + expr + "' (" + @ELEM_SQL_FUNCS + ")") }
+					if xv == "var"
+					{
+						vok = 0
+						if k + 2 < list.count(xt) { vok = @@(list.obj(xt, k + 2), "$t") == "str" }
+						if not(vok) { do elem.__err(124, quien + ": var() espera el nombre entre comillas simples en '" + expr + "'") }
+					}
 				}
-				if xn != "(" && not(isanyword(xv, "and,or,not"))
+				if xn != "(" && not(isanyword(xv, "and,or,not,null"))
 				{
 					if not(contains(xv, ".")) && not(field.exist(@@(E, "&fields"), @@(xk, "$v"))) { do elem.__err(104, quien + ": '" + @@(xk, "$v") + "' no es un campo de '" + name + "'") }
 					do list.addstr(paths, @@(xk, "$v"))
@@ -2372,6 +2612,7 @@ module "Cargador de elementos DDM:"
 		info<"entity">: ""
 		info<"entity_from">: ""
 		info<"ancestors*">: list.create()
+		info<"ro*">: record.create()
 		do elem.__flatten(raws, name, visiting, decls, info)
 		ref node = @@(raws, "&" + name)
 		entity = @@(info, "$entity")
@@ -2385,10 +2626,13 @@ module "Cargador de elementos DDM:"
 		E<"ancestors*">: @@(info, "&ancestors")
 		E<"file">: @@(node, "$__file")
 		E<"deletion">: "physical"
+		E<"view_only">: field.exist(@@(info, "&ro"), name)
 		ref inputs = record.create()
 		ref fixed = record.create()
 		ref folios = record.create()
 		ref sums = record.create()
+		ref wheres = list.create()
+		ref attach = record.create()
 		for i = 0; i < list.count(decls)
 		{
 			ref d = list.obj(decls, i)
@@ -2402,29 +2646,6 @@ module "Cargador de elementos DDM:"
 				inp<"from">: dfrom
 				inputs<@@(d, "$attributes/name") + "*">: inp
 			}
-			if dn == "protected"
-			{
-				ref pl = elem.__words(@@(d, "$attributes/fields"))
-				for j = 0; j < list.count(pl)
-				{
-					pn = list.str(pl, j)
-					hay = @false
-					if field.exist(@@(E, "&fields"), pn)
-					{
-						hay = @true
-						ref pf = @@(E, "&fields/" + pn)
-						pf<"protected">: @true
-					}
-					if field.exist(@@(E, "&refs"), pn)
-					{
-						hay = @true
-						ref pr = @@(E, "&refs/" + pn)
-						pr<"protected">: @true
-					}
-					if field.exist(E, "hidden") { if field.exist(@@(E, "&hidden"), pn) { hay = @true } }
-					if not(hay) { do elem.__err(104, "protected '" + pn + "' no es un campo ni una referencia de '" + name + "' (declarado en '" + dfrom + "')") }
-				}
-			}
 			if dn == "fixed"
 			{
 				fn = @@(d, "$attributes/name")
@@ -2435,12 +2656,19 @@ module "Cargador de elementos DDM:"
 				fx<"column">: @@(E, "$fields/" + fn + "/column")
 				ftype = @@(E, "$fields/" + fn + "/type")
 				fx<"type">: ftype
-				if elem.__isnumtype(ftype) { fx<"value">: val(@@(d, "$attributes/value")) }
-				else { fx<"value">: @@(d, "$attributes/value") }
+				fxin = field.exist(@@(d, "&attributes"), "states")
+				if fxin
+				{
+					// fixed "campo" in (…) (1.4): el valor lo captura el usuario; el elemento solo alcanza esos valores
+					fx<"in*">: elem.__states(@@(d, "$attributes/states"))
+					fx<"nullok">: elem.__states_null(@@(d, "$attributes/states"))
+				}
+				if not(fxin) && elem.__isnumtype(ftype) { fx<"value">: val(@@(d, "$attributes/value")) }
+				if not(fxin) && not(elem.__isnumtype(ftype)) { fx<"value">: @@(d, "$attributes/value") }
 				fx<"from">: dfrom
 				fixed<fn + "*">: fx
 				ref ff = @@(E, "&fields/" + fn)
-				ff<"protected">: @true
+				if not(fxin) { ff<"protected">: @true }
 			}
 			if dn == "folio"
 			{
@@ -2463,10 +2691,13 @@ module "Cargador de elementos DDM:"
 					fo<"groupcolumn">: @@(E, "$fields/" + fg + "/column")
 				}
 				if elem.__isnumtype(@@(E, "$fields/" + fon + "/type")) && @@(d, "$attributes/prefix") != "" { do elem.__err(122, "folio '" + fon + "' es numérico y no admite prefix") }
+				fo<"mask">: @@(d, "$attributes/mask")
+				fo<"optional">: @@(d, "$attributes/optional") == "1"
 				fo<"from">: dfrom
 				folios<fon + "*">: fo
 				ref ffo = @@(E, "&fields/" + fon)
-				ffo<"protected">: @true
+				// optional (1.4): se captura; solo se asigna si llega vacío
+				if not(@@(fo, "#optional")) { ffo<"protected">: @true }
 			}
 			if dn == "deletion"
 			{
@@ -2488,13 +2719,45 @@ module "Cargador de elementos DDM:"
 				// D107 (dkl-ddm 1.3): informes y tableros son modelos de vista al nivel del modelo, fuera de element
 				do elem.__err(111, dn + " '" + @@(d, "$attributes/name") + "' dentro del elemento '" + name + "' (" + dfrom + "): desde dkl-ddm 1.3 va fuera de element, al nivel del modelo (" + ifstr(dn == "report", "report \"nombre\" of element \"" + name + "\"", "dashboard \"nombre\" con period default") + ")")
 			}
+			if dn == "where" { do list.add(wheres, elem.__whereof(E, name, d, dfrom)) }
+			if dn == "own"
+			{
+				// own "campo" (1.4, ESPEC §3.21): quién es el dueño lo resuelve cfg.owners
+				owf = trim(@@(d, "$attributes/field"))
+				ref owm = elem.__memberof(E, owf)
+				if isnull(owm) { do elem.__err(104, "own '" + owf + "' no es un campo ni una referencia de '" + name + "' (en '" + dfrom + "')") }
+				if @@(owm, "$column") == "" { do elem.__err(104, "own '" + owf + "' es una colección (en '" + dfrom + "')") }
+				new ow {}
+				ow<"field">: owf
+				ow<"column">: @@(owm, "$column")
+				ow<"ref">: field.exist(@@(E, "&refs"), owf) || field.exist(@@(E, "&parts"), owf)
+				ow<"type">: ifstr(@@(ow, "#ref"), "int", @@(owm, "$type"))
+				ow<"from">: dfrom
+				E<"own*">: ow
+			}
+			if dn == "attachment"
+			{
+				atn = trim(@@(d, "$attributes/name"))
+				if not(field.exist(@@(E, "&fields"), atn)) { do elem.__err(104, "attachment '" + atn + "' no es un campo de '" + name + "' (en '" + dfrom + "')") }
+				ref atf = @@(E, "&fields/" + atn)
+				if not(isanyword(@@(atf, "$type"), "string,memo,mmemo,lmemo")) { do elem.__err(105, "attachment '" + atn + "': el campo debe ser de texto (guarda la referencia del archivo; es " + @@(atf, "$type") + ")") }
+				new at {}
+				at<"name">: atn
+				at<"column">: @@(atf, "$column")
+				at<"size">: @@(atf, "#size")
+				at<"accept*">: elem.__accept(@@(d, "$attributes/accept"), "attachment '" + atn + "' (" + dfrom + ")")
+				at<"max">: @@(d, "#attributes/max")
+				at<"from">: dfrom
+				atf<"attachment">: @true
+				attach<atn + "*">: at
+			}
 			if dn == "order"
 			{
 				// order "-campo, otro": orden por omisión de list cuando la petición no trae order (ESPEC §11.4)
 				E<"order">: trim(@@(d, "$attributes/fields"))
 				if @@(E, "$order") == "" { do elem.__err(124, "order vacío en '" + dfrom + "'") }
 			}
-			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard,expose,hide"))
+			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard,expose,hide,where,own,attachment"))
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida en el elemento '" + name + "' (declarada en '" + dfrom + "')")
 			}
@@ -2503,8 +2766,23 @@ module "Cargador de elementos DDM:"
 		E<"fixed*">: fixed
 		E<"folios*">: folios
 		E<"summaries*">: sums
-		E<"operations*">: elem.__operations(decls, E, name)
+		if list.count(wheres) > 0 { E<"where*">: wheres }
+		if list.count(list.create_from_fields(attach)) > 0 { E<"attachments*">: attach }
+		E<"operations*">: elem.__operations(decls, E, name, @@(info, "&ro"))
+		do elem.__guardcheck(E, @@(E, "&operations"), name)
 		return E
+	}
+
+	// accept de un attachment: extensiones (.pdf) y tipos MIME (image/png, image/*) separados por comas, en minúsculas
+	elem.__accept::s, quien
+	{
+		ref l = elem.__words(tolower(s))
+		for i = 0; i < list.count(l)
+		{
+			w = list.str(l, i)
+			if not(elem.__starts(w, ".")) && not(contains(w, "/")) { do elem.__err(124, quien + ": '" + w + "' no es una extensión (.pdf) ni un tipo MIME (image/png)") }
+		}
+		return l
 	}
 
 	// Carga y resuelve: files = rutas separadas por coma. Devuelve la forma canónica (sin caché)

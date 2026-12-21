@@ -213,6 +213,30 @@ module "Capa de consultas:"
 		if n > 0 { a0 = list.str(args, 0) }
 		if n > 1 { a1 = list.str(args, 1) }
 		if n > 2 { a2 = list.str(args, 2) }
+		// 1.4: texto y fechas en where de un elemento, de un informe y en medidas
+		if isanyword(lv, "upper,lower") { return toupper(lv) + "(" + a0 + ")" }
+		if lv == "trim" { return ifstr(eng == "SQL_SERVER", "LTRIM(RTRIM(" + a0 + "))", "TRIM(" + a0 + ")") }
+		if lv == "adddays"
+		{
+			if eng == "MY_SQL" { return "DATE_ADD(" + a0 + ", INTERVAL " + a1 + " DAY)" }
+			if eng == "POSTGRE_SQL" { return "(" + a0 + " + (" + a1 + ") * INTERVAL '1 day')" }
+			return "DATEADD(DAY, " + a1 + ", " + a0 + ")"
+		}
+		if lv == "concat"
+		{
+			// un nulo cuenta como texto vacío en los cuatro motores
+			s = ""
+			for i = 0; i < n
+			{
+				ai = list.str(args, i)
+				if eng == "MY_SQL" { s = s + ifstr(i == 0, "", ",") + "IFNULL(" + ai + ",'')" }
+				if eng == "SQL_SERVER" || eng == "POSTGRE_SQL" { s = s + ifstr(i == 0, "", ",") + ai }
+				if eng == "FB_SQL" { s = s + ifstr(i == 0, "", " || ") + "COALESCE(CAST(" + ai + " AS VARCHAR(1000)),'')" }
+			}
+			if eng == "FB_SQL" { return "(" + s + ")" }
+			if eng == "SQL_SERVER" && n < 2 { s = s + ",''" }
+			return "CONCAT(" + s + ")"
+		}
 		if eng == "MY_SQL"
 		{
 			s = ""

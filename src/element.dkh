@@ -25,11 +25,35 @@
 #pattern abstractElement "abstract document '@name' : '@parents'"
 #pattern abstractElement "abstract document '@name' of '@entity' : '@parents'"
 
+// readonly (1.4, ESPEC §3.18): solo read, list y blank (y operaciones nowrite); lo hereda todo descendiente
+#def elementRO(name) "element" (readonly="1")
+#pattern elementRO "element '@name' readonly"
+#pattern elementRO "element '@name' of '@entity' readonly"
+#pattern elementRO "element '@name' : '@parents' readonly"
+#pattern elementRO "element '@name' of '@entity' : '@parents' readonly"
+#pattern elementRO "document '@name' readonly"
+#pattern elementRO "document '@name' of '@entity' readonly"
+#pattern elementRO "document '@name' : '@parents' readonly"
+#pattern elementRO "document '@name' of '@entity' : '@parents' readonly"
+#def abstractElementRO(name) "element" (abstract="1" readonly="1")
+#pattern abstractElementRO "abstract element '@name' readonly"
+#pattern abstractElementRO "abstract element '@name' of '@entity' readonly"
+#pattern abstractElementRO "abstract element '@name' : '@parents' readonly"
+#pattern abstractElementRO "abstract element '@name' of '@entity' : '@parents' readonly"
+#pattern abstractElementRO "abstract document '@name' readonly"
+#pattern abstractElementRO "abstract document '@name' of '@entity' readonly"
+#pattern abstractElementRO "abstract document '@name' : '@parents' readonly"
+#pattern abstractElementRO "abstract document '@name' of '@entity' : '@parents' readonly"
+
 // --- Miembros: alias y referencias como objetos ---
 #def member(name) "member"
 #pattern member "@'@name' as '@alias'"
 #pattern member "@'@name' as '@alias' : '@fields'"
 #pattern member "@'@name' : '@fields'"
+// json (1.4, ESPEC §3.19): la columna guarda texto JSON; se lee deserializada y se serializa al escribir
+#def memberJson(name) "member" (json="1")
+// (@"columna" json, sin alias, lo reconoce el patrón de campo de ddm.dkh; el cargador lo convierte en miembro)
+#pattern memberJson "@'@name' as '@alias' json"
 
 // --- Clave declarada (en el elemento, en una colección o en el bloque de una referencia) ---
 #def key(fields) "key"
@@ -51,6 +75,12 @@
 
 #def protected(fields) "protected"
 #pattern protected "protected '@fields'"
+// 1.4 (ESPEC §3.20): solo en ciertas operaciones (on) o mientras el valor guardado de un campo esté en la lista (when)
+#pattern protected "protected '@fields' on '$ops'"
+#pattern protected "protected '@fields' on '@ops'"
+#pattern protected "protected '@fields' when '@field' in ('&states')"
+#pattern protected "protected '@fields' on '$ops' when '@field' in ('&states')"
+#pattern protected "protected '@fields' on '@ops' when '@field' in ('&states')"
 
 // Perspectiva (1.2): expose = solo esos campos; hide = todos menos esos (ESPEC §3.17)
 #def expose(fields) "expose"
@@ -62,6 +92,19 @@
 #def fixed(name) "fixed"
 #pattern fixed "fixed '@name' = '#value'"
 #pattern fixed "fixed '@name' = '@value'"
+#pattern fixed "fixed '@name' in ('&states')"
+
+// Registros propios (1.4, ESPEC §3.21): el campo que identifica al dueño; quién ve qué lo resuelve cfg.owners
+#def own(field) "own"
+#pattern own "own '@field'"
+
+// Archivo adjunto (1.4, ESPEC §3.22): el campo guarda la referencia del archivo; dónde se guarda, cfg.attachment o
+// cfg.attachment_dir. accept: extensiones y tipos MIME separados por comas; max: tamaño máximo en MB
+#def attachment(name) "attachment"
+#pattern attachment "attachment '@name'"
+#pattern attachment "attachment '@name' accept '@accept'"
+#pattern attachment "attachment '@name' accept '@accept' max '#max'"
+#pattern attachment "attachment '@name' max '#max'"
 
 #def deletion(mode) "deletion"
 #pattern deletion "delete '$mode'"
@@ -82,6 +125,10 @@
 
 #def newer(field) "newer"
 #pattern newer "newer '@field'"
+
+// Miembros que la operación acepta de la entrada; los demás se ignoran (1.4, ESPEC §3.20)
+#def only(fields) "only"
+#pattern only "only '@fields'"
 
 // --- Ganchos ---
 #def hookPre (function) "hook" (phase="pre")
@@ -114,6 +161,17 @@
 #pattern folio "folio '@name' by '@group'"
 #pattern folio "folio '@name' prefix '@prefix' digits '#digits'"
 #pattern folio "folio '@name' prefix '@prefix' digits '#digits' by '@group'"
+// Máscara (1.4): texto opaco para el motor; la interpreta la función cfg.mask
+#pattern folio "folio '@name' mask '@mask'"
+#pattern folio "folio '@name' mask '@mask' by '@group'"
+// optional (1.4): se asigna solo si el campo llega vacío
+#def folioOpt(name) "folio" (optional="1")
+#pattern folioOpt "folio '@name' optional"
+#pattern folioOpt "folio '@name' by '@group' optional"
+#pattern folioOpt "folio '@name' prefix '@prefix' digits '#digits' optional"
+#pattern folioOpt "folio '@name' prefix '@prefix' digits '#digits' by '@group' optional"
+#pattern folioOpt "folio '@name' mask '@mask' optional"
+#pattern folioOpt "folio '@name' mask '@mask' by '@group' optional"
 
 // --- Validaciones declaradas dentro de una operación ---
 #def require(fields) "require"
@@ -156,6 +214,19 @@
 #pattern reportOfEntity "report '@name' of entity '@of' title '@title'"
 #pattern reportOfEntity "report '@name' of entity '@of' action '@action'"
 #pattern reportOfEntity "report '@name' of entity '@of' title '@title' action '@action'"
+// from sql (1.4, D113): los renglones salen de una consulta de solo lectura (SELECT o WITH) escrita a mano
+#def reportOfSql(name) "report" (source="sql")
+#pattern reportOfSql "report '@name' from sql '@sql'"
+#pattern reportOfSql "report '@name' from sql '@sql' action '@action'"
+#pattern reportOfSql "report '@name' from sql '@sql' title '@title'"
+#pattern reportOfSql "report '@name' from sql '@sql' title '@title' action '@action'"
+#pattern reportOfSql "report '@name' from sql"
+#pattern reportOfSql "report '@name' from sql action '@action'"
+#pattern reportOfSql "report '@name' from sql title '@title'"
+#pattern reportOfSql "report '@name' from sql title '@title' action '@action'"
+// Variante de la consulta para un motor: mysql, mssql, postgresql o firebird
+#def sqlVariant(engine) "sql"
+#pattern sqlVariant "sql '$engine' '@text'"
 // Sintaxis vieja (dentro de element, sin «of»): se reconoce para dar un error claro al cargar
 #def report(name) "report"
 #pattern report "report '@name'"
@@ -175,6 +246,24 @@
 #def paramEq(name) "param" (kind="eq")
 #pattern paramEq "param '@name' on '@on'"
 #pattern paramEq "param '@name' on '@on' title '@title'"
+
+// Parámetros de un informe from sql (1.4): sin ruta; llegan a la consulta como @nombre (range: @nombre_desde y @nombre_hasta)
+#pattern paramRange "param '@name' range"
+#pattern paramRange "param '@name' range default '@default'"
+#pattern paramRange "param '@name' range title '@title'"
+#pattern paramRange "param '@name' range default '@default' title '@title'"
+#pattern paramDate "param '@name' date"
+#pattern paramDate "param '@name' date default '@default'"
+#pattern paramDate "param '@name' date title '@title'"
+#pattern paramDate "param '@name' date default '@default' title '@title'"
+#pattern paramEq "param '@name'"
+#pattern paramEq "param '@name' title '@title'"
+#def paramStr(name) "param" (kind="eq" type="string")
+#pattern paramStr "param '@name' string"
+#pattern paramStr "param '@name' string title '@title'"
+#def paramNum(name) "param" (kind="eq" type="decimal")
+#pattern paramNum "param '@name' number"
+#pattern paramNum "param '@name' number title '@title'"
 
 #def reportGroup(by) "group"
 #pattern reportGroup "group '@by'"
