@@ -201,7 +201,7 @@ module "Expresiones de elementos:"
 	}
 
 	// Traduce la expresión. Devuelve {kind: "num"|"str"|"strfield", dkl, value, uses_db, aggregates} (forma de 1.3) o
-	// {kind: "ast", ast, type, uses_db, aggregates, uses_input, uses_prev, paths} si usa algo de 1.4 (ESPEC §4.5)
+	// {kind: "ast", ast, type, uses_db, aggregates, uses_input, uses_prev, paths} si usa algo de 1.4 (ESPEC §4.4.1)
 	elem.x.compile::expr, &st
 	{
 		ref tk = elem.x.tokens(expr)
@@ -369,7 +369,7 @@ module "Expresiones de elementos:"
 		return r
 	}
 
-	// ================================================================ 1.4: árbol con tipos (ESPEC §4.5)
+	// ================================================================ 1.4: árbol con tipos (ESPEC §4.4.1)
 	// Una expresión que solo usa lo de 1.3 se sigue traduciendo a DKL (arriba) y da exactamente lo mismo. En cuanto usa
 	// algo nuevo (texto, nulos, fechas como valor, rutas por referencia, input., previous., user(), var(), agregados de
 	// una expresión, división) se compila a un árbol que elem.x.ev evalúa: con tipos, sin evaluar la rama que no toca.
@@ -1248,7 +1248,7 @@ module "Expresiones de elementos:"
 			if op == "*" { v = va * vb }
 			if op == "/"
 			{
-				// entre cero da cero, como en el navegador (ESPEC §4.5)
+				// entre cero da cero, como en el navegador (ESPEC §4.4.1)
 				if vb != 0 { v = va / vb }
 			}
 			ref r = elem.x.__nv(v)

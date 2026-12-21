@@ -1,7 +1,7 @@
 #!
 /*
 	element.v12.dkh — adaptador V12 del motor element. Aquí va todo lo de V12: el motor es genérico y lo llama por los
-	punteros a función de la configuración (ESPEC §9).
+	punteros a función de la configuración (ESPEC §8.6).
 	Requiere además: dbr.apps.dkl, dbr.security.dkl, dbr.events.dkl, dbr.vars.dkl y dbr.folios.dkl de la raíz V12
 	(element.v12.entry.dkh ya los incluye). Si la comprobación misma falla (función no registrada), responde 500 con la
 	causa en lugar de 204.

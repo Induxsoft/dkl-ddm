@@ -1,6 +1,6 @@
 # `report` y `dashboard` fuera de `element`: especificación
 
-Decisiones D107 y D108 (Emmanuel, 2026-12-20). Implementada en dkl-ddm 1.3 (detalles de la implementación en §9). Reemplaza §11.5–§11.7 de `ESPEC.md`.
+Decisiones D107 y D108 (Emmanuel, 2026-12-20). Implementada en dkl-ddm 1.3 (detalles de la implementación en §9). `report … from sql` (D113) es de 1.4 (§3.7). Reemplaza §11.5–§11.7 de `ESPEC.md`.
 
 ## 1. Principio
 
@@ -74,6 +74,31 @@ Igual que hoy (`ESPEC.md` §11.5–§11.6): `sum`, `count`, `min`, `max`, `avg` 
 ### 3.6 Forma JSON
 
 Un informe puede llegar también como JSON en tiempo de ejecución (asistente de consultas, informes guardados como dato), con exactamente la misma estructura que la forma `.ddm`. Se valida contra el elemento o la entidad igual que al cargar. Límites configurables de renglones y tiempo.
+
+### 3.7 `report … from sql`: informe sobre una consulta escrita a mano (1.4, D113)
+
+Para lo que `measure` y `group` no expresan (saldos a una fecha, movimientos de varias tablas unidas, funciones de ventana). Es la salida declarada: el informe conserva parámetros, privilegio, límites, caché, tablero, XML y CSV.
+
+```dkl
+report "saldo_al_dia" from sql title "Saldo por cuenta" action "VT09"
+{
+	param "corte" date title "Al día"
+	param "cuenta" string title "Cuenta"
+	sql mysql "WITH m AS (SELECT icuenta, importe FROM movimiento WHERE fecha < DATE_ADD(@corte, INTERVAL 1 DAY)) SELECT c.codigo AS cuenta, SUM(m.importe) AS saldo FROM m INNER JOIN cuenta c ON c.sys_pk = m.icuenta WHERE (@cuenta IS NULL OR c.codigo = @cuenta) GROUP BY c.codigo ORDER BY c.codigo"
+	sql mssql "WITH m AS (SELECT icuenta, importe FROM movimiento WHERE fecha < DATEADD(DAY, 1, @corte)) SELECT c.codigo AS cuenta, SUM(m.importe) AS saldo FROM m INNER JOIN cuenta c ON c.sys_pk = m.icuenta WHERE (@cuenta IS NULL OR c.codigo = @cuenta) GROUP BY c.codigo ORDER BY c.codigo"
+	note "Suma de movimientos hasta la fecha de corte"
+}
+```
+
+- **Consulta:** en la declaración (`from sql "SELECT …"`, para todos los motores) y/o por motor con `sql mysql|mssql|postgresql|firebird "…"`; gana la del motor de la conexión. Sin ninguna que sirva: **223** al ejecutar; sin ninguna declarada: **127** al cargar.
+- **Solo lectura.** Una sola sentencia que empiece con `SELECT` o `WITH`. Se rechazan al cargar (**127**): otra sentencia después de `;`, palabras que escriben o administran (`INSERT`, `UPDATE`, `DELETE`, `INTO`, `FOR UPDATE`, `CALL`, `EXEC`, `SET`…), funciones de espera o de archivos, variables del servidor (`@@x`), asignaciones (`:=`) y comentarios ejecutables. Además se ejecuta en una transacción de solo lectura donde el motor lo admite. Lo escrito dentro de una cadena no cuenta.
+- **Parámetros:** siempre enlazados, nunca texto. Van sin `on`: `param "p" string|number|date|range`. En la consulta, `@p`; un `range` da `@p_desde` (inicio del día) y `@p_hasta` (23:59:59 del último). Un parámetro sin valor llega nulo (`@p IS NULL OR …`); un `range` sin periodo abarca todas las fechas. `default` como en §3.2. Un `@nombre` no declarado: **127**.
+- **Sin `measure`** (lo normal): los renglones salen como los da la consulta. Las columnas numéricas son medidas y se **suman** en `totals`; las demás son las etiquetas del renglón. Una consulta que da **un solo renglón de números** (un saldo) llena solo `totals`. Así `total(saldo_al_dia.saldo)` funciona en un `kpi`.
+- **Con `measure`:** la consulta es la fuente; `group` (también por periodo), `measure`, `where` y `order` usan sus columnas por nombre. `group`, `where` u `order` por una medida sin `measure`: **124**.
+- **Respuesta:** la del §3.5 con `source: "sql"` y `columns` (`name`, `type`).
+- **Lo que no hace:** no aplica alcance, `own`, `fixed` ni borrado lógico (no sabe qué tablas son de qué elemento): la consulta los escribe, y el privilegio es `action`. **Pida siempre `action`** si los datos no son públicos dentro del sistema.
+- Un informe recibido como JSON (`elem.report_json`, `POST /_report`) **no** puede ser `from sql`: el SQL solo sale del modelo.
+- En CRUD-L aparece en el índice de la entidad de análisis (`elem.crudl.bind_analisis`), porque no tiene elemento.
 
 ## 4. `dashboard`
 
@@ -245,9 +270,14 @@ XPath: `collection[@name='partidas']/row`, `object[@name='cliente']/field[@name=
 ```ebnf
 informe        = "report" cadena "of" ( "element" | "entity" ) cadena [ "title" cadena ] [ "action" cadena ] NL
                  "{" NL { informe_miembro } "}" NL ;
+informe_sql    = "report" cadena "from" "sql" [ cadena ] [ "title" cadena ] [ "action" cadena ] NL
+                 "{" NL { informe_miembro | variante } "}" NL ;                    (* 1.4, §3.7 *)
+variante       = "sql" ( "mysql" | "mssql" | "postgresql" | "firebird" ) cadena NL ;
 informe_miembro = "param" cadena "range" "on" cadena [ "default" cadena ] [ "title" cadena ] NL
                | "param" cadena "date" "on" cadena [ "default" cadena ] [ "title" cadena ] NL
                | "param" cadena "on" cadena [ "title" cadena ] NL
+               | "param" cadena [ "string" | "number" ] [ "title" cadena ] NL                        (* sin on: solo from sql *)
+               | "param" cadena ( "date" | "range" ) [ "default" cadena ] [ "title" cadena ] NL       (* sin on: solo from sql *)
                | "group" cadena [ "by" ( "day" | "week" | "month" | "year" ) ] [ "title" cadena ] NL
                | "measure" cadena "=" cadena [ "title" cadena ] NL
                | "where" cadena NL | "where" cadena "=" ( cadena | numero ) NL | "where" cadena "in" "(" lista ")" NL
@@ -294,6 +324,8 @@ Configuración (`cfg`): `report_max_rows` (10000), `report_timeout` en segundos 
 | 216 | La ejecución tardó demasiado | 504 |
 | 217 | Demasiados renglones | 422 |
 | 218 | Parámetro o periodo inválido | 400 |
+| 127 | Consulta de `from sql` ausente o que no es de solo lectura (1.4) | — (carga) |
+| 223 | `from sql` sin consulta para el motor de la conexión (1.4) | 500 |
 | 202 | `elem.run(…, "report", …)`: los informes ya no cuelgan del elemento | 404 |
 
 ### 9.5 HTTP (`element.api.dkh`)
@@ -309,4 +341,4 @@ GET  /<prefijo>/_dashboard/<tablero>/<kpi>[?period=…]    valor de un indicador
 
 ### 9.6 Pantallas de CRUD-L
 
-`elem.crudl.bind_analisis` sigue: el índice lista los informes `of element` del elemento y los tableros que los usan; `?_view=informe-<nombre>` y `?_view=tablero-<nombre>` funcionan sobre `elem.report`, el plan y `elem.kpi`, con lo mínimo (sin prioridad de diseño).
+`elem.crudl.bind_analisis` sigue: el índice lista los informes `of element` del elemento, los `from sql` del modelo (1.4) y los tableros que los usan; `?_view=informe-<nombre>` y `?_view=tablero-<nombre>` funcionan sobre `elem.report`, el plan y `elem.kpi`, con lo mínimo (sin prioridad de diseño).

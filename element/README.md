@@ -18,7 +18,7 @@ El motor deja la plomería declarada en el `.ddm`: forma del documento JSON, ref
 | `../src/element.api.dkh` | Endpoint REST automático (CRUD-L) para cualquier elemento. |
 | `../src/element.sample.dkh` | `viewmodel` de ejemplo para Websencia 2 (modo diseño). |
 | `../src/element.js.dkh` | Clase JS por elemento (forma, protegidos, `canDo`, `recalc`). |
-| `../src/element.v12.dkh` | Adaptador V12: conexión de la sesión y privilegios por `action`. |
+| `../src/element.v12.dkh` | Adaptador V12: conexión de la sesión, privilegios por `action`, usuario, variables, autocódigo, dueños (`@elem_owners`) y eventos `pre_/pos_/ext_` de la acción (ESPEC §12.6). |
 | `../src/element.crudl.dkh` | Enlace CRUD-L de V12: rutas `/!/<paquete>/<entidad>/`, formularios planos, `f.<campo>__op`, `buscar-<elemento>`, `client.js`, códigos → HTTP (ESPEC §12.5). |
 | `../src/element.v12.entry.dkh` | Punto de entrada CRUD-L de V12 completo: el paquete solo fija `@base_path` y `@elem_models`. |
 | `../src/element.client.dkh` | Descripción del elemento para el cliente (`elem.client_meta`). |
@@ -27,12 +27,33 @@ El motor deja la plomería declarada en el `.ddm`: forma del documento JSON, ref
 | `../src/element.validar.dkl` | Validador determinista (archivo, línea, código), también de informes y tableros. |
 | `herramientas/migrar-vistas.py` | Migra `report`/`dashboard` de dentro de `element` (hasta 1.2) a la sintaxis de 1.3. |
 | `ejemplo-app/` | App DKL independiente que expone elementos por REST (probada bajo FastCGI). |
+| `pruebas/v12/` | Prueba del adaptador dentro de una raíz V12 (`correr-v12.sh`), con un oyente real. |
 | `pruebas/` | Modelo de prueba, pruebas contra MySQL, endpoint, validador y generadores (`correr.sh`). |
 | `notas/contrato.md` | Contrato interno del primer día (lo vigente está en `ESPEC.md`). |
 
 ## Informes y tableros (desde 1.3.0)
 
 `report` y `dashboard` son modelos de vista al nivel de `model`, fuera de `element` (D107, D108): un informe se declara `of element` o `of entity`, con parámetros (`param` de rango, de fecha o de igualdad), y un tablero compone informes con un periodo común e indicadores por expresión (`kpi "Cobrado vs. mes anterior" = "total(cobros.cobrado) / total(cobros.cobrado[prev(periodo)]) - 1"`). `elem.dashboard` responde el plan sin ejecutar nada; cada ejecución se pide aparte (`elem.report`) y cada indicador con `elem.kpi`. Especificación e implementación: [`ESPEC-report-dashboard.md`](ESPEC-report-dashboard.md). Para migrar un `.ddm` de 1.2: `python3 herramientas/migrar-vistas.py archivo.ddm [--prefijo P] [--escribir]` y revisar el resultado con el validador.
+
+Cuando `measure` y `group` no alcanzan (un saldo a una fecha, una unión de movimientos), `report "x" from sql "SELECT …"` (1.4, D113): consulta de solo lectura con parámetros enlazados y variantes por motor ([ESPEC-report-dashboard §3.7](ESPEC-report-dashboard.md)).
+
+## Reglas sin ganchos (desde 1.4.0)
+
+| Se quiere | Se declara | ESPEC |
+|---|---|---|
+| No borrar si … | `operation "delete" { check "activo = 0" message "…" }` | §3.14 |
+| Validar cada renglón | `check` dentro de `collection` | §3.14.1 |
+| Fijar un campo después del alta o en ciertos estados | `protected "x" on update`, `protected "x" when "estado" in (2, 3)` | §3.20 |
+| Que una operación solo acepte unos campos | `only "notas"` | §3.20 |
+| Folio que se puede dictar, o con máscara | `folio "f" optional`, `folio "f" mask "PED-\|0000"` | §3.13 |
+| Solo consulta | `element "x" of "t" readonly` | §3.18 |
+| Ver solo una parte de la tabla | `where "…"`, `fixed "tipo" in (1, 2)` | §3.23 |
+| Cada quien lo suyo | `own "ivendedor"` + `cfg.owners` | §3.21 |
+| Archivos | `attachment "foto" accept ".png" max 2` + `cfg.attachment_dir` | §3.22 |
+| Texto JSON | `@"opciones" json` | §3.19 |
+| Sellos y textos | `set "autorizo" = "user()"`, `concat(…)`, `previous.total`, `input.motivo` | §4.4.1 |
+
+El motor no sabe de V12 ni de ningún sistema: usuario, variables, máscaras, dueños, eventos y almacén de archivos son funciones de la configuración (`cfg`, ESPEC §8.6). Las de V12 vienen en `element.v12.dkh` (ESPEC §12.6).
 
 ## Bases ajenas (desde 1.1.0)
 
@@ -91,7 +112,7 @@ _protected/routes.map     /api/{element} > /api.dkl
 
 y la conexión en el `connections.xml` de la raíz de Devkron (el ejemplo usa `lab@ddmelem`). Las tablas se crean con `install-model` de una raíz V12 en Devkron 2 (`dkl install-model.dkl db=<qn> model=<entidades>.ddm`); el `.ddm` puede contener también los elementos: `install-model` los ignora.
 
-Rutas: `GET /api/E` (list: `?f.campo=valor&sort=-campo&page=&size=&fields=a,b.c` o `?filter=<json>&order=<json>`), `GET /api/E/blank`, `GET /api/E/sample` (viewmodel), `GET /api/E/key?campo=valor`, `GET /api/E/{id}`, `POST /api/E` (create), `PUT /api/E` (save por clave), `PUT /api/E/{id}` (update; exige `sys_recver`), `DELETE /api/E/{id}`, `POST /api/E/{id}/{op}` (operación propia; `-` como id para un borrador `nowrite`). Códigos HTTP: 404 (201, 202, 205), 409 (203, 206, 212), 403 (204), 422 (207, 208, 210, 211), 400 (209, 302, 303).
+Rutas: `GET /api/E` (list: `?f.campo=valor&sort=-campo&page=&size=&fields=a,b.c` o `?filter=<json>&order=<json>`), `GET /api/E/blank`, `GET /api/E/sample` (viewmodel), `GET /api/E/key?campo=valor`, `GET /api/E/{id}`, `POST /api/E` (create), `PUT /api/E` (save por clave), `PUT /api/E/{id}` (update; exige `sys_recver`), `DELETE /api/E/{id}`, `POST /api/E/{id}/{op}` (operación propia; `-` como id para un borrador `nowrite`). Códigos HTTP: 404 (201, 202, 205), 409 (203, 206, 212), 403 (204), 422 (207, 208, 210, 211, 217, 220, 222), 400 (209, 302, 303).
 
 Cuidado bajo FastCGI: el servicio guarda en caché los `.dkh` incluidos; tras cambiar el motor, reiniciar el proceso de Devkron.
 
@@ -109,4 +130,4 @@ Requisitos: Devkron 2 en `/opt/devkron2`, una raíz V12 en Devkron 2 con `instal
 pruebas/correr.sh <carpeta-lab>
 ```
 
-Borra y crea la base `ddmelem` (solo acepta bases `ddmelem*`), instala el modelo y corre: validador (modelo correcto y modelo con 10 errores), motor contra MySQL (`pruebas.dkl`, 150 casos), endpoint simulado (`api.dkl`, 14 casos), generadores (`generadores.dkl`, 42 casos) y en node la clase JS y el cliente declarativo (`js.test.mjs`, `client.test.mjs`: 9 casos).
+Borra y crea la base `ddmelem` (solo acepta bases `ddmelem*`), instala el modelo y corre: validador (modelo correcto y modelo con 10 errores), motor contra MySQL (`pruebas.dkl`, 250 casos; `pruebas14.dkl`, 279 casos de lo nuevo de 1.4), endpoint simulado (`api.dkl`, 29 casos), generadores (`generadores.dkl`, 42 casos) y en node la clase JS y el cliente declarativo (`js.test.mjs`, `js14.test.mjs`, `client.test.mjs`: 15 casos).

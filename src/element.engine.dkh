@@ -409,7 +409,7 @@ module "Motor de elementos:"
 		return dbr.num(dbx, elem.q.count(@@(env, "$eng"), q), params) > 0
 	}
 
-	// ================================================================ punteros a función de la configuración (ESPEC §9)
+	// ================================================================ punteros a función de la configuración (ESPEC §8.6)
 	// Todas reciben un contexto (f::&ctx) y devuelven 1 o 0; lo que calculan lo dejan en ctx. El motor no sabe de qué
 	// sistema salen: lo decide el adaptador que llena cfg.
 	elem.__cfgctx::&env, phase
@@ -1170,7 +1170,7 @@ module "Motor de elementos:"
 				do elem.__cp(row, ras, d, fn)
 				if isnull(@@(row, "&" + ras))
 				{
-					// un renglón que otro sistema dejó sin versión se lee con versión 0 (ESPEC §7.4)
+					// un renglón que otro sistema dejó sin versión se lee con versión 0 (ESPEC §6.4)
 					if @@(fs, "$" + fn + "/column") == @@(st, "$recver") && elem.__isnumtype(@@(fs, "$" + fn + "/type")) && prefix == "" { d<fn>: 0 }
 				}
 				else
@@ -1873,7 +1873,7 @@ module "Motor de elementos:"
 		return 1
 	}
 
-	// check de las partes y de los renglones de las colecciones que llegaron en la entrada (ESPEC §7.2)
+	// check de las partes y de los renglones de las colecciones que llegaron en la entrada (ESPEC §3.14.1)
 	elem.__rowchecks::&env, &st, &doc, &in, todo
 	{
 		ref ps = @@(st, "&parts")
@@ -2503,7 +2503,7 @@ module "Motor de elementos:"
 
 	// Eventos del controlador (cfg.events): before = antes de la transacción; within = después de pos, dentro de ella;
 	// after = al final, fuera de ella. Solo en operaciones que escriben. El motor pasa la acción y el contexto; qué se
-	// dispara con ellos lo decide quien configura. 0 en before y within rechaza; en after es una advertencia (ESPEC §8.5)
+	// dispara con ellos lo decide quien configura. 0 en before y within rechaza; en after es una advertencia (ESPEC §7.1)
 	elem.__event::&env, &ctx, &op, phase
 	{
 		fn = @@(env, "$events")
@@ -2615,7 +2615,7 @@ module "Motor de elementos:"
 		if @@(E, "#external") { return elem.__ext_check_recver(env, E, id, input, required) }
 		if not(elem.__has(input, "sys_recver"))
 		{
-			// nulo explícito = versión 0: un renglón que otro sistema escribió sin versión (ESPEC §7.4)
+			// nulo explícito = versión 0: un renglón que otro sistema escribió sin versión (ESPEC §6.4)
 			nulo = @false
 			if not(isnull(input)) { nulo = field.exist(input, "sys_recver") }
 			if not(nulo)
@@ -6072,7 +6072,7 @@ module "Motor de elementos:"
 		cfg<"engine">: elem.__engine_of(qname)
 		cfg<"authorize">: ""
 		cfg<"user">: ""
-		// punteros a función de la capa genérica (1.4, ESPEC §9); vacíos = no configurados
+		// punteros a función de la capa genérica (1.4, ESPEC §8.6); vacíos = no configurados
 		cfg<"var">: ""
 		cfg<"mask">: ""
 		cfg<"owners">: ""

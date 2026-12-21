@@ -1,6 +1,6 @@
 # DDM extendido: dialecto `element` (sinónimo `document`). Especificación
 
-**Fuente de verdad del dialecto.** Vive en `Induxsoft/dkl-ddm` (D80); la versión del motor está en `src/dkl-ddm.version` (1.2.0: `expose` y `hide`, §3.17). Nació como la versión 0.2, prototipo del 2026-12-17 (motor implementado y probado con `pruebas/pruebas.dkl`). Desde la 1.0.1 se distribuye con el núcleo de V12 (D96).
+**Fuente de verdad del dialecto.** Vive en `Induxsoft/dkl-ddm` (D80); la versión del motor está en `src/dkl-ddm.version` (1.4.0: §3.18 a §3.23, §4.4.1, §7.1 y §8.6; 1.3: informes y tableros fuera de `element`; 1.2: `expose` y `hide`, §3.17). Nació como la versión 0.2, prototipo del 2026-12-17 (motor implementado y probado con `pruebas/pruebas.dkl`). Desde la 1.0.1 se distribuye con el núcleo de V12 (D96).
 
 - Parte de `../docs/diseno-motor-v2.md` (diseño v2) y de `../docs/resumen.md` §6.
 - Coincide con el contrato interno del motor (`notas/contrato.md`). Si el código cambia, se corrigen los dos.
@@ -15,6 +15,7 @@ El objetivo del dialecto es que **la plomería quede descrita de forma declarati
 - **Se declaran**: folios y consecutivos (`folio`, `next()`), validaciones de una operación (`require`, `check`), importes de renglón, totales y contadores (`compute`, `virtual`), valores iniciales y cambios de estado (`set` con `when`), discriminadores (`fixed`), protección, claves, referencias y colecciones.
 - **Los ganchos DKL (`pre`, `init`, `pos`, `ext`) son solo para lógica de negocio real**: reglas que no caben en una expresión, afectar otros documentos o tablas, avisar a otros paquetes, llamar servicios. Un elemento de catálogo o un documento sencillo no debe necesitar ninguno.
 - El validador recuerda con la advertencia **131** cada elemento que usa ganchos.
+- **El motor es una capa genérica (1.4).** Lo que depende del sistema (quién es el usuario, qué vale una variable, cómo se forma un folio con máscara, quién ve qué registros, dónde se guardan los archivos, qué eventos se avisan) no está en el núcleo: son **funciones de la configuración** (`cfg`, §8.6) que escribe el sistema. El adaptador `element.v12.dkh` trae las de V12 (§12.6).
 
 ## Índice
 
@@ -108,8 +109,9 @@ do elem.close(cfg)
 
 | Función | Qué hace |
 |---|---|
-| `elem.config(qname, modelos, carpeta_cache)` | Configuración: abre la conexión `qname` (la cierra `elem.close`); `modelos` = rutas separadas por comas; `carpeta_cache` = `""` sin caché en archivo. Campos que se pueden ajustar después: `engine` (`MY_SQL`), `authorize` (nombre de la función de autorización), `user`, `elements` (lista de elementos expuestos por el endpoint; `""` = todos) |
+| `elem.config(qname, modelos, carpeta_cache)` | Configuración: abre la conexión `qname` (la cierra `elem.close`); `modelos` = rutas separadas por comas; `carpeta_cache` = `""` sin caché en archivo. Campos que se pueden ajustar después: `engine` (`MY_SQL`), `authorize` (nombre de la función de autorización), `user`, `elements` (lista de elementos expuestos por el endpoint; `""` = todos) y los punteros de 1.4 (`var`, `mask`, `owners`, `events`, `attachment`, `attachment_dir`, §8.6) |
 | `elem.run(cfg, elemento, operacion, params, input)` | Ejecuta una operación; devuelve el sobre `{ok, data, warnings}` o `{ok: 0, error: {code, message}, warnings}` |
+| `elem.attachment(cfg, elemento, campo, params)` | Archivo de un `attachment` (1.4, §3.22): `data` = `{name, type, size, path}` o `{…, bytes}` |
 | `elem.close(cfg)` | Cierra la conexión si la abrió `elem.config` |
 | `elem.model(cfg)` | Forma canónica de la configuración (con caché) |
 | `elem.compile(modelos)` | Carga y resuelve sin caché |
@@ -144,15 +146,17 @@ Terminales: `cadena` = literal entre comillas dobles; `numero` = literal numéri
 ```ebnf
 (* Dentro de model "…" { … }, junto a las entidades *)
 declaracion      = [ "abstract" ] ( "element" | "document" ) cadena
-                   [ "of" cadena ] [ ":" cadena ] NL [ bloque_elemento ] ;
+                   [ "of" cadena ] [ ":" cadena ] [ "readonly" ] NL [ bloque_elemento ] ;   (* readonly: 1.4, §3.18 *)
 
 bloque_elemento  = "{" NL { ( miembro | clave | parte | coleccion | entrada
                             | protegidos | perspectiva | fijo | borrado | calculo | virtual
-                            | folio | operacion | total | orden ) } "}" NL ;
+                            | folio | operacion | total | orden
+                            | filtro | propio | adjunto | predeterminado ) } "}" NL ;   (* filtro, propio y adjunto: 1.4 *)
 
 (* Miembro: alias de columna y, si es referencia, objeto con campos *)
 miembro          = "@" cadena ( "as" cadena [ ":" cadena ] | ":" cadena ) NL
-                   [ bloque_ref ] ;
+                   [ bloque_ref ]
+                 | "@" cadena [ "as" cadena ] "json" NL ;               (* 1.4, §3.19 *)
 bloque_ref       = "{" NL { ( miembro | clave | protegidos ) } "}" NL ;
 
 clave            = "key" cadena NL ;
@@ -163,10 +167,12 @@ bloque_parte     = "{" NL { ( miembro | clave | parte | coleccion | calculo | vi
 
 coleccion        = "collection" cadena ":" cadena [ "by" "@" cadena ] NL [ bloque_col ] ;
 bloque_col       = "{" NL { ( miembro | clave | parte | coleccion | calculo | virtual
-                            | protegidos | perspectiva ) } "}" NL ;
+                            | protegidos | perspectiva | predeterminado
+                            | verificacion ) } "}" NL ;               (* check de renglón: 1.4, §3.14.1 *)
 
 (* Folio declarado, solo a nivel de elemento *)
-folio            = "folio" cadena [ "prefix" cadena "digits" numero ] [ "by" cadena ] NL ;
+folio            = "folio" cadena [ "prefix" cadena "digits" numero | "mask" cadena ]
+                   [ "by" cadena ] [ "optional" ] NL ;                 (* mask y optional: 1.4, §3.13 *)
 
 (* Totales y orden de list, solo a nivel de elemento (§11.3, §11.4) *)
 total            = "summary" cadena "=" cadena [ "by" cadena ] NL ;   (* fn(campo), count(), count(campo = valor) *)
@@ -182,18 +188,25 @@ asignacion       = "set" cadena "=" ( expr | numero ) NL ;
 expr             = cadena ;
 
 entrada          = "input" cadena palabra NL ;              (* palabra = tipo *)
-protegidos       = "protected" cadena NL ;
+protegidos       = "protected" cadena [ "on" ( palabra | cadena ) ]
+                   [ "when" cadena "in" "(" estados ")" ] NL ;         (* on y when: 1.4, §3.20 *)
+predeterminado   = "default" cadena "=" cadena NL ;                    (* §3.15 *)
+filtro           = "where" ( cadena [ "=" valor | "in" "(" estados ")" ] ) NL ;   (* §3.23 *)
+propio           = "own" cadena NL ;                                   (* §3.21 *)
+adjunto          = "attachment" cadena [ "accept" cadena ] [ "max" numero ] NL ;  (* §3.22 *)
+solo             = "only" cadena NL ;                                  (* §3.20 *)
 perspectiva      = ( "expose" | "hide" ) cadena NL ;          (* uno de los dos por bloque, §3.17 *)
-fijo             = "fixed" cadena "=" ( numero | cadena ) NL ;
+fijo             = "fixed" cadena ( "=" ( numero | cadena ) | "in" "(" estados ")" ) NL ;   (* in: 1.4, §3.9 *)
 borrado          = "delete" ( "logical" | "physical" ) NL ;
 
 operacion        = "operation" cadena [ "action" cadena ]
                    [ "when" cadena "in" "(" estados ")" ] [ modo ] NL [ bloque_op ] ;
 estados          = valor { "," valor } ;                     (* llega como texto *)
-valor            = numero | cadena ;
+valor            = numero | cadena | "null" ;                          (* null: 1.4 *)
 modo             = "nowrite" | "none" | "replace" ;
 bloque_op        = "{" NL { ( asignacion | requerido | verificacion | gancho
-                            | alcance | mas_reciente ) } "}" NL ;
+                            | alcance | mas_reciente | solo
+                            | filtro ) } "}" NL ;                     (* filtro: solo en list *)
 
 requerido        = "require" cadena [ "message" cadena ] NL ;   (* cadena = lista de nombres *)
 verificacion     = "check" expr "message" cadena NL ;
@@ -230,6 +243,12 @@ gancho           = ( "pre" | "init" | "pos" | "ext" ) "do" palabra NL ;  (* pala
 | `orden` | `orderDefault(fields)` → `<order fields>` | `order '@fields'` |
 | `requerido` | `require(fields)` → `<require fields message>` | `require '@fields'`, `require '@fields' message '@message'` |
 | `verificacion` | `check(expr)` → `<check expr message>` | `check '@expr' message '@message'` |
+| `declaracion` con `readonly` | `elementRO`, `abstractElementRO` → `<element … readonly="1">` | 8 + 8 |
+| `miembro` con `json` | `memberJson(name)` → `<member … json="1">` | `@'@name' as '@alias' json` (sin alias lo reconoce el patrón de campo de `ddm.dkh`) |
+| `filtro` | `reportWhere(field)`, `reportWhereExpr(expr)` → `<where …>` (los mismos de `report`) | `where '@field' = …`, `where '@field' in (…)`, `where '@expr'` |
+| `propio` | `own(field)` → `<own field>` | `own '@field'` |
+| `adjunto` | `attachment(name)` → `<attachment name accept max>` | `attachment '@name'`, `… accept '@accept'`, `… max '#max'` |
+| `solo` | `only(fields)` → `<only fields>` | `only '@fields'` |
 
 ### 2.4 Dónde puede aparecer cada construcción
 
@@ -245,11 +264,17 @@ gancho           = ( "pre" | "init" | "pos" | "ext" ) "do" palabra NL ;  (* pala
 | `operation` | sí | — | — | — | — | sí |
 | `compute`, `virtual` | sí | — | sí | sí | — | no |
 | `set` | — | — | — | — | sí (operaciones que escriben) | no |
-| `require`, `check` | — | — | — | — | sí (operaciones que escriben o `nowrite`) | no |
+| `require`, `check` | — | — | — | — | sí (operaciones que escriben, `nowrite` y, desde 1.4, `delete`) | no |
 | `scope`, `newer` | — | — | — | — | solo en `save` | no |
 | `pre`, `init`, `pos`, `ext` | — | — | — | — | sí | no |
+| `@"col" json` (1.4) | sí | sí | sí | sí | — | no |
+| `default` | sí | — | sí | sí | — | no |
+| `check` de renglón (1.4) | — | — | sí | sí | — | no |
+| `where` (1.4) | sí | — | — | — | solo en `list` | no |
+| `own`, `attachment` (1.4) | sí | — | — | — | — | no |
+| `only` (1.4) | — | — | — | — | sí (operaciones que escriben) | no |
 
-Cualquier construcción no admitida en un bloque (elemento, colección, parte, referencia u operación) es error de carga **111**, nunca silencio. Limitaciones del prototipo: el cargador todavía no da 111 para `set`, `require` o `check` en `read`/`list`/`blank`/`delete` (se ignoran), para `scope`/`newer` fuera de `save` (se ignoran) ni para `part`/`collection`/`compute`/`virtual` dentro de un bloque de referencia (§2.2).
+Cualquier construcción no admitida en un bloque (elemento, colección, parte, referencia u operación) es error de carga **111**, nunca silencio. Desde 1.4 también lo son `set`, `require`, `check` y `only` en `read`, `list` y `blank`, y `set` y `only` en `delete` (antes se aceptaban sin efecto). Limitaciones que siguen: `scope`/`newer` fuera de `save` se ignoran, y `part`/`collection`/`compute`/`virtual` dentro de un bloque de referencia no dan 111 (§2.2).
 
 ---
 
@@ -356,6 +381,13 @@ El valor de una referencia en la entrada es un objeto (o `null`):
 
 La resolución ocurre **dentro de la transacción** (paso 9 del flujo, §6.3).
 
+#### 3.4.4 Clave por la columna de enlace y tablas sin `sys_pk` (1.4)
+
+- En una **colección**, el índice único que respalda la clave puede incluir la **columna de enlace** con el padre: `key "almacen, producto"` vale con un índice único `(idoc, almacen, producto)`, porque dentro de un documento el enlace es siempre el mismo. No hace falta nombrarla.
+- Un renglón que llega sin `sys_pk` ni `sys_guid` y con la clave completa **es** el renglón guardado con esa clave: se completa con lo guardado antes de calcular, así que un `compute` ve los campos que no se enviaron. (Hasta 1.3 solo se completaba por `sys_pk`.)
+- `key "id"` se admite en una tabla cuya **llave primaria** es otra columna (sin `sys_pk`): la llave primaria cuenta como índice único. Una columna autonumérica nunca se pide como obligatoria ni se escribe.
+- La comparación de claves numéricas es por valor (`5` y `"5"` son la misma).
+
 ### 3.5 Partes
 
 ```dkl
@@ -416,7 +448,8 @@ protected "folio, total"
 - `set`, `compute`, `folio` y los ganchos sí pueden asignarlos.
 - Quedan protegidos sin declararlo: un campo con `compute`, un campo con `folio` y un campo con `fixed`.
 - Las columnas `sys_*` están protegidas siempre (P14), salvo `sys_pk`, `sys_guid` y `sys_recver`, que se leen de la entrada como identidad o versión; `sys_guid` solo se escribe al crear (también `save` que crea: importación) y `sys_recver` nunca se escribe desde la entrada.
-- Nombre que no es campo ni referencia: **104** (en el elemento y en los bloques).
+- Nombre que no es campo ni referencia: **104** (en el elemento y en los bloques). Desde 1.4 también se puede proteger una **colección** o una **parte** entera.
+- Protección condicionada a la operación o al estado (`on`, `when`): §3.20.
 
 ### 3.9 `fixed`
 
@@ -428,6 +461,7 @@ fixed "tipo" = "A"
 - Discriminador. Al **crear**, se asigna ese valor; al **leer, listar, actualizar y borrar**, se agrega `campo = valor` a toda consulta (un documento que no cumple es **205**); la entrada no puede cambiarlo (se trata como protegido).
 - Es lo que permite varios elementos sobre una misma tabla (`Factura` y `NotaCredito` sobre `venta`).
 - Campo inexistente: **104**. Valor de tipo distinto al de la columna: **210** al cargar (provisional; prototipo: puede no validarse).
+- **`fixed "tipo" in (1, 2)` (1.4):** el elemento abarca varios valores. Filtra lectura y escritura igual, pero **no** protege el campo ni lo asigna: al crear, el cliente (o un `default`/`set`) da uno de la lista; si queda fuera, **220** (§3.23).
 
 ### 3.10 `delete`
 
@@ -452,7 +486,7 @@ operation "create" replace
 |---|---|
 | nombre | Estándar (`create`, `read`, `update`, `delete`, `list`, `blank`, `save`) o propia |
 | `action "ID"` | Identificador de autorización. El núcleo no lo interpreta; lo pasa al adaptador (§12.4) |
-| `when "campo" in (…)` | Compuerta: la operación procede solo si el valor **guardado** (`previous`) está en la lista (P17). En `create` no aplica. No se cumple: **203**. Campo inexistente: **104** |
+| `when "campo" in (…)` | Compuerta: la operación procede solo si el valor **guardado** (`previous`) está en la lista (P17). En `create` no aplica. No se cumple: **203**. La lista admite `null` (1.4): `when "estado" in (null, 0)` incluye los documentos sin estado. Campo inexistente: **104** |
 | `nowrite` | Corre `set`, cálculos y ganchos y devuelve el documento sin guardarlo |
 | `none` | Quita una operación heredada o estándar (pedirla: **202**) |
 | `replace` | Esta declaración **sustituye** a lo heredado de la misma operación: ganchos, `set`, `require` y `check` (§9). `action`, `when` y `confirm` heredados se conservan si no se redeclaran |
@@ -481,6 +515,8 @@ folio "folio"
 folio "folio" by "serie"
 folio "clave" prefix "COT-" digits 5
 folio "clave" prefix "COT-" digits 5 by "serie"
+folio "folio" by "serie" optional           // 1.4: respeta el folio que llegue
+folio "folio" mask "PED-|0000" by "serie"   // 1.4: lo forma cfg.mask
 ```
 
 - A nivel de elemento. El campo es un campo de la raíz (nombre expuesto); inexistente o `sys_*`: **122**. Campo de grupo inexistente: **104**.
@@ -489,6 +525,8 @@ folio "clave" prefix "COT-" digits 5 by "serie"
 - **Campo de texto:** entre las filas cuyo valor empieza con el prefijo, el `MAX` del número que sigue al prefijo, + 1; se rellena con ceros a `digits` dígitos y se antepone el prefijo (`COT-00001`, `COT-00002`). Sin `prefix`, el texto es solo el número (sin relleno si no hay `digits`).
 - Filtrado siempre por los `fixed` del elemento (y `sys_deleted` con `delete logical`); con `by "grupo"`, además por el valor del campo de grupo del documento (`IS NULL` si viene nulo).
 - El campo queda **protegido**: lo que mande el cliente se ignora.
+- **`optional` (1.4):** el campo **no** queda protegido; si al crear llega con valor, se respeta (el índice único es la defensa contra repetidos) y si llega vacío se asigna el consecutivo.
+- **`mask "texto"` (1.4):** el texto es opaco para el motor: el folio lo da la función `cfg.mask` (§8.6), dentro de la transacción. Sin función configurada: **219**. En V12 es el autocódigo (`PREFIJO|0000`, §12.6). No se combina con `prefix`.
 - Herencia: se identifica por nombre del campo; el descendiente redefine.
 - Es la forma recomendada para folios; `set "folio" = "next(folio, serie)"` (§4.5) sigue disponible.
 
@@ -513,8 +551,21 @@ operation "aprobar" when "aprobada" in (0)
 - `require "a, b"` / `require "a, b" message "texto"`: cada nombre es un campo, referencia, parte, colección o `input` del elemento (si no: **104** al cargar). Está **vacío** si está ausente, es nulo, es texto en blanco o es una colección sin filas; entonces la operación falla con **210** y el mensaje declarado, o «Falta 'x'» sin `message`. Los `input` se revisan en la entrada; lo demás en `ctx.doc`.
 - `check "expr" message "texto"`: expresión del mini lenguaje (§4.4) sobre los campos de la raíz; si da 0, **210** con el mensaje. Expresión inválida: **120**; nombre desconocido: **121** (al cargar).
 - Corren **después de `compute`** (paso 10c del §6.3), antes de escribir, en el orden declarado (todos los `require`, luego los `check`). También corren en `nowrite`.
-- Corren en `create`, `update`, `save` y operaciones propias. (prototipo: en `read`, `list`, `blank` y `delete` se aceptan sin 111 y no corren.)
+- Corren en `create`, `update`, `save`, operaciones propias y, desde 1.4, en **`delete`**: ahí se evalúan sobre el **documento guardado** (con sus colecciones), después de `when` y `pre` y antes de borrar. `check "estado = 1" message "Solo se borra un documento en captura"`.
 - Herencia: se suman como los `set` (ancestro primero).
+
+#### 3.14.1 `check` en una colección o una parte (1.4)
+
+```dkl
+collection "partidas" : "v14_det"
+{
+	compute "importe" = "cantidad * precio"
+	check "cantidad > 0" message "La cantidad debe ser mayor que cero"
+}
+```
+
+- Se evalúa por **cada renglón presente en la entrada**, en toda operación que escribe o calcula, después de los `compute` y antes de escribir. Si da 0: **210** con el mensaje y el renglón (`partidas[2]`).
+- Ve los campos del renglón (o de la parte), sus referencias y `previous.<campo>` (el renglón guardado; nulo si es nuevo). Las colecciones anidadas llevan los suyos.
 
 ### 3.15 `default`: valor predeterminado desde una referencia
 
@@ -591,6 +642,103 @@ element "userext.cliente_api" : "ventas.cliente"
 }
 ```
 
+### 3.18 `readonly`: elemento de solo consulta (1.4)
+
+```dkl
+element "ventas.existencias" of "existencia" readonly
+{
+	key "codigo"
+}
+```
+
+- Solo tiene `read`, `list`, `blank` y operaciones propias `nowrite`. `create`, `update`, `save`, `delete` y las operaciones propias que escriben no existen: **202** (HTTP 404). Sustituye a cuatro `operation … none`.
+- **Se hereda y gana**: un descendiente de un elemento `readonly` lo es también, y un elemento `readonly` que hereda de uno que escribe pierde sus operaciones de escritura.
+- Declarar en él una operación que escribe: **126** al cargar.
+- El `client_meta` lo dice (`readonly: 1`) y los formularios quedan bloqueados.
+- No confundir con la política `readonly` de una tabla externa (**215**, ESPEC-externo.md), que es de la base y no del elemento.
+
+### 3.19 `json`: columna de texto con JSON (1.4)
+
+```dkl
+@"opciones" json
+@"config" as "ajustes" json
+```
+
+- La columna es de texto (`string`, `memo`, `mmemo`, `lmemo`, `char`; otra: **105**). En el documento viaja **deserializada** (objeto o lista) y al escribir se **serializa**. Vacío = nulo. Un texto guardado que no es un objeto ni una lista viaja como texto.
+- Vale en la raíz, en una referencia, en una parte y en una colección. No se filtra ni se ordena por dentro del JSON, y el mini lenguaje no navega en él.
+
+### 3.20 `protected … on`, `protected … when` y `only` (1.4)
+
+```dkl
+protected "serie" on update
+protected "precio, descuento" on "update, autorizar"
+protected "notas" when "estado" in (2, 3)
+protected "partidas" on update when "estado" in (3)
+
+operation "autorizar" when "estado" in (1)
+{
+	only "notas, referencia"
+	set "estado" = 2
+}
+```
+
+- `on`: protege solo en esas operaciones (una palabra sin comillas, o varias en una cadena). Operación desconocida: **104**.
+- `when "campo" in (…)`: protege mientras el valor **guardado** de ese campo de la raíz esté en la lista (admite `null`). Al crear no hay valor guardado: no protege. Con `on` y `when`, deben cumplirse los dos.
+- Como todo `protected`, lo que llegue se ignora en silencio; `set`, `compute`, `folio` y los ganchos sí asignan. Se pueden sumar varias líneas sobre el mismo campo: protege cualquiera que se cumpla.
+- **Renglones y partes:** uno que todavía no existe cuenta como `create`, aunque la operación del documento sea `update` o `save`. Así `protected "precio" on update` dentro de una colección fija el precio de los renglones guardados y deja capturar el de los nuevos.
+- Proteger una **colección** conserva la guardada completa: ni agrega, ni cambia, ni borra renglones.
+- `only "a, b"` (dentro de una operación que escribe): la operación acepta **solo** esos miembros de la entrada (campos, referencias, partes o colecciones); los demás se ignoran. La identidad y `sys_recver` se aceptan siempre. Los `input` no se filtran. Un nombre desconocido: **104**; un campo ya protegido: **122**. Herencia: el `only` del descendiente reemplaza al del ancestro.
+- El cliente (§14.2) bloquea los controles con las mismas reglas.
+
+### 3.21 `own`: registros propios (1.4)
+
+```dkl
+element "crm.oportunidad" of "oportunidad"
+{
+	own "ivendedor"
+}
+```
+
+- Dice **qué campo o referencia** (con columna en la raíz) identifica al dueño del registro; uno por elemento (hereda; el descendiente redefine). **Quién ve qué** lo resuelve la función `cfg.owners` (§8.6), que recibe el elemento y la operación y contesta: todos, una lista de dueños o ninguno.
+- El resultado se aplica como filtro en `read`, `list`, `update`, `delete`, `save` y operaciones propias: un registro ajeno es **205** (no se revela que existe) y no sale en `list` ni en sus totales. Se aplica también a los informes `of element`.
+- **Al crear**, si el campo llega vacío y la función da un dueño (`ctx.value`), se asigna. Si el documento queda con un dueño fuera de la lista: **220**.
+- **Sin `cfg.owners`, `own` no filtra** (laboratorio, procesos). El adaptador de V12 sí exige una regla (§12.6).
+- `own` es un filtro por usuario, no un privilegio: qué operaciones puede ejecutar sigue siendo `action`.
+
+### 3.22 `attachment`: archivos (1.4)
+
+```dkl
+attachment "foto" accept ".png, .jpg, application/pdf" max 5
+```
+
+- El campo es de texto (otro tipo: **105**) y guarda la **referencia** del archivo, no el archivo. `accept`: extensiones y tipos MIME separados por comas; `max`: megabytes.
+- **Dónde se guarda** lo dice la configuración (§8.6): la función `cfg.attachment` (nube, base, lo que sea) o la carpeta `cfg.attachment_dir`, donde el motor lo guarda como `<elemento>/<campo>/<guid>.<ext>`. Sin ninguna de las dos: **221**.
+- **Subir**, de dos maneras: por HTTP, `multipart/form-data` con el archivo en un campo que se llame como el `attachment` y los demás datos en un campo `data` (JSON) o en los campos del formulario (§12.1); o en el JSON, `"foto": {"name": "f.png", "type": "image/png", "content": "<base64>"}`. Un controlador propio deja lo subido en `cfg<"files/foto">: {name, type, path}`. Un `path` que llegue dentro del JSON nunca se abre.
+- **En el JSON leído** el campo es texto (la referencia). Al escribir: ausente, o un texto (la referencia que se leyó), conserva el archivo; **`null` lo quita**.
+- **Revisión**, antes de la transacción: nombre con extensión, extensión o tipo admitido, tamaño (10 MB sin `max`), archivo no vacío y contenido que corresponda a su extensión (pdf, png, jpg, gif, bmp, webp, zip y documentos de Office); un ejecutable o un script de servidor nunca pasa: **222**.
+- **Orden.** El archivo se guarda dentro de la transacción, justo antes de escribir; si algo falla después, se borra. El archivo reemplazado o el de un documento borrado se elimina **después de confirmar**; si no se puede, advertencia **403**. Con `delete logical` se conserva.
+- **Descargar:** `GET /<elemento>/<id>/<campo>` (§12.1) o `./<id>/archivo-<campo>/` en CRUD-L; pasa por la autorización y el alcance de `read`, siempre como descarga y con `X-Content-Type-Options: nosniff`.
+
+### 3.23 `where` y el alcance del elemento (1.4)
+
+```dkl
+element "ventas.pedido_activo" of "pedido"
+{
+	where "grupo.region = 'NORTE' or grupo = null"
+	where "tipo" in (1, 2)
+	operation "list"
+	{
+		where "activo" = 1
+	}
+}
+```
+
+- **En el elemento**, `where` es un filtro fijo que se aplica a toda operación, igual que `fixed`, pero con una condición cualquiera: `campo = valor`, `campo in (…)` o una expresión que se traduce a SQL (campos, rutas por referencia, comparaciones, `null`, `and`, `or`, `not`, aritmética, `today()`, `user()`, `var()`). Varias líneas se suman con *y*; las del ancestro también.
+- **En `operation "list"`**, solo filtra la lista.
+- **Alcance** = `fixed` + `fixed … in` + `where` + `own` (+ no borrado). Lo que queda fuera **no existe** para el elemento: **205** al leer o modificar.
+- **Al crear**, el documento guardado debe quedar dentro; si no, **220** (HTTP 422) y se revierte. Otra operación sí puede sacarlo (cancelar un pedido de una lista de activos): se guarda y se devuelve.
+- Al crear, una clave que ya existe **fuera** del alcance sigue siendo **212**: la clave es de la tabla.
+
 ---
 
 ## 4. Expresiones (`compute`, `virtual`, `set`)
@@ -650,9 +798,9 @@ operation "cancelar" action "VD14" when "estado" in (1, 2)
 |---|---|
 | Números | `2`, `0.16`, `-1` |
 | Cadenas | entre comillas simples: `'A'` |
-| Campos | nombres expuestos de **la misma fila** (en una colección, los de la fila; en una parte, los de la parte; en la raíz, los de la raíz). Una referencia a `EnumModel` es un campo (su `id`). Referencias y partes no se navegan (prototipo) |
+| Campos | nombres expuestos de **la misma fila** (en una colección, los de la fila; en una parte, los de la parte; en la raíz, los de la raíz). Una referencia a `EnumModel` es un campo (su `id`). Desde 1.4, también rutas por referencia (`cliente.dias_credito`), `input.<x>` y `previous.<x>` (§4.4.1) |
 | Aritmética | `+ - * /`, paréntesis |
-| Comparación | `==  !=  <  <=  >  >=` |
+| Comparación | `==  !=  <  <=  >  >=` (también `=` y `<>`) |
 | Lógicos | `and`, `or`, `not(x)` |
 | Agregados de colección | `sum(coleccion.campo)`, `count(coleccion)`, `min(coleccion.campo)`, `max(coleccion.campo)`, `avg(coleccion.campo)`; `coleccion` es una colección del mismo nivel |
 | Numéricas | `round(x, n)` (redondeo **comercial**, no bancario), `abs(x)` |
@@ -662,7 +810,7 @@ operation "cancelar" action "VD14" when "estado" in (1, 2)
 | Diferencia de fechas | `hours(a, b)` = `a − b` en horas, con fracción (minutos y segundos); `days(a, b)` = `a − b` en días de calendario (sin la hora, como `DATEDIFF`). Cada argumento es `now()`, `today()` o un campo `date`/`datetime`, que puede ser una **ruta por referencias** (`prestamo.fecha_salida`). Si falta una de las dos fechas (nula o vacía), el resultado es 0 |
 | Consecutivo | `next(campo)` y `next(campo, campo_grupo)` (§4.5) |
 
-- **Resultado numérico**, salvo que la expresión sea una sola cadena literal (`'A'`) o un solo campo de texto. **No hay concatenación** de texto con números (prototipo).
+- El resultado es número, texto o fecha según la expresión (1.4; hasta 1.3 solo número, un texto literal o un campo de texto). El texto se une con `concat()`, no con `+`.
 - Un campo nulo vale 0 en aritmética (provisional); `ifnull` lo hace explícito.
 - Agregado sobre una colección vacía o ausente: `sum`/`count` = 0; `min`/`max`/`avg` = 0 (provisional).
 - `bool` vale 0/1; una comparación da 0/1.
@@ -684,7 +832,31 @@ arg       = expr | coleccion [ "." campo ] ;
 texto     = "'" { caracter } "'" ;
 ```
 
-**Validación en la carga** (cada expresión): sintaxis, paréntesis, cadenas cerradas, funciones conocidas y su aridad (`round` 2, `if` 3, `next` 1 o 2, `now`/`today` 0, `hours`/`days` 2…) → **120**; un argumento de `hours`/`days` que no es fecha → **120**; nombre de campo o colección desconocido en ese nivel → **121**. Vale para `compute`, `virtual`, `set` y `check`.
+**Validación en la carga** (cada expresión): sintaxis, paréntesis, cadenas cerradas, funciones conocidas y su aridad (`round` 2, `if` 3, `next` 1 o 2, `now`/`today` 0, `hours`/`days` 2…) → **120**; un argumento de `hours`/`days` que no es fecha → **120**; nombre de campo o colección desconocido en ese nivel → **121**. Vale para `compute`, `virtual`, `set`, `check`, `default` y `where`.
+
+#### 4.4.1 Lo que agrega 1.4
+
+| Forma | Resultado |
+|---|---|
+| `user()` | Usuario de la configuración (`cfg.user`, §8.6). Sin `cfg.user`: **219** |
+| `var('NOMBRE')`, `var('NOMBRE', omisión)` | Variable del sistema (`cfg.var`). El nombre va entre comillas simples. Toma el tipo de la omisión (número si la omisión es número); sin omisión es texto. Sin función o sin valor: la omisión; si tampoco hay: **219** |
+| `null`, `isnull(x)` | Comparar con el literal `null` es prueba de nulo (`vence != null`, `estado = null`); `isnull(x)` es lo mismo. Asignar `null` vacía el campo |
+| `input.<nombre>` | Lo que llegó en la petición: un `input` declarado o un campo tal como lo mandó el cliente. Ausente = nulo |
+| `previous.<ruta>` | Valor **guardado** antes de la operación (nulo al crear). En una colección, el renglón guardado con el mismo `sys_pk`, `sys_guid` o clave: `cantidad - previous.cantidad` |
+| `<referencia>.<campo>`, `<ref>.<ref>.<campo>` | Campo de la entidad referida, aunque no esté en la lista de campos declarados. Se consulta solo si la expresión se evalúa. Sin referencia: nulo |
+| `sum(colección, expr[, condición])`; igual `min`, `max`, `avg` | Agregado de una **expresión** por renglón, con condición opcional: `sum(partidas, cantidad * precio, exento = 0)`. Dentro, los nombres son los del renglón. Sigue valiendo `sum(partidas.importe)` |
+| `count(colección, condición)` | Renglones que cumplen: `count(partidas, exento = 1)` |
+| `concat(a, b, …)` | Une texto y números (un nulo es `''`) |
+| `upper(x)`, `lower(x)`, `trim(x)` | De nulo, nulo |
+| `padleft(x, n, 'c')`, `padright(x, n, 'c')` | Rellena hasta `n` con un carácter; no recorta: `padleft(numero, 6, '0')` |
+| `addDays(fecha, n)` | Fecha desplazada `n` días; conserva la hora si la tiene. De nulo, nulo |
+| `if(cond, a, b)` con textos o fechas | Las dos ramas del mismo tipo |
+
+- **Tipos.** Se revisan al cargar: mezclar tipos en las ramas de `if` o `ifnull`, usar un texto literal o una fecha en `+ - * /`, o pasar algo que no es fecha a `addDays`/`days`/`hours` es **120**.
+- **Dónde.** `compute`, `set`, `default` por expresión, `check` y `virtual`. En `virtual` no hay petición: `input.` y `previous.` son **120**. `where` admite lo que se puede traducir a SQL (§3.23).
+- La división entre cero da 0.
+- Una expresión que solo usa lo de 1.3 se evalúa igual que antes.
+- **Precedencia:** `not(x)` es función; `and` antes que `or`; las comparaciones no se encadenan.
 
 ### 4.5 `next()`: consecutivo
 
@@ -696,7 +868,7 @@ texto     = "'" { caracter } "'" ;
 
 ### 4.6 Orden de cálculo en una escritura
 
-`pre` → abrir transacción → `sys_recver` y referencias → **`set`** → **`folio`** (solo al crear) → `init` → **`compute`** (filas de colecciones, luego partes, luego raíz) → **`require`/`check`** → `required` → escribir → `pos` → reescribir lo que `pos` cambió → confirmar → releer (**`virtual`**: filas de colecciones, luego partes, luego raíz) → `ext`.
+`authorize` → `pre` → revisar archivos → **evento `before`** → abrir transacción → `sys_recver` y referencias → **`default`** → **`set`** → **`folio`** (solo al crear) → `init` → **`compute`** (filas de colecciones, luego partes, luego raíz) → **`require`/`check`** de la operación → **`check` de renglón** → `required` → guardar archivos → escribir → `pos` → **evento `within`** → reescribir lo que `pos` o el evento cambiaron → comprobar el alcance (al crear) → confirmar → borrar los archivos reemplazados → releer (**`virtual`**: filas de colecciones, luego partes, luego raíz) → `ext` → **evento `after`**.
 
 ---
 
@@ -825,6 +997,7 @@ Lo implementado en `elem.__op_write` (`create`, `update`, `save`, operaciones pr
 | 4b | `save` con `newer`: si lo que llega no es más reciente, termina con la advertencia 402 | — |
 | 5 | Autorizar `action` (adaptador, §12.4) | 204 |
 | 6 | Correr `pre` | 211, 214 |
+| 6b | Revisar los archivos recibidos (§3.22) y avisar el evento `before` (§7.1) (1.4) | 221, 222, 211 |
 | 7 | Abrir transacción (si escribe y no hay una abierta) | — |
 | 8 | Releer `sys_recver` con `SELECT … FOR UPDATE` y compararlo (obligatorio en `update`) | 206, 210 |
 | 9 | Resolver referencias por clave (raíz, partes y filas) | 207, 208 |
@@ -833,22 +1006,24 @@ Lo implementado en `elem.__op_write` (`create`, `update`, `save`, operaciones pr
 | 9c | Asignar los `folio` (solo al crear y si escribe, §3.13) | — |
 | 10 | Correr `init` | 211, 214 → revierte |
 | 10b | Calcular los `compute`: filas de colecciones, luego partes, luego raíz (§4.1) | — |
-| 10c | Validaciones declaradas: `require` y luego `check` (§3.14); también en `nowrite` | 210 |
+| 10c | Validaciones declaradas: `require` y luego `check` (§3.14), y después los `check` de renglón (§3.14.1); también en `nowrite` | 210 |
 | 11 | Comprobar `required` (raíz nueva y filas nuevas) y escribir partes, raíz y colecciones (salvo `nowrite`) | 210 |
-| 12 | Correr `pos` | 211, 214 → revierte |
+| 12 | Correr `pos` y avisar el evento `within` (§7.1) | 211, 214 → revierte |
 | 12b | Comparar los escalares no de sistema de la raíz antes y después de `pos`; lo cambiado se reescribe con un `UPDATE` sin subir `sys_recver` (provisional, E3) | — |
-| 13 | Confirmar (`commit`) | — |
+| 12c | Al crear: el documento debe quedar en el alcance del elemento (§3.23) (1.4) | 220 → revierte |
+| 13 | Confirmar (`commit`) y borrar los archivos reemplazados | 403 como advertencia |
 | 14 | Releer el documento (con sus `virtual`) | — |
-| 15 | Correr `ext` (ve el documento releído en `eventdata.output`) y devolverlo | 401 como advertencia |
+| 15 | Correr `ext` (ve el documento releído en `eventdata.output`), avisar el evento `after` y devolverlo | 401 como advertencia |
 
 Coincide con V12 (`pre → begin → trabajo → pos → commit → ext`) con `init` añadido. Cualquier error entre 7 y 13 revierte la transacción (si la abrió el motor; si ya había una abierta, no la confirma ni la revierte).
 
-`delete`: identidad y `previous` → `when` → autorizar → `pre` → transacción → `sys_recver` (opcional) → `init` → borrar (lógico: `UPDATE sys_deleted = 1` subiendo `sys_recver`; físico: filas de colecciones de forma recursiva, la raíz y después sus partes) → `pos` → confirmar → `ext`.
+`delete`: identidad y `previous` → `when` → autorizar → `pre` → evento `before` → transacción → `sys_recver` (opcional) → `require` y `check` sobre lo guardado (1.4) → `init` → borrar (lógico: `UPDATE sys_deleted = 1` subiendo `sys_recver`; físico: filas de colecciones de forma recursiva, la raíz y después sus partes) → `pos` → evento `within` → confirmar → borrar archivos → `ext` → evento `after`.
 
 ### 6.4 Concurrencia optimista (`sys_recver`)
 
 - En el paso 8 se relee `sys_recver` de la raíz con `SELECT … FOR UPDATE` (la fila queda bloqueada hasta confirmar) y se compara con el de la entrada; distinto: **206**. Cada `UPDATE` sube `sys_recver` en 1.
 - `update` **exige** `sys_recver` en la entrada (si falta: **210**). `save`, `delete` y las operaciones propias no lo exigen: si viene se compara, si no, no se comprueba (provisional P23: lo necesitan las importaciones con `save` y las operaciones de estado).
+- **Versión nula (1.4):** un `sys_recver` nulo en la base (registros creados fuera del motor) vale **0**: se lee como 0, se compara como 0 y la primera escritura lo deja en 1.
 - Las filas de colección suben su `sys_recver` al actualizarse, pero no se comparan.
 
 ### 6.5 `nowrite`
@@ -891,6 +1066,19 @@ Ejemplo de orden resuelto para `VentaConGanchos.create` de `pruebas/modelo/venta
 | `pos` | `prueba.registrar` | `VentaConGanchos` |
 | `ext` | `prueba.avisar` | `DocVenta` |
 
+### 7.1 Eventos del controlador (1.4)
+
+En un controlador escrito a mano, además de los ganchos del documento, el sistema avisa a **otros** programas que algo pasó (en V12, los oyentes `pre_`, `pos_` y `ext_` de cada acción). Con el motor, eso no se declara elemento por elemento: se configura **una función** (`cfg.events`, §8.6) que el motor llama en **toda operación que escribe**:
+
+| `ctx.event.phase` | Momento | Si devuelve 0 o falla |
+|---|---|---|
+| `before` | Después de `pre`, antes de la transacción | **211**; no se abrió nada |
+| `within` | Después de `pos`, dentro de la transacción | **211**; se revierte todo |
+| `after` | Después de `ext`, fuera de la transacción | Advertencia **401** |
+
+- La función recibe el contexto de los ganchos (§8.2) con `ctx.action` (la `action` de la operación, que puede ser `""`). Lo que cambie en `ctx.doc` durante `within` se reescribe, como en `pos`.
+- El motor no sabe qué se dispara: eso lo decide la función. Sin `cfg.events`, no pasa nada.
+
 ---
 
 ## 8. Convención de llamada a DKL
@@ -919,7 +1107,8 @@ ventas.notificar::&ctx
 | `element` | La forma canónica del elemento |
 | `warnings` | Lista de advertencias; la función puede agregar |
 | `user` | Usuario de la configuración (`cfg.user`; en V12, `session/idp/user`) |
-| `action` | Solo en la llamada al adaptador de autorización: la `action` de la operación |
+| `action` | En la llamada al adaptador de autorización y en los eventos (§7.1): la `action` de la operación |
+| `value` | Solo en las funciones de configuración (§8.6): donde dejan su respuesta |
 
 ### 8.3 Retorno y errores
 
@@ -985,6 +1174,52 @@ ventas.validar_credito::&ctx
 - Asignar en el documento: `doc.campo := x` o `ctx<"doc/campo">: x`.
 - En `ext` el documento ya está guardado: un error ahí solo produce la advertencia 401.
 
+### 8.6 Funciones de la configuración (1.4)
+
+Lo que depende del sistema se conecta en `cfg` con el **nombre de una función** DKL. Todas reciben `&ctx` (el contexto del §8.2 más lo de la tabla), devuelven 1 o 0 y dejan su respuesta en `ctx.value`, salvo que se diga otra cosa. Deben estar declaradas antes de `elem.run`; si no existen: **214**.
+
+| `cfg.` | La usa | Recibe además | Responde | Sin configurar |
+|---|---|---|---|---|
+| `authorize` | `action` (§12.4) | `action` | 1 = permitido; 0 = **204** | Todo se permite |
+| `user` | `user()` | — | `ctx.value` = usuario. También se puede dar el **usuario como texto**; para que sea función, el nombre termina en `()`: `cfg<"user">: "app.usuario()"` | `user()` es **219** |
+| `var` | `var('X', omisión)` | `name` | `ctx.value`; 0 = no existe | La omisión; sin ella, **219** |
+| `mask` | `folio … mask` | `mask`, `field`, `column`, `table`, `group`, `doc` | `ctx.value` = folio | **219** |
+| `owners` | `own` (§3.21) | `event.element`, `event.operation`, `field` | `ctx.all = 1` (todos) o `ctx.owners` (lista), y `ctx.value` = dueño de lo que se crea; 0 = no ve nada | `own` no filtra |
+| `events` | §7.1 | `event.phase`, `action` | 1 = sigue | Nada |
+| `attachment` | `attachment` (§3.22) | `event.phase` = `save`, `open` o `delete`; `field`; `file` = `{name, ext, type, size, bytes}` | En `save`, `ctx.value` = referencia; en `open`, `ctx.file` con `bytes` o `path` | `attachment_dir` |
+| `attachment_dir` | `attachment` | — | No es función: carpeta donde el motor guarda y lee | **221** |
+
+```dkl
+app.usuario::&ctx
+{
+	ctx<"value">: @usuario_actual
+	return 1
+}
+
+app.duenos::&ctx
+{
+	if @es_gerente
+	{
+		ctx<"all">: 1
+		return 1
+	}
+	ref l = list.create()
+	do list.addnum(l, @mi_id)
+	ctx<"owners*">: l
+	ctx<"value">: @mi_id
+	return 1
+}
+
+ref cfg = elem.config("lab@app", "modelo/app.ddm", "")
+cfg<"user">: "app.usuario()"
+cfg<"owners">: "app.duenos"
+cfg<"attachment_dir">: "/var/app/archivos"
+```
+
+- `cfg.owners` se consulta una vez por ejecución y elemento.
+- El resultado de un informe en caché se separa por usuario, dueños y variables cuando el informe los usa.
+- **Privilegio por instancia:** no existe. `cfg.authorize` decide por operación; qué registros se alcanzan se resuelve con `where` y `own`.
+
 ---
 
 ## 9. Herencia
@@ -999,6 +1234,9 @@ ventas.validar_credito::&ctx
 | `expose` | El del descendiente sustituye al del ancestro. Nombrar algo que un ancestro ocultó con `hide`: **113** (§3.17) |
 | Claves (`key`) | Se unen, ancestros primero, sin repetir (provisional) |
 | Alias, referencias, partes, colecciones, entradas, `fixed`, `compute`, `virtual` | Se identifican por nombre expuesto; el descendiente completa o redefine |
+| `where` y `check` de renglón (1.4) | Se suman, ancestro primero |
+| `own`, `attachment`, `only` (1.4) | `own`: el del descendiente reemplaza; `attachment`: por campo; `only`: por operación, el del descendiente reemplaza |
+| `readonly` (1.4) | Si lo es el elemento o cualquier ancestro, lo es el resultado |
 | `set`, `require` y `check` de una misma operación | Se suman: ancestro primero; `replace` los sustituye (como a los ganchos) |
 | `folio` | Se identifica por nombre del campo; el descendiente redefine |
 | `delete` | Gana el más cercano |
@@ -1168,7 +1406,7 @@ Desde dkl-ddm 1.3 (D107 y D108) `report` y `dashboard` son modelos de vista al n
 ```
 
 - Los parámetros de ruta llegan en `request/get` (`element`, `id`, `op`). El enrutador de Devkron los entrega **en minúsculas**, así que el nombre del elemento en la ruta **no distingue mayúsculas** (P24): `/api/factura` atiende `Factura`; el motor ejecuta con el nombre canónico.
-- `cfg.elements` (lista separada por comas, sin distinguir mayúsculas) limita los elementos expuestos; uno que no esté responde **404** con el código 201. `""` = todos.
+- `cfg.elements` (lista separada por comas, sin distinguir mayúsculas) limita los elementos expuestos; uno que no esté responde **404** con el código 201. `""` = todos. Un elemento que no existe en el modelo también es 404 (hasta 1.3 era 500).
 
 ### 12.1 Rutas
 
@@ -1179,6 +1417,7 @@ Desde dkl-ddm 1.3 (D107 y D108) `report` y `dashboard` son modelos de vista al n
 | `GET /<e>/sample` | viewmodel de ejemplo (§13) | — |
 | `GET /<e>/key?campo=valor[&otro=valor]` | `read` por clave declarada | los parámetros de la consulta forman `params.key` |
 | `GET /<e>/<id>` | `read` | `id` = `sys_pk` |
+| `GET /<e>/<id>/<campo>` | archivo de un `attachment` (1.4, §3.22) | descarga |
 | `POST /<e>` | `create` | cuerpo = documento |
 | `PUT /<e>` | `save` | cuerpo = documento con su clave (o `sys_guid`/`sys_pk`) |
 | `PUT /<e>/<id>` | `update` | cuerpo = documento con `sys_recver` (obligatorio, P23) |
@@ -1191,6 +1430,8 @@ Desde dkl-ddm 1.3 (D107 y D108) `report` y `dashboard` son modelos de vista al n
 | `GET /_dashboard/<tablero>/<kpi>` | valor de un indicador | `period=…` |
 
 En cualquier `GET`, `formato=xml` responde el XML de vocabulario cerrado (ESPEC-report-dashboard.md §6; con `muestra=1`, XML de muestra para diseñar).
+
+**Archivos (1.4):** `POST`, `PUT` y las operaciones propias aceptan `multipart/form-data`: cada archivo en un campo que se llame como el `attachment`, y los datos en un campo `data` con el JSON o en los campos del formulario.
 
 `blank`, `sample` y `key` (en `GET`) y `-` (en `POST`) son segmentos reservados (provisional, E14); cualquier otro segmento de `GET`, `PUT` o `DELETE` se toma como número (`sys_pk`). `POST /<e>/<id>` sin operación es `create`. Otro método: **405** con el código 202.
 
@@ -1213,14 +1454,14 @@ Es el mismo resultado de `elem.run`, como `application/json;charset=utf-8`.
 | 201, 202, 205 | 404 |
 | 203, 206, 212 | 409 |
 | 204 | 403 |
-| 207, 208, 210, 211 | 422 |
+| 207, 208, 210, 211, 217, 220, 222 | 422 |
 | 209, 302, 303 | 400 |
-| Cualquier otro (errores de carga 1xx, 214, 301, códigos propios de ganchos, errores no previstos) | 500 |
+| Cualquier otro (errores de carga 1xx, 214, 219, 221, 223, 301, códigos propios de ganchos, errores no previstos) | 500 |
 
 ### 12.4 Privilegios
 
 - El núcleo no interpreta `action`: antes de `pre` llama a la función de autorización de la configuración (`cfg.authorize`, por nombre) con el contexto, que trae `ctx.action` con la acción de la operación. Si devuelve 0: **204** (si lanza un error, 211 como cualquier gancho). Sin función configurada, todo se permite (laboratorio). Se llama en todas las operaciones salvo `blank` y `sample`.
-- Adaptador V12 (`elem.v12.authorize`, `src/element.v12.dkh`): sin `action`, permite; con `action`, llama `dbr.apps.action.grant(action)` (la acción es el privilegio de V12) y, si lanza, atrapa el error y devuelve 0 (204). **No probado dentro de un sitio V12** (prototipo).
+- Adaptador V12 (`elem.v12.authorize`, `src/element.v12.dkh`): sin `action`, permite; con `action`, llama `dbr.apps.action.grant(action)` (la acción es el privilegio de V12) y, si lanza, atrapa el error y devuelve 0 (204). Probado en un sitio V12 de laboratorio (`pruebas/v12/`).
 - Las operaciones sin `action` declarada no se comprueban; un adaptador puede exigir una acción por omisión por operación (prototipo: el de V12 no lo hace).
 - Concurrencia: igual que V12, `sys_recver` viaja en la lectura y el formulario lo devuelve al actualizar (§6.4).
 
@@ -1255,6 +1496,7 @@ module "venta"
 | `GET ./` | `list`: filtros `f.<campo>[__gte\|__lte\|__gt\|__lt\|__ne\|__like\|__starts]=valor` (rutas con punto: `f.cliente.codigo`), `page`, `size` (100), `order=campo[:desc]` |
 | `GET ./?_view=buscar-<elemento>` | arreglo JSON de registros (`items` de `list` de ese elemento, `size` 50) para `input-key` (`data-source`) |
 | `GET ./?_view=lista-<elemento>` | `list` de otro elemento (catálogos) |
+| `GET ./<id>/archivo-<campo>/` | archivo de un `attachment` (1.4). Para subirlo, `<input type="file" name="<campo>">` en un formulario con `enctype="multipart/form-data"` |
 | `GET ./?_view=meta` | descripción del elemento para el cliente (`elem.client_meta`, §14.2) |
 | `GET ./?_view=informe-<nombre>` | Informe (`report`, ESPEC-report-dashboard.md): página mínima con sus parámetros (`p.<param>.from`/`.to`, `p.<param>`), totales, impresión y CSV; `&formato=json\|csv` sin plantilla |
 | `GET ./?_view=tablero-<nombre>` | Tablero (`dashboard`): plan, indicadores (`elem.kpi`), gráficas y tablas con el periodo del tablero (`period.from`/`period.to`); `&formato=json` (plan, resultados y valores) |
@@ -1269,6 +1511,27 @@ module "venta"
 - **Formularios planos:** `cliente.codigo=C1` → `{"cliente":{"codigo":"C1"}}`; `renglones.<fila>.producto.codigo=P7` → fila de la colección (fila = número o `n<número>`, en orden de aparición). Una fila cuya referencia llega toda vacía se descarta (borrar el código quita el renglón). En `create`, los escalares vacíos de la raíz no viajan.
 - **Respuesta:** con `Accept: text/html`, la vista recibe `data` en `output`, y un error va por `rise_error(<HTTP>, "(<código>) <mensaje>")` (§12.3) a la vista de error o al formulario; sin HTML, el sobre `{ok, data|error}` con el estado HTTP.
 - Probado en un sitio V12 de laboratorio con `ventas2` (2026-12-17).
+
+### 12.6 Adaptador de V12 (`src/element.v12.dkh`, 1.4)
+
+`elem.v12.setup(cfg)` conecta las funciones del §8.6; lo llaman `elem.v12.config` y el enlace CRUD-L, así que un paquete no escribe nada.
+
+| `cfg.` | En V12 |
+|---|---|
+| `authorize` | `dbr.apps.action.grant(action)` |
+| `user` | Nombre del usuario de la sesión |
+| `var` | `dbr.vars` (variables del sistema y del paquete). Además, `var('user.pk')` (llave de `tuser`), `var('user.uid')`, `var('user.name')` y `var('user.ids')` |
+| `mask` | Autocódigo: `folio "referencia" mask "PED-|0000"` |
+| `events` | Los oyentes registrados para la `action` de la operación: `pre_<acción>` antes de la transacción, `pos_<acción>` dentro y `ext_<acción>` al final. Reciben la salida con los nombres expuestos y también con los de columna; lo que un `pos_` cambie en ella vuelve al documento. Operación sin `action`: no hay eventos. Se apagan con `@elem_events = 0` en el punto de entrada (un paquete que los dispara por su cuenta en ganchos) |
+| `owners` | La regla de `@elem_owners` (abajo). `own` sin regla es **219**: no se adivina quién ve qué |
+| `attachment_dir` | `@elem_attachment_dir` del punto de entrada |
+
+```dkl
+@elem_owners = "{\"crm.oportunidad\": {\"all\": \"CRM9\", \"sql\": \"SELECT sys_pk FROM vendedor WHERE iuser = @iuser\"}, \"*\": {\"sql\": \"SELECT @iuser\"}}"
+```
+
+- Por elemento (o `*` para los demás): `all` = acción con la que se ve todo; `sql` = consulta cuya primera columna son los dueños que alcanza el usuario. Recibe `@iuser` (llave de `tuser`), `@uid` y `@user`.
+- **Paquetes que ya declaraban elementos con `action`:** desde 1.4 sus oyentes `pre_/pos_/ext_` se disparan solos. Si el paquete ya los disparaba en un gancho, quitar el gancho o poner `@elem_events = 0`, para no avisar dos veces.
 
 ---
 
@@ -1351,6 +1614,8 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 
 **Cliente 0.5** (nota `notas/cliente-0.5-guardar-pendiente.md`): antes de enviar un formulario (`submit` y `formdata`, en captura) confirma con `ConfirmEdit(CurrentTd())` la celda que se está editando en cada `edit-table` del formulario o que lo nombra con `form=`. Sin esto, lo tecleado sin Enter (y el renglón nuevo, que aún no está en `DataArray`) se perdía sin aviso al hacer clic en «Guardar»: el auto-confirm del componente solo revisa cada segundo si el foco salió de la tabla. Si la celda no pasa su validación, no se envía y el foco vuelve a la tabla. Las vistas no deben escribir su propio código para esto.
 
+**Cliente 0.6** (1.4): entiende el mini lenguaje nuevo que no necesita servidor (`null`, `isnull`, `concat`, `upper`, `lower`, `trim`, `padleft`, `padright`, `if` con texto y agregados con expresión y condición); lo que usa `user()`, `var()`, `previous.`, `input.`, rutas no cargadas o fechas del servidor lo calcula el servidor. Bloquea los controles según `protected … on/when`, `only` y `readonly`; en un `<input type="file">` de un `attachment` pone `accept` y avisa si el archivo pasa del máximo. La descripción (`client_meta`) agrega `readonly`, `guards`, `attachments`, `operations.<op>.only` y `nullok`.
+
 ---
 
 ## 15. Errores y validador
@@ -1369,7 +1634,7 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 107 | — | Nombre expuesto repetido |
 | 108 | — | Ancestro no definido |
 | 109 | — | Ciclo de herencia |
-| 110 | — | Clave declarada sin índice único en la entidad |
+| 110 | — | Clave declarada sin índice único en la entidad (en una colección, el índice puede incluir la columna de enlace, §3.4.4) |
 | 111 | — | Construcción desconocida o fuera de lugar dentro de un elemento, colección, parte, referencia u operación; modo de operación o de `delete` desconocido |
 | 112 | — | `expose` y `hide` en un mismo bloque (o en la raíz de un mismo elemento); `hide` de una columna de identidad o de control (§3.17) |
 | 113 | — | `expose` de un descendiente que nombra un campo que un ancestro ocultó con `hide` (§3.17, §9) |
@@ -1379,12 +1644,14 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 121 | — | Nombre (campo o colección) desconocido en una expresión |
 | 122 | — | `compute`/`set`/`folio` sobre un campo inexistente o de sistema; `folio` numérico con `prefix` |
 | 123 | — | `default` con fuente que no es `referencia.campo`, referencia inexistente o campo no declarado en ella |
-| 124 | — | `summary` que no es `sum`/`count`/`min`/`max`/`avg` de un campo; en un informe, `param range` sobre una ruta que no es fecha o usado como valor |
+| 124 | — | `summary` que no es `sum`/`count`/`min`/`max`/`avg` de un campo; en un informe, `param range` sobre una ruta que no es fecha o usado como valor; `group`, `where` u `order` sin `measure` en uno `from sql` |
 | 118 | — | Informe o tablero repetido (cita los dos archivos) |
 | 125 | — | Expresión de `kpi` o de periodo inválida; tipos de periodo que no casan; informe con dos parámetros de tiempo sin enlace por nombre |
 | 130 | — | Función de gancho no encontrada en los archivos de código (`codigo=` del validador) |
 | 140 | — | Bases ajenas: `map` fuera de una entidad externa, campo de control desconocido o repetido, `map` sin columna, varias columnas fuera de `sys_pk`, política desconocida ([ESPEC-externo.md](ESPEC-externo.md)) |
 | 141 | — | Tabla propia con `ref:` (llave foránea) hacia una tabla externa: se usa `link "col" to "tabla"` |
+| 126 | — | Un elemento `readonly` declara una operación que escribe (§3.18) |
+| 127 | — | Informe `from sql` sin consulta o con una que no es de solo lectura (ESPEC-report-dashboard.md §3.7) |
 | 199 | — | Error del validador sin código reconocible (mensaje original) |
 | 201 | 404 | Elemento inexistente o abstracto |
 | 202 | 404 | Operación inexistente o quitada (`none`) |
@@ -1403,6 +1670,11 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 216 | 504 | Un informe tardó más que `report_timeout` |
 | 217 | 422 | Un informe pasó de `report_max_rows` renglones |
 | 218 | 400 | Parámetro o periodo de informe o tablero inválido |
+| 219 | 500 | `user()`, `var()` sin omisión o `folio … mask` sin su función en la configuración; en V12, `own` sin regla (§8.6) |
+| 220 | 422 | El documento creado queda fuera del alcance del elemento (`where`, `fixed in`, `own`) (§3.23) |
+| 221 | 500 | El elemento guarda archivos y la configuración no dice dónde, o no se pudo guardar (§3.22) |
+| 222 | 422 | Archivo rechazado: tipo, tamaño, vacío o contenido que no corresponde |
+| 223 | 500 | Informe `from sql` sin consulta para el motor de la conexión |
 | 215 | 403 | Escritura en una tabla externa de solo lectura (política `readonly`, sin llave primaria, o llave de texto o compuesta) |
 | 301 | 500 | Motor de base de datos sin implementación en la capa de consultas |
 | 302 | 400 | Operador de filtro desconocido |
@@ -1410,11 +1682,12 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 305 | 500 | No se encontró un archivo de la extensión que se sirve al navegador (`element.client.js`, `chart.umd.min.js`): falta instalar `dkl-ddm` en la raíz de Devkron |
 | 401 | — | Advertencia: falló un gancho `ext` |
 | 402 | — | Advertencia: `save` con `newer` no actualizó (lo guardado es igual o más reciente) |
+| 403 | — | Advertencia: un archivo reemplazado o de un documento borrado no se pudo eliminar |
 | 131 | — | Advertencia del validador: el elemento usa ganchos (recordatorio: solo lógica de negocio real) |
 | 142 | — | Advertencia del validador: la tabla externa raíz del elemento es de solo lectura (y por qué) |
 | 143 | — | Advertencia del validador: campos de control ausentes en la tabla externa y qué función se apaga |
 
-Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 119 y 126–129 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
+Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 119, 128 y 129 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
 
 ### 15.2 Errores del cargador
 
@@ -1436,7 +1709,7 @@ Revisa:
 | Sintaxis del `.ddm` (error del analizador de Devkron, con su línea) | 100 |
 | Entidades y abstractos (ascendentes, referencias) | los del cargador, con línea 0 y el prefijo «Entidades:» |
 | Elementos repetidos | 117 |
-| Cada elemento concreto: todo lo que revisa el cargador (entidades, columnas, referencias, partes, enlaces, alias, ancestros, ciclos, claves, construcciones fuera de lugar, ganchos no permitidos, `when`, `set`, `compute`, `virtual`, `folio`, `require`, `check`) | 102–111, 115, 120–122 |
+| Cada elemento concreto: todo lo que revisa el cargador (entidades, columnas, referencias, partes, enlaces, alias, ancestros, ciclos, claves, construcciones fuera de lugar, ganchos no permitidos, `when`, `set`, `compute`, `virtual`, `folio`, `require`, `check`, `where`, `own`, `attachment`, `only`) | 102–113, 115, 120–123, 126 |
 | Cada función de gancho existe en los archivos `codigo=` (declaraciones `nombre::` o `function nombre(`, sin distinguir mayúsculas) | 130 |
 | Elementos que declaran ganchos propios | 131 (advertencia) |
 

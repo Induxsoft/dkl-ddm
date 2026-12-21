@@ -1029,7 +1029,7 @@ module "Cargador de elementos DDM:"
 				ff<"computed">: @true
 			}
 		}
-		// check de una parte o de los renglones de una colección (1.4, ESPEC §7.2)
+		// check de una parte o de los renglones de una colección (1.4, ESPEC §3.14.1)
 		if list.count(kdecls) > 0
 		{
 			ref rck = list.create()
