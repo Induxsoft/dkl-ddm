@@ -1,0 +1,104 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// dkl-ddm 1.5: folio sin índice único (132; 144 en tabla externa) y compute que usa un valor aún no calculado (133)
+model "e15"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "doc" : "TableModel"
+	{
+		@"serie" string(10)
+		@"tipo" int
+		@"almacen" int
+		@"folio" string(20)
+		@"numero" int
+		@"suelto" int
+		@"total" decimal(14,2)
+		@"neto" decimal(14,2)
+		@"descuento" decimal(14,2)
+		index "ux_doc_folio" unique
+		{
+			field "serie"
+			field "tipo"
+			field "folio"
+		}
+		index "ux_doc_numero" unique
+		{
+			field "almacen"
+			field "numero"
+		}
+	}
+	entity "ddoc" : "TableModel"
+	{
+		@"idoc" ref:"doc" required
+		@"cantidad" decimal(12,4)
+		@"precio" decimal(12,2)
+		@"importe" decimal(14,2)
+	}
+	entity "doc_erp" external control none
+	{
+		@"id_doc" int key autoincrement
+		@"folio_erp" int
+		map "sys_pk" = "id_doc" auto
+	}
+	// bien: el índice lleva el grupo y una columna de fixed
+	element "FolioBien" of "doc"
+	{
+		fixed "tipo" = 1
+		folio "folio" prefix "F-" digits 4 by "serie"
+	}
+	// 132: sin ningún índice único con la columna
+	element "FolioSinIndice" of "doc"
+	{
+		folio "suelto"
+	}
+	// 132: con by, el índice debe llevar la columna del grupo
+	element "FolioSinGrupo" of "doc"
+	{
+		fixed "almacen" = 1
+		folio "folio" prefix "F-" digits 4 by "tipo"
+	}
+	// 132: el índice lleva una columna que no es del grupo ni de fixed
+	element "FolioColumnaDeMas" of "doc"
+	{
+		folio "numero"
+	}
+	// 144 (aviso): tabla externa
+	element "FolioExterno" of "doc_erp"
+	{
+		folio "folio_erp"
+	}
+	// bien: previous. no cuenta y un compute usa otro declarado antes
+	element "ComputeBien" of "doc"
+	{
+		collection "partidas" : "ddoc"
+		{
+			compute "importe" = "cantidad * precio"
+		}
+		compute "total" = "sum(partidas, importe)"
+		compute "neto" = "total - ifnull(previous.neto, 0) * 0"
+	}
+	// 133: compute que usa su propio valor
+	element "ComputeSiMismo" of "doc"
+	{
+		compute "total" = "total + 1"
+	}
+	// 133: compute que usa otro declarado después
+	element "ComputeDespues" of "doc"
+	{
+		compute "neto" = "total - descuento"
+		compute "total" = "sum(partidas, importe)"
+		collection "partidas" : "ddoc"
+		{
+			compute "importe" = "cantidad * precio"
+		}
+	}
+	// 133: ciclo dentro de una colección
+	element "ComputeCiclo" of "doc"
+	{
+		collection "partidas" : "ddoc"
+		{
+			compute "importe" = "cantidad * precio"
+			compute "precio" = "importe / cantidad"
+		}
+	}
+}

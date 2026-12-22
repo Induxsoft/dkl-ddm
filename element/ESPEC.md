@@ -520,12 +520,14 @@ folio "folio" mask "PED-|0000" by "serie"   // 1.4: lo forma cfg.mask
 ```
 
 - A nivel de elemento. El campo es un campo de la raíz (nombre expuesto); inexistente o `sys_*`: **122**. Campo de grupo inexistente: **104**.
-- Se asigna en `create` (también cuando `save` crea), **después de los `set` y antes de `init`**, dentro de la transacción, con `SELECT … FOR UPDATE` (bloqueo de InnoDB sobre las filas leídas). No se asigna en `update`, en operaciones propias ni en `nowrite`.
+- Se asigna en `create` (también cuando `save` crea), **después de los `set` y antes de `init`**, dentro de la transacción, con `SELECT … FOR UPDATE`. No se asigna en `update`, en operaciones propias ni en `nowrite`.
+- **Índice único obligatorio (1.5).** Lo que garantiza que no haya folios repetidos es un **índice único** de la entidad que incluya la columna del folio; `FOR UPDATE` no basta: con altas simultáneas no serializa en ningún motor (medido en MySQL, PostgreSQL, Firebird y SQL Server, `dkl-ddm_qa` T016). Sus otras columnas solo pueden ser la de `by` (que entonces es obligatoria) y las de los `fixed` del elemento; `@"col" … unique` vale si no hay `by`. El validador da **132** si falta (en una tabla externa, aviso **144**: el índice se crea en su base). El cargador no lo exige, para que ningún modelo instalado deje de cargar.
+- **Alta simultánea (1.5).** Si el folio lo asignó el motor (o `cfg.mask`) y el alta falla por el índice único de ese folio o por un interbloqueo, el motor deshace todo y responde **224** (HTTP 409) «Operación simultánea rechazada, por favor reintente». **No reintenta por su cuenta** ni usa una tabla de consecutivos: repetir el alta volvería a correr ganchos y eventos. Quien llama reintenta; el siguiente intento toma el folio que sigue. Si el folio lo **capturó** el usuario (`optional`) y está repetido, el error es el de siempre (212 por la clave o el de la base): reintentar no sirve.
 - **Campo numérico:** `MAX(campo) + 1` (1 si no hay filas). Un campo numérico con `prefix` es **122**.
 - **Campo de texto:** entre las filas cuyo valor empieza con el prefijo, el `MAX` del número que sigue al prefijo, + 1; se rellena con ceros a `digits` dígitos y se antepone el prefijo (`COT-00001`, `COT-00002`). Sin `prefix`, el texto es solo el número (sin relleno si no hay `digits`).
 - Filtrado siempre por los `fixed` del elemento; con `by "grupo"`, además por el valor del campo de grupo del documento (`IS NULL` si viene nulo). Con `delete logical` también cuentan los registros marcados (1.4.3): su folio sigue ocupando el índice único y no se repite. Lo mismo vale para `next()` (§4.5).
 - El campo queda **protegido**: lo que mande el cliente se ignora.
-- **`optional` (1.4):** el campo **no** queda protegido; si al crear llega con valor, se respeta (el índice único es la defensa contra repetidos) y si llega vacío se asigna el consecutivo.
+- **`optional` (1.4):** el campo **no** queda protegido; si al crear llega con valor, se respeta (el índice único lo rechaza si se repite) y si llega vacío se asigna el consecutivo.
 - **`mask "texto"` (1.4):** el texto es opaco para el motor: el folio lo da la función `cfg.mask` (§8.6), dentro de la transacción. Sin función configurada: **219**. En V12 es el autocódigo (`PREFIJO|0000`) o el nombre de la variable que lo guarda (`FXCA047`) (§12.6). No se combina con `prefix`.
 - Herencia: se identifica por nombre del campo; el descendiente redefine.
 - Es la forma recomendada para folios; `set "folio" = "next(folio, serie)"` (§4.5) sigue disponible.
@@ -756,6 +758,7 @@ compute "documento" = 4
 
 - Aparece en el elemento, en una colección o en una parte; el campo es una columna de esa entidad (nombre expuesto). Inexistente o `sys_*`: **122**.
 - Se calcula **al escribir** (`create`, `update`, `save`, operaciones propias y `nowrite`), **después de `init` y antes de escribir**: primero las filas de las colecciones (de lo más profundo hacia arriba), luego las partes y al final la raíz; dentro de cada nivel, en el orden declarado. Así `total = sum(partidas.importe)` ve los importes ya calculados. Los `compute` de una parte se calculan sobre el objeto de la parte.
+- **Orden (1.5).** En un mismo nivel, un `compute` no puede usar su propio campo ni el de otro `compute` declarado **después** (todavía no está calculado): el validador da **133** en la línea del que lo usa. Eso cubre los ciclos (`importe = cantidad * precio` con `precio = importe / cantidad`). `previous.` e `input.` no cuentan, y los nombres dentro de `sum`/`count`/`min`/`max`/`avg` son de la colección (que ya se calculó). El cargador no lo exige.
 - En `blank` y en el ejemplo de §13 también se calculan, salvo los que usan `next()`.
 - El campo queda **protegido**: lo que mande el cliente se ignora y lo que un gancho `init` ponga se sobrescribe. (Si un gancho `pos` lo cambia, aplica la regla del paso 12b del §6.3.)
 - Al leer viaja como cualquier columna (lo guardado).
@@ -1649,6 +1652,8 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 118 | — | Informe o tablero repetido (cita los dos archivos) |
 | 125 | — | Expresión de `kpi` o de periodo inválida; tipos de periodo que no casan; informe con dos parámetros de tiempo sin enlace por nombre |
 | 130 | — | Función de gancho no encontrada en los archivos de código (`codigo=` del validador) |
+| 132 | — | `folio` sin índice único con su columna (y la de `by`; las demás solo de `fixed`) (§3.13, 1.5; solo validador) |
+| 133 | — | `compute` que usa su propio campo u otro `compute` declarado después en el mismo nivel (§4.1, 1.5; solo validador) |
 | 140 | — | Bases ajenas: `map` fuera de una entidad externa, campo de control desconocido o repetido, `map` sin columna, varias columnas fuera de `sys_pk`, política desconocida ([ESPEC-externo.md](ESPEC-externo.md)) |
 | 141 | — | Tabla propia con `ref:` (llave foránea) hacia una tabla externa: se usa `link "col" to "tabla"` |
 | 126 | — | Un elemento `readonly` declara una operación que escribe (§3.18) |
@@ -1677,6 +1682,7 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 222 | 422 | Archivo rechazado: tipo, tamaño, vacío o contenido que no corresponde |
 | 223 | 500 | Informe `from sql` sin consulta para el motor de la conexión |
 | 215 | 403 | Escritura en una tabla externa de solo lectura (política `readonly`, sin llave primaria, o llave de texto o compuesta) |
+| 224 | 409 | Alta simultánea: el folio que asignó el motor chocó con su índice único o hubo un interbloqueo al tomarlo; se deshizo todo, «Operación simultánea rechazada, por favor reintente» (§3.13, 1.5) |
 | 301 | 500 | Motor de base de datos sin implementación en la capa de consultas |
 | 302 | 400 | Operador de filtro desconocido |
 | 303 | 400 | Campo de filtro u orden desconocido |
@@ -1687,8 +1693,9 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 131 | — | Advertencia del validador: el elemento usa ganchos (recordatorio: solo lógica de negocio real) |
 | 142 | — | Advertencia del validador: la tabla externa raíz del elemento es de solo lectura (y por qué) |
 | 143 | — | Advertencia del validador: campos de control ausentes en la tabla externa y qué función se apaga |
+| 144 | — | Advertencia del validador: `folio` sin índice único en una tabla externa (el índice se crea en su base) |
 
-Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 119, 128 y 129 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142 y 143 son advertencias aunque esté en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
+Rangos: 1xx carga y validación (100, 13x y 199: solo validador), 2xx petición, 3xx consultas, 4xx advertencias de ejecución. 114, 116, 119, 128 y 129 quedan reservados (123 y 124 ya se usan; 112 y 113 son de `expose`/`hide`, 1.2.0). 131, 142, 143 y 144 son advertencias aunque estén en el rango 1xx. El endpoint usa además los HTTP 404 (elemento no expuesto, código 201) y 405 (método no admitido, código 202).
 
 ### 15.2 Errores del cargador
 
@@ -1708,14 +1715,18 @@ Revisa:
 |---|---|
 | Existencia de los archivos de modelo y de código | 101 |
 | Sintaxis del `.ddm` (error del analizador de Devkron, con su línea) | 100 |
-| Entidades y abstractos (ascendentes, referencias) | los del cargador, con línea 0 y el prefijo «Entidades:» |
-| Elementos repetidos | 117 |
+| Entidades y abstractos (ascendentes, referencias) | los del cargador, con el prefijo «Entidades:»; desde 1.5, en la línea de la entidad que cita el mensaje (o de su columna) |
+| Elementos repetidos | 117 (en la aparición repetida, 1.5) |
 | Cada elemento concreto: todo lo que revisa el cargador (entidades, columnas, referencias, partes, enlaces, alias, ancestros, ciclos, claves, construcciones fuera de lugar, ganchos no permitidos, `when`, `set`, `compute`, `virtual`, `folio`, `require`, `check`, `where`, `own`, `attachment`, `only`) | 102–113, 115, 120–123, 126 |
 | Cada función de gancho existe en los archivos `codigo=` (declaraciones `nombre::` o `function nombre(`, sin distinguir mayúsculas) | 130 |
 | Elementos que declaran ganchos propios | 131 (advertencia) |
+| `folio` sin índice único que lo respalde (§3.13, 1.5) | 132; 144 (advertencia) en tabla externa |
+| `compute` que usa su propio campo u otro declarado después en el mismo nivel (§4.1, 1.5) | 133 |
+
+No revisa (decisión de 1.5): tipos en `compute`, `set` o `check`; tipos de columna; la base ajena de una tabla externa (no se conecta).
 
 - Reporta **todos los elementos con error**, como máximo **un error por elemento** (el primero que encuentra el cargador). Si hay error de sintaxis no revisa los elementos.
-- Línea: la del error del analizador (100) o, para los demás, la de la declaración del elemento (`element "X"`/`document "X"`), afinada buscando desde ahí, hasta la siguiente declaración, el primer nombre citado entre comillas simples en el mensaje. Si no se encuentra, 0.
+- Línea: la del error del analizador (100) o, para los demás, la de la declaración del elemento (`element "X"`/`document "X"`, al inicio de la línea: no cuenta `of element "X"`), afinada buscando desde ahí, hasta la siguiente declaración, el primer nombre citado entre comillas simples en el mensaje (de una clave `'["a","b"]'`, su primer campo). Si el mensaje no cita nombres, se busca la expresión que trae al final (`… en la expresión: ifnull(fecha, 0)`). 132 y 133 van en la línea del `folio` o del `compute` (dentro de su colección). Repetidos (117, 118): la segunda aparición. Si no se encuentra, 0.
 - Sin `codigo=`, no revisa la existencia de las funciones de gancho (no hay 130).
 - Sale con **código 1** si hay errores (lanza «El modelo tiene errores») y 0 si solo hay advertencias o nada.
 

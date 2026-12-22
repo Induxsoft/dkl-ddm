@@ -133,6 +133,7 @@ OK     eventos: tres momentos en create
 OK     documento 2 con folio capturado
 OK     folio optional respeta lo capturado
 OK     ifnull(vendedor, …) respeta lo capturado
+OK     folio capturado repetido: error de duplicado, no 224 (obtuvo 212)
 OK     documento 3
 OK     el folio sigue con su prefijo
 OK     var() de la configuración
@@ -309,5 +310,5 @@ OK     el tope no se queda en la conexión
 OK     dos renglones
 OK     después de un informe se puede escribir
 
-Pasan: 290  Fallan: 0
+Pasan: 291  Fallan: 0
 

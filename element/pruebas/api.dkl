@@ -26,6 +26,12 @@ program "pruebas-api"
 	@pasan = 0
 	@fallas = 0
 
+	prueba.niega_v9002::&ctx
+	{
+		if @@(ctx, "$action") == "V9002" { return 0 }
+		return 1
+	}
+
 	verifica::cond, nombre
 	{
 		if cond
@@ -127,8 +133,23 @@ program "pruebas-api"
 	do verifica(@@(r, "#status") == 404 && @@(r, "#body/error/code") == 213, "_report inexistente: 404 (213)")
 	ref r = pide(cfg, "GET", "_report", "cli_prod", "", '{"p.fecha":"ayer no"}', "")
 	do verifica(@@(r, "#status") == 400 && @@(r, "#body/error/code") == 218, "periodo inválido: 400 (218)")
-	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"element":"PartidaVenta"},"measures":[{"name":"n","expr":"count()"}]},"params":{}}')
+	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"element":"Producto"},"measures":[{"name":"n","expr":"count()"}]},"params":{}}')
 	do verifica(@@(r, "#status") == 200 && @@(r, "#body/data/totals/n") > 0, "POST _report con la definición en JSON")
+	// 1.5 (T018): por HTTP solo of element, de un elemento expuesto, con la action de su list
+	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"entity":"producto"},"groups":[{"by":"codigo"}],"measures":[{"name":"n","expr":"count()"}]},"params":{}}')
+	do verifica(@@(r, "#status") == 403 && @@(r, "#body/error/code") == 204, "POST _report of entity: 403 (204)")
+	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"element":"PartidaVenta"},"measures":[{"name":"n","expr":"count()"}]},"params":{}}')
+	do verifica(@@(r, "#status") == 404 && @@(r, "#body/error/code") == 201, "POST _report de un elemento no expuesto: 404 (201)")
+	cfg<"elements">: "Factura,Cliente,Producto,ProductoPriv"
+	cfg<"authorize">: "prueba.niega_v9002"
+	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"element":"ProductoPriv"},"action":"","measures":[{"name":"n","expr":"count()"}]},"params":{}}')
+	do verifica(@@(r, "#status") == 403 && @@(r, "#body/error/code") == 204, "POST _report pasa por la action de list (V9002): 403 (204)")
+	ref r = pide(cfg, "POST", "_report", "", "", "{}", '{"report":{"name":"adhoc","of":{"element":"Producto"},"measures":[{"name":"n","expr":"count()"}]},"params":{}}')
+	do verifica(@@(r, "#status") == 200, "POST _report de un elemento cuya list no tiene action: sin revisar privilegios")
+	ref rj = elem.report_json(cfg, from.json('{"name":"adhoc","of":{"entity":"producto"},"measures":[{"name":"n","expr":"count()"}]}'), from.json("{}"))
+	do verifica(@@(rj, "#ok") == 1, "elem.report_json desde DKL sigue aceptando of entity")
+	cfg<"authorize">: ""
+	cfg<"elements">: "Factura,Cliente,Producto"
 	ref r = pide(cfg, "GET", "_dashboard", "tablero", "", '{"period":"2000-01-01,2099-12-31"}', "")
 	ok = @@(r, "#status") == 200
 	if ok { ok = @@(r, "$body/data/period/from") == "2000-01-01" && list.count(@@(r, "&body/data/executions")) > 0 }

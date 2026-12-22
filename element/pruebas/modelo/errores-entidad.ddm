@@ -1,0 +1,16 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// dkl-ddm 1.5: un error de entidades se ubica en la línea que lo causa (antes, línea 0)
+model "eent"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "venta" : "TableModel"
+	{
+		@"folio" int unique
+	}
+	entity "pago" : "TableModel"
+	{
+		@"importe" decimal(14,2)
+		@"iventa" ref:"ventas"
+	}
+}

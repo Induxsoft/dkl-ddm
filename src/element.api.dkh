@@ -166,6 +166,43 @@ module "Endpoint REST de elementos:"
 		return 1
 	}
 
+	// POST /_report (1.5, T018): devuelve el error (con error.http) si el informe del cliente no se admite, o nulo.
+	// of entity: 403 (204); elemento fuera de cfg.elements: 404 (201); elemento sin list: 404 (202). Si list tiene
+	// action, el informe la lleva (en lugar de la que mande el cliente) y elem.report_json la pide a cfg.authorize.
+	elem.api.__report_cliente::&cfg, &rdef
+	{
+		if isnull(rdef) { return @null }
+		ref of = @@(rdef, "&of")
+		if isnull(of) { return @null }
+		if field.exist(of, "entity")
+		{
+			ref e1 = elem.api.__error(204, "Un informe enviado por HTTP solo puede ser «of element»: «of entity» lee la tabla sin el alcance de ningún elemento (declárelo en el modelo, con action)")
+			e1<"error/http">: 403
+			return e1
+		}
+		if not(field.exist(of, "element")) { return @null }
+		ee = @@(of, "$element")
+		permitidos = @@(cfg, "$elements")
+		if permitidos != "" && not(isanyword(tolower(ee), tolower(permitidos)))
+		{
+			ref e2 = elem.api.__error(201, "El elemento '" + ee + "' no está expuesto")
+			e2<"error/http">: 404
+			return e2
+		}
+		ref S = elem.model(cfg)
+		if not(field.exist(@@(S, "&elements"), ee)) { return @null }
+		ref ops = @@(S, "&elements/" + ee + "/operations")
+		if not(field.exist(ops, "list"))
+		{
+			ref e3 = elem.api.__error(202, "El elemento '" + ee + "' no tiene la operación list: no admite informes por HTTP")
+			e3<"error/http">: 404
+			return e3
+		}
+		la = @@(ops, "$list/action")
+		if la != "" { rdef<"action">: la }
+		return @null
+	}
+
 	// Informes, tableros e indicadores (rutas propias: _report y _dashboard)
 	elem.api.__views::&cfg, metodo, what, name, op, &get
 	{
@@ -182,7 +219,16 @@ module "Endpoint REST de elementos:"
 			ref body = from.json(@@(@http_context, "$request/POST_STRING"))
 			ref bp = @@(body, "&params")
 			if isnull(bp) { ref bp = record.create() }
-			ref res = elem.report_json(cfg, @@(body, "&report"), bp)
+			ref rdef = @@(body, "&report")
+			// 1.5 (T018): un informe escrito por el cliente solo es of element, de un elemento expuesto, y pasa por la
+			// action de su list. Los declarados en el modelo y elem.report_json desde DKL no cambian.
+			ref veto = elem.api.__report_cliente(cfg, rdef)
+			if not(isnull(veto))
+			{
+				do elem.api.__json(veto, @@(veto, "#error/http"))
+				return 0
+			}
+			ref res = elem.report_json(cfg, rdef, bp)
 		}
 		if what == "_dashboard" && metodo == "GET"
 		{

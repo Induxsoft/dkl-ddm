@@ -18,6 +18,18 @@ k=$(cd "$AQUI/modelo" && "$DKL" ../../../src/element.validar.dkl modelo=errores-
 if [ "$k" = "8 [104, 112, 113]" ]; then echo "OK     8 errores de expose/hide (104, 112, 113)"; else echo "FALLA  expose/hide: se esperaban 8 errores (104, 112, 113) y hubo $k"; fallas=$((fallas+1)); fi
 v=$(cd "$AQUI/modelo" && "$DKL" ../../../src/element.validar.dkl modelo=errores-vistas.ddm formato=json -hide-log | head -1 | python3 -c 'import json,sys; e=json.load(sys.stdin)["errors"]; print(len(e), sorted(set(x["code"] for x in e)))')
 if [ "$v" = "12 [104, 111, 118, 124, 125]" ]; then echo "OK     12 errores de informes y tableros (104, 111, 118, 124, 125)"; else echo "FALLA  informes y tableros: se esperaban 12 errores (104, 111, 118, 124, 125) y hubo $v"; fallas=$((fallas+1)); fi
+# 1.5: folio sin índice único (132, aviso 144 en externa), compute que usa un valor aún no calculado (133) y líneas
+# exactas (repetidos en la segunda aparición, errores de entidad en su línea)
+lin() { (cd "$AQUI/modelo" && "$DKL" ../../../src/element.validar.dkl modelo=$1 formato=json -hide-log | head -1 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(" ".join("%s:%s" % (x["line"], x["code"]) for x in d["errors"]+d["warnings"] if x["code"] != 143))'); }
+esp="52:132 58:132 63:132 83:133 88:133 100:133 68:144"
+r=$(lin errores-15.ddm)
+if [ "$r" = "$esp" ]; then echo "OK     1.5: folio sin índice y orden de compute ($r)"; else echo "FALLA  1.5: se esperaba '$esp' y hubo '$r'"; fallas=$((fallas+1)); fi
+r=$(lin errores-entidad.ddm)
+if [ "$r" = "14:103" ]; then echo "OK     1.5: error de entidad en su línea (14)"; else echo "FALLA  1.5: error de entidad: se esperaba 14:103 y hubo '$r'"; fallas=$((fallas+1)); fi
+r=$(lin errores-vistas.ddm | tr ' ' '\n' | grep ':118$' | tr '\n' ' ')
+if [ "$r" = "47:118 " ]; then echo "OK     1.5: informe repetido en su segunda aparición (47)"; else echo "FALLA  1.5: informe repetido: hubo '$r'"; fallas=$((fallas+1)); fi
+r=$(lin errores.ddm | tr ' ' '\n' | grep -E ':(110|121)$' | tr '\n' ' ')
+if [ "$r" = "42:110 52:121 57:121 " ]; then echo "OK     1.5: clave y expresiones en su línea"; else echo "FALLA  1.5: líneas de errores.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
 echo "== 2b. conversión JSON a XML (element.xml.dkh)"
 x=$(cd "$AQUI/xml" && mkdir -p out && DEVKRON_CULTURE=es-MX "$DKL" prueba-xml.dkl -hide-log 2>&1 | grep "^Pasan:" || echo "sin resumen (error)")
 echo "   $x"

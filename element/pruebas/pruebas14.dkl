@@ -425,6 +425,9 @@ program "pruebas-element-14"
 	ref b = exito(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"folio\":\"MANUAL\",\"cliente\":\"C3\",\"vendedor\":3,\"partidas\":[{\"almacen\":1,\"producto\":\"P1\",\"cantidad\":1,\"precio\":5}]}", "documento 2 con folio capturado")
 	do igual(b, "data/folio", "MANUAL", "folio optional respeta lo capturado")
 	do num(b, "data/vendedor", 3, "ifnull(vendedor, …) respeta lo capturado")
+	// 1.5 (T016): el folio capturado repetido no es una alta simultánea: reintentar no sirve, queda el error de duplicado
+	ref bd = run(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"folio\":\"MANUAL\",\"cliente\":\"C3\"}")
+	do verifica(@@(bd, "#ok") == 0 && @@(bd, "#error/code") != 224, "folio capturado repetido: error de duplicado, no 224 (obtuvo " + str(@@(bd, "#error/code")) + ")")
 	@quien = "beto"
 	ref c = exito(cfg, "V14Doc", "create", "{}", "{\"serie\":\"A\",\"cliente\":\"C1\"}", "documento 3")
 	do igual(c, "data/folio", "A-0002", "el folio sigue con su prefijo")

@@ -56,6 +56,17 @@ program "pruebas-element"
 		return 1
 	}
 
+	// 1.5 (T016): otra alta «simultánea» que gana el folio que el motor acaba de asignar (misma transacción)
+	prueba.carrera::&ctx
+	{
+		ref db = @@(ctx, "&database")
+		new qp {}
+		qp<"c">: @@(ctx, "$doc/clave")
+		qp<"g">: md5("carrera" + @@(ctx, "$doc/clave"))
+		do dbr.execute(db, "INSERT INTO cotizacion (clave, serie, icliente, importe, sys_guid, sys_timestamp) SELECT @c, 'R', sys_pk, 1, @g, sys_timestamp FROM cliente WHERE codigo = 'C1'", qp)
+		return 1
+	}
+
 	prueba.rechazar::&ctx
 	{
 		return 0
@@ -293,6 +304,15 @@ program "pruebas-element"
 	ref r = exito(cfg, "Cotizacion", "create", "{}", '{"serie":"Q","importe":20000,"cliente":{"codigo":"C1"}}', "segunda Cotizacion")
 	do verifica(@@(r, "$data/clave") == "COT-00002", "folio consecutivo COT-00002")
 	idq2 = @@(r, "#data/sys_pk")
+	// 1.5 (T016): el folio que asignó el motor choca con el índice único: se deshace y se pide reintentar (224, 409)
+	nq = cuenta(cfg, "SELECT COUNT(*) FROM cotizacion")
+	ref r = falla_con(cfg, "CotizacionCarrera", "create", "{}", '{"serie":"Q","importe":7,"cliente":{"codigo":"C1"}}', 224, "folio del motor tomado por otra alta: 224")
+	do verifica(@@(r, "$error/message") == "Operación simultánea rechazada, por favor reintente", "mensaje de alta simultánea")
+	do verifica(elem.http_status(r) == 409, "alta simultánea: HTTP 409")
+	do verifica(cuenta(cfg, "SELECT COUNT(*) FROM cotizacion") == nq, "alta simultánea: se deshizo todo (también lo del gancho)")
+	ref r = exito(cfg, "Cotizacion", "create", "{}", '{"serie":"Q","importe":3,"cliente":{"codigo":"C1"}}', "reintento del cliente")
+	do verifica(@@(r, "$data/clave") == "COT-00003", "el reintento toma el folio siguiente (obtuvo " + @@(r, "$data/clave") + ")")
+	ref r = falla_con(cfg, "Cotizacion", "create", "{}", '{"importe":5,"cliente":{"codigo":"C1"}}', 210, "otro error en un alta con folio del motor: sigue siendo el suyo")
 	ref r = falla_con(cfg, "Cotizacion", "create", "{}", '{"importe":5,"cliente":{"codigo":"C1"}}', 210, "require serie")
 	do verifica(@@(r, "$error/message") == "La serie es obligatoria", "mensaje declarado de require")
 	ref r = falla_con(cfg, "Cotizacion", "create", "{}", '{"serie":"Q","importe":0,"cliente":{"codigo":"C1"}}', 210, "check importe > 0")

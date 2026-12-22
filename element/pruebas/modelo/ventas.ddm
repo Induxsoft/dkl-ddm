@@ -253,6 +253,24 @@ model "ddmelem_prueba"
 		key "codigo"
 	}
 
+	// 1.5 (T016): alta simultánea simulada; el gancho init inserta otra cotización con el folio que tomó el motor
+	element "CotizacionCarrera" : "Cotizacion"
+	{
+		operation "create"
+		{
+			init do prueba.carrera
+		}
+	}
+
+	// 1.5 (T018): un informe del cliente por POST /_report pasa por la action de list del elemento
+	element "ProductoPriv" of "producto"
+	{
+		key "codigo"
+		operation "list" action "V9002"
+		{
+		}
+	}
+
 	// Perspectivas (1.2, ESPEC §3.17): expose y hide sobre las mismas tablas
 	element "ClienteApi" of "cliente"
 	{

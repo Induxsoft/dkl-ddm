@@ -18,6 +18,11 @@ OK     GET _report con params=<json> y nombre con punto
 OK     _report inexistente: 404 (213)
 OK     periodo inválido: 400 (218)
 OK     POST _report con la definición en JSON
+OK     POST _report of entity: 403 (204)
+OK     POST _report de un elemento no expuesto: 404 (201)
+OK     POST _report pasa por la action de list (V9002): 403 (204)
+OK     POST _report de un elemento cuya list no tiene action: sin revisar privilegios
+OK     elem.report_json desde DKL sigue aceptando of entity
 OK     GET _dashboard/tablero: plan con el periodo pedido
 OK     GET _dashboard/tablero/k1: valor del indicador
 OK     indicador por título en minúsculas (como lo entrega el enrutador)
@@ -27,5 +32,5 @@ OK     formato=xml del tablero (plan, ejecuciones y valores), muestra=1
 OK     formato=xml de un indicador
 OK     formato=xml en list
 OK     formato=xml en read (muestra=1, con campos nulos)
-Pasan: 29  Fallan: 0
+Pasan: 34  Fallan: 0
 

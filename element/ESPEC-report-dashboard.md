@@ -75,6 +75,13 @@ Igual que hoy (`ESPEC.md` §11.5–§11.6): `sum`, `count`, `min`, `max`, `avg` 
 
 Un informe puede llegar también como JSON en tiempo de ejecución (asistente de consultas, informes guardados como dato), con exactamente la misma estructura que la forma `.ddm`. Se valida contra el elemento o la entidad igual que al cargar. Límites configurables de renglones y tiempo.
 
+**Por HTTP (`POST /_report`, 1.5, `dkl-ddm_qa` T018).** Un informe escrito por el cliente no tiene quien le ponga `action`, así que el endpoint lo limita a lo que el cliente ya puede ver por la lista:
+
+- Solo `"of": {"element": "…"}`. `"of": {"entity": "…"}` responde **403** (código 204): leería la tabla sin `own`, `where`, `fixed`, `hide` ni privilegio.
+- El elemento debe estar en `cfg.elements` (si la lista no es `""`); si no, **404** (201), como las demás rutas. Si no tiene `list`, **404** (202).
+- Si la operación `list` del elemento tiene `action`, el informe la lleva (reemplaza la que mande el cliente) y pasa por `cfg.authorize`: sin privilegio, **403** (204).
+- Desde DKL, `elem.report_json(cfg, def, params)` no cambia: acepta `of entity` y no revisa `cfg.elements`, porque la definición la escribe el programa. Los informes declarados en el modelo (`GET /_report/<nombre>`) tampoco cambian.
+
 ### 3.7 `report … from sql`: informe sobre una consulta escrita a mano (1.4, D113)
 
 Para lo que `measure` y `group` no expresan (saldos a una fecha, movimientos de varias tablas unidas, funciones de ventana). Es la salida declarada: el informe conserva parámetros, privilegio, límites, caché, tablero, XML y CSV.

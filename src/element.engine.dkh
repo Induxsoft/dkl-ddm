@@ -1795,11 +1795,65 @@ module "Motor de elementos:"
 			if @@(fo, "#optional") { asigna = elem.__vacio(doc, @@(fo, "$name")) }
 			if asigna
 			{
+				// 1.5 (T016): el motor toma el folio; si el alta choca por su índice único o por un interbloqueo,
+				// elem.run responde 224 (409) para que el cliente reintente
+				do elem.__folio_marca(env, E, fo, "")
 				if @@(fo, "$mask") != "" { do elem.__cb_mask(env, fo, doc) }
 				else { do elem.__folio1(env, E, fo, doc, eng) }
+				do elem.__folio_marca(env, E, fo, @@(doc, "$" + @@(fo, "$name")))
 			}
 		}
 		return 1
+	}
+
+	// Lo que identifica en un error de la base al folio que asignó el motor: su columna, los índices únicos que la
+	// llevan y su valor (entre comillas o paréntesis, como lo citan los motores)
+	elem.__folio_marca::&env, &E, &fo, valor
+	{
+		if not(field.exist(env, "folio_auto")) { env<"folio_auto*">: list.create() }
+		ref fa = @@(env, "&folio_auto")
+		col = @@(fo, "$column")
+		if valor == ""
+		{
+			do list.addstr(fa, col)
+			ref ixs = @@(env, "&entities/" + @@(E, "$entity") + "/indexes")
+			if not(isnull(ixs))
+			{
+				ref ixn = list.create_from_fields(ixs)
+				for i = 0; i < list.count(ixn)
+				{
+					ref ix = @@(ixs, "&" + list.str(ixn, i))
+					if @@(ix, "#unique") && elem.__inlist(@@(ix, "&columns"), col) { do list.addstr(fa, list.str(ixn, i)) }
+				}
+			}
+			return 1
+		}
+		do list.addstr(fa, "'" + valor + "'")
+		do list.addstr(fa, "(" + valor + ")")
+		do list.addstr(fa, ", " + valor + ")")
+		do list.addstr(fa, "= " + valor + ")")
+		return 1
+	}
+
+	// ¿El error es del folio que asignó el motor? Interbloqueo (en cualquier motor) o violación de un índice único
+	// que el mensaje relaciona con el folio. Un folio capturado por el usuario (optional) no se marca: su duplicado
+	// sigue siendo el error de siempre.
+	elem.__folio_choque::&env, msg
+	{
+		if not(field.exist(env, "folio_auto")) { return @false }
+		if findstr(msg, "deadlock") >= 0 || findstr(msg, "lock conflict") >= 0 || findstr(msg, "update conflicts with concurrent update") >= 0 { return @true }
+		if findstr(msg, "duplicate") < 0 && findstr(msg, "unique") < 0 { return @false }
+		ref fa = @@(env, "&folio_auto")
+		for i = 0; i < list.count(fa)
+		{
+			if findstr(msg, list.str(fa, i)) >= 0 { return @true }
+		}
+		return @false
+		exception
+		{
+			do pop_exception()
+			return @false
+		}
 	}
 
 	elem.__folio1::&env, &E, &fo, &doc, eng
@@ -6151,6 +6205,12 @@ module "Motor de elementos:"
 			new er {}
 			er<"code">: elem.__errcode(msg)
 			er<"message">: elem.__errmsg(msg)
+			// 1.5 (T016, ESPEC §3.13): alta simultánea que perdió el folio asignado por el motor; ya se deshizo
+			if elem.__folio_choque(env, msg)
+			{
+				er<"code">: 224
+				er<"message">: "Operación simultánea rechazada, por favor reintente"
+			}
 			// código HTTP elegido por un gancho: "{409} texto"
 			em = @@(er, "$message")
 			ek = findstr(em, "} ")
@@ -6178,7 +6238,7 @@ module "Motor de elementos:"
 		c = @@(res, "#error/code")
 		if field.exist(@@(res, "&error"), "http") { return @@(res, "#error/http") }
 		if isanyword(str(c), "201,202,205") { return 404 }
-		if isanyword(str(c), "203,206,212") { return 409 }
+		if isanyword(str(c), "203,206,212,224") { return 409 }
 		if c == 204 || c == 215 { return 403 }
 		if c == 213 { return 404 }
 		if c == 220 || c == 222 { return 422 }

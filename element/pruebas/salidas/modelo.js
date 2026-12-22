@@ -313,6 +313,58 @@ export class Producto {
   }
 }
 
+export class CotizacionCarrera {
+  static schema = {"entity":"cotizacion","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"clave":{"type":"string","size":20,"required":0,"protected":1},"serie":{"type":"string","size":5,"required":0,"protected":0},"importe":{"type":"decimal","scale":2,"required":0,"protected":0},"aprobada":{"type":"bool","required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver","clave"],"keys":[["clave"]],"fixed":{},"virtuals":{},"computes":{},"refs":{"cliente":{"entity":"cliente","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0}},"protected":["sys_pk","sys_guid"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"parts":{},"collections":{"lineas":{"entity":"dcotizacion","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"concepto":{"type":"string","size":60,"required":0,"protected":0},"precio":{"type":"decimal","scale":2,"required":0,"protected":1}},"protected":["sys_pk","sys_guid","sys_recver","precio"],"keys":[["sys_guid"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{}}},"name":"CotizacionCarrera","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null},"aprobar":{"standard":0,"write":1,"action":"","when":{"field":"aprobada","in":[0]}}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {'lineas': {computes: [], virtuals: [], collections: {}}}};
+  constructor(data) {
+    Object.assign(this, _blank(CotizacionCarrera.schema), _copy(data || {}));
+  }
+  static blank() { return new CotizacionCarrera(); }
+  static from(json) { return new CotizacionCarrera(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return CotizacionCarrera.schema.protected.slice(); }
+  get protectedFields() { return CotizacionCarrera.protectedFields; }
+  toJSON() { return _plain(this, CotizacionCarrera.schema); }
+  canDo(op) {
+    const o = CotizacionCarrera.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, CotizacionCarrera.calc);
+    _virtuals(this, CotizacionCarrera.calc);
+    return this;
+  }
+}
+
+export class ProductoPriv {
+  static schema = {"entity":"producto","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0},"descripcion":{"type":"string","size":100,"required":0,"protected":0},"precio":{"type":"decimal","scale":2,"required":0,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{},"name":"ProductoPriv","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"V9002","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
+  static calc = {computes: [], virtuals: [], collections: {}};
+  constructor(data) {
+    Object.assign(this, _blank(ProductoPriv.schema), _copy(data || {}));
+  }
+  static blank() { return new ProductoPriv(); }
+  static from(json) { return new ProductoPriv(typeof json === 'string' ? JSON.parse(json) : json); }
+  static get protectedFields() { return ProductoPriv.schema.protected.slice(); }
+  get protectedFields() { return ProductoPriv.protectedFields; }
+  toJSON() { return _plain(this, ProductoPriv.schema); }
+  canDo(op) {
+    const o = ProductoPriv.schema.operations[op];
+    if (!o) return false;
+    if (!o.when) return true;
+    const v = this[o.when.field];
+    if (v === null || v === undefined || v === '') return !!o.when.nullok;
+    return o.when.in.some((x) => x == v);
+  }
+  recalc() {
+    _computes(this, ProductoPriv.calc);
+    _virtuals(this, ProductoPriv.calc);
+    return this;
+  }
+}
+
 export class ClienteApi {
   static schema = {"entity":"cliente","fields":{"sys_pk":{"type":"int","required":0,"protected":1},"sys_guid":{"type":"string","size":32,"required":1,"protected":1},"sys_recver":{"type":"int","required":0,"protected":1},"codigo":{"type":"string","size":20,"required":1,"protected":0},"nombre":{"type":"string","size":100,"required":1,"protected":0}},"protected":["sys_pk","sys_guid","sys_recver"],"keys":[["codigo"]],"fixed":{},"virtuals":{},"computes":{},"refs":{},"parts":{},"collections":{},"name":"ClienteApi","operations":{"create":{"standard":1,"write":1,"action":"","when":null},"read":{"standard":1,"write":0,"action":"","when":null},"update":{"standard":1,"write":1,"action":"","when":null},"delete":{"standard":1,"write":1,"action":"","when":null},"list":{"standard":1,"write":0,"action":"","when":null},"blank":{"standard":1,"write":0,"action":"","when":null},"save":{"standard":1,"write":1,"action":"","when":null}},"untranslated":[]};
   static calc = {computes: [], virtuals: [], collections: {}};
