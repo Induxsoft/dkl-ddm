@@ -4673,8 +4673,13 @@ module "Motor de elementos:"
 		ref dbx = @@(env, "&db")
 		eng = @@(env, "$eng")
 		uno = "(SELECT 1 AS uno" + elem.q.__dual(eng) + ") elem_uno"
+		src = "(" + cte + main + ")"
+		// MySQL: si la subconsulta se funde con el LEFT JOIN, sus expresiones no nulas (IFNULL(x,'…'), IF(…,'a','b'))
+		// siguen declaradas NOT NULL en el renglón vacío y la tabla falla con «Failed to enable constraints».
+		// Con LIMIT 0 la subconsulta no se funde (y no se ejecuta): las columnas llegan como nulables.
+		if eng == "MY_SQL" { src = "(SELECT elem_in.* FROM " + src + " elem_in LIMIT 0)" }
 		if eng == "SQL_SERVER" && cte != "" { sql = cte + ", elem_src AS (" + main + ") SELECT elem_src.* FROM " + uno + " LEFT JOIN elem_src ON 1 = 0" }
-		else { sql = "SELECT elem_src.* FROM " + uno + " LEFT JOIN (" + cte + main + ") elem_src ON 1 = 0" }
+		else { sql = "SELECT elem_src.* FROM " + uno + " LEFT JOIN " + src + " elem_src ON 1 = 0" }
 		ref t = dbr.table(dbx, sql, qp)
 		return elem.__sql_tcols(eng, t)
 	}

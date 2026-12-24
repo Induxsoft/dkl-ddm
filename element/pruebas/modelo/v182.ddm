@@ -1,0 +1,48 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_v182"
+{
+	// Modelo de pruebas de dkl-ddm 1.8.2 (pruebas182.dkl): columnas de un report from sql cuya consulta trae
+	// expresiones que el motor declara no nulas (COALESCE con una constante, CASE con constantes). Datos ficticios.
+	#include "induxsoft.abstracts.ddm"
+
+	entity "r182_cat" : "TableModel"
+	{
+		@"codigo" string(10) unique required
+		@"nombre" string(40)
+		@"activo" int
+	}
+
+	entity "r182_mov" : "TableModel"
+	{
+		@"icat" ref:"r182_cat" required
+		@"importe" decimal(12,2)
+	}
+
+	element "r182.cat" of "r182_cat"
+	{
+		key "codigo"
+	}
+
+	element "r182.mov" of "r182_mov"
+	{
+		@"icat" as "cat" : "codigo"
+		{
+			key "codigo"
+		}
+	}
+
+	report "r182.plano" from sql "SELECT c.codigo, COALESCE(c.nombre, '(Sin nombre)') AS nombre, CASE WHEN c.activo = 1 THEN 'Activo' ELSE 'Inactivo' END AS estado, m.importe FROM r182_cat c INNER JOIN r182_mov m ON m.icat = c.sys_pk WHERE m.importe > @minimo ORDER BY c.codigo, m.importe"
+	{
+		param "minimo" number
+	}
+
+	report "r182.agrupado" from sql "SELECT c.codigo, COALESCE(c.nombre, '(Sin nombre)') AS nombre, CASE WHEN c.activo = 1 THEN 'Activo' ELSE 'Inactivo' END AS estado, m.importe FROM r182_cat c INNER JOIN r182_mov m ON m.icat = c.sys_pk WHERE m.importe > @minimo"
+	{
+		param "minimo" number
+		group "estado"
+		measure "importe" = "sum(importe)"
+		measure "partidas" = "count()"
+		order "-importe"
+	}
+}

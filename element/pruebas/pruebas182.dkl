@@ -1,0 +1,101 @@
+#include "dkli.dkh"
+#!
+program "pruebas de dkl-ddm 1.8.2 (columnas de report from sql)"
+{
+	// Columnas de un report from sql cuando la consulta trae expresiones que el motor declara no nulas (COALESCE o
+	// CASE con constantes): sin renglones (columns) y con group/measure. Antes: «Failed to enable constraints» al
+	// leer el renglón vacío de las columnas. Uso: dkl pruebas182.dkl db=<conexión> model=v182.ddm [engine=<motor>]
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+	#include "../../src/element.sample.dkh"
+	#include "../../src/element.xml.dkh"
+	#include "../../src/element.api.dkh"
+
+	@pasan = 0
+	@fallas = 0
+
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	run::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		if not(@@(res, "#ok")) { do print("        " + el + " " + op + ": " + to.json(res)) }
+		return res
+	}
+
+	rep::&cfg, nombre, p
+	{
+		ref res = elem.report(cfg, nombre, from.json(p))
+		if not(@@(res, "#ok")) { do print("        " + nombre + ": " + to.json(res)) }
+		return res
+	}
+
+	// nombres de las columnas de la respuesta, separados por coma
+	cols::&d
+	{
+		s = ""
+		ref cl = @@(d, "&columns")
+		if isnull(cl) { return "" }
+		for i = 0; i < list.count(cl)
+		{
+			if s != "" { s = s + "," }
+			s = s + tolower(@@(list.obj(cl, i), "$name"))
+		}
+		return s
+	}
+
+	n2::v
+	{
+		return round(v * 100, 0) / 100
+	}
+
+	ref args = commandline("=")
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	if @@(args, "$engine") != "" { cfg<"engine">: @@(args, "$engine") }
+	cfg<"report_cache">: 0
+	eng = @@(cfg, "$engine")
+	do print("motor: " + eng)
+
+	do print("== datos")
+	do run(cfg, "r182.cat", "create", "{}", "{\"codigo\":\"A\",\"nombre\":\"Uno\",\"activo\":1}")
+	do run(cfg, "r182.cat", "create", "{}", "{\"codigo\":\"B\",\"nombre\":null,\"activo\":0}")
+	do run(cfg, "r182.mov", "create", "{}", "{\"importe\":10,\"cat\":{\"codigo\":\"A\"}}")
+	do run(cfg, "r182.mov", "create", "{}", "{\"importe\":5.5,\"cat\":{\"codigo\":\"A\"}}")
+	do run(cfg, "r182.mov", "create", "{}", "{\"importe\":7,\"cat\":{\"codigo\":\"B\"}}")
+
+	do print("== 1. sin group: columnas aunque no haya renglones")
+	ref r = rep(cfg, "r182.plano", "{\"minimo\":0}")
+	do verifica(@@(r, "#ok") == 1 && list.count(@@(r, "&data/rows")) == 3, "plano con renglones: 3")
+	do verifica(cols(@@(r, "&data")) == "codigo,nombre,estado,importe", "plano con renglones: columnas (" + cols(@@(r, "&data")) + ")")
+	ref r = rep(cfg, "r182.plano", "{\"minimo\":1000}")
+	do verifica(@@(r, "#ok") == 1 && list.count(@@(r, "&data/rows")) == 0, "plano sin renglones: ok, 0 renglones")
+	do verifica(cols(@@(r, "&data")) == "codigo,nombre,estado,importe", "plano sin renglones: columnas (" + cols(@@(r, "&data")) + ")")
+
+	do print("== 2. con group y measure")
+	ref r = rep(cfg, "r182.agrupado", "{\"minimo\":0}")
+	do verifica(@@(r, "#ok") == 1, "agrupado con renglones: ok")
+	ref d = @@(r, "&data")
+	do verifica(n2(@@(d, "#totals/importe")) == 22.5 && n2(@@(d, "#totals/partidas")) == 3, "agrupado: importe 22.5 y 3 partidas")
+	ref r = rep(cfg, "r182.agrupado", "{\"minimo\":1000}")
+	do verifica(@@(r, "#ok") == 1, "agrupado sin renglones: ok")
+
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+}

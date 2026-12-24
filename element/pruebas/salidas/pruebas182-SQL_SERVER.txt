@@ -1,0 +1,13 @@
+motor: SQL_SERVER
+== datos
+== 1. sin group: columnas aunque no haya renglones
+OK     plano con renglones: 3
+OK     plano con renglones: columnas (codigo,nombre,estado,importe)
+OK     plano sin renglones: ok, 0 renglones
+OK     plano sin renglones: columnas (codigo,nombre,estado,importe)
+== 2. con group y measure
+OK     agrupado con renglones: ok
+OK     agrupado: importe 22.5 y 3 partidas
+OK     agrupado sin renglones: ok
+Pasan: 7  Fallan: 0
+
