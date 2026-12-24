@@ -164,16 +164,16 @@ OK     order "-total" por omisión: primero el mayor (70)
 OK     order de la petición gana
 OK     order de la petición reemplaza el declarado
 OK     summary by cliente: 2 grupos
-OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"191d903bdf0946e6a7dfc61e9ff92e54","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
+OK     grupo C1: llave con código, 2 ventas, 35.99 ({"key":{"sys_pk":1,"sys_guid":"3a83c74b22794e40b6959f306fcfee20","codigo":"C1"},"por_cliente":35.99,"ventas_cliente":2})
 OK     grupo C2: 70
 OK     summary sin by: total general 105.99 y count(documento = 7) = 3
 OK     virtual hours/days viajan en list
 OK     hours/days con fecha fija
 OK     days(today(), fecha) = 356 (obtuvo 356)
-OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8541.324444444444444444444444)
+OK     hours(now(), fecha) ≈ días × 24 − 8 (obtuvo 8546.263333333333333333333333)
 OK     list de renglones con summary by ruta de referencia
 OK     summary by venta.cliente: 2 grupos
-OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"191d903bdf0946e6a7dfc61e9ff92e54","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"6490ccb85f5345e5ac8c45874b218bc5","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
+OK     venta.cliente C1: importe = suma en SQL ([{"key":{"sys_pk":1,"sys_guid":"3a83c74b22794e40b6959f306fcfee20","codigo":"C1","nombre":"Distribuidora del Sur"},"importe":106.99,"renglones":7},{"key":{"sys_pk":2,"sys_guid":"89fb4d31acca45d990e22950d5e57058","codigo":"C2","nombre":"Abarrotes Norte"},"importe":91.00,"renglones":2}])
 OK     summary by campo escalar (producto.codigo): llave P1
 OK     hours() con ruta venta.fecha en list
 OK     order por omisión producto.codigo
@@ -193,6 +193,10 @@ OK     report con un rango explícito sin datos
 OK     rango explícito: totales en 0
 OK     report con param de igualdad
 OK     param de igualdad: solo el cliente C1 (95.49)
+OK     1.8.3: periodo como lista
+OK     1.8.3: periodo como lista = como cadena (95.49)
+OK     1.8.3: periodo como lista de una fecha [218]
+OK     1.8.3: el mensaje pide dos fechas
 OK     report of entity (sin elemento)
 OK     of entity: total = SQL (197.99) y un renglón por cliente (2)
 OK     of entity: la referencia sale como objeto con las columnas de la entidad referida (C1 — Distribuidora del Sur)
@@ -275,5 +279,5 @@ OK     elemento inexistente [201]
 OK     elemento abstracto [201]
 OK     operación inexistente [202]
 
-Pasan: 257  Fallan: 0
+Pasan: 261  Fallan: 0
 
