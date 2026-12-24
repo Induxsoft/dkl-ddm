@@ -1,0 +1,27 @@
+// 1.6.1: title y note de un element (ESPEC §3.24)
+#include "ddm.dkh"
+#include "element.dkh"
+
+model "titulo"
+{
+	entity "cliente"
+	{
+		@"sys_pk" int key
+		@"codigo" string(20)
+	}
+	element "t.base" of "cliente" title "Base"
+	{
+		note "Nota de la base"
+	}
+	element "t.cliente" : "t.base" title "Clientes"
+	{
+		note "Quién compra. bloquear: deja de venderle; cambia datos."
+		operation "bloquear" { }
+	}
+	element "t.hereda" : "t.base" { }
+	element "t.lectura" of "cliente" readonly title "Consulta" { }
+	abstract element "t.abs" of "cliente" title "Abstracto" { }
+	abstract element "t.absro" of "cliente" readonly title "Abstracto RO" { }
+	element "t.completo" of "cliente" : "t.abs" readonly title "Completo" { }
+	element "t.sin" of "cliente" { }
+}

@@ -1,0 +1,33 @@
+// titulo.dkl — 1.6.1: title y note de un element. Se corre desde modelo/: dkl ../titulo.dkl
+#include "dkli.dkh"
+#!
+program "titulo"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/ddm-element.dkh"
+	@pasan = 0
+	@fallan = 0
+	revisa::S, name, title, note
+	{
+		ref E = elem.element(S, name)
+		ref m = elem.client_meta(S, name)
+		ok = field.dstr(E, "title", "(no)") == title && field.dstr(E, "note", "(no)") == note && field.dstr(m, "title", "(no)") == title && field.dstr(m, "note", "(no)") == note
+		if ok { @pasan = @pasan + 1 } else { @fallan = @fallan + 1 }
+		do print(ifstr(ok, "OK     ", "FALLA  ") + name + ": '" + field.dstr(E, "title", "(no)") + "' / '" + field.dstr(E, "note", "(no)") + "'")
+		return 1
+		exception
+		{
+			@fallan = @fallan + 1
+			do print("FALLA  " + name + ": " + last_error())
+		}
+	}
+	ref S = elem.compile("titulo.ddm")
+	do revisa(S, "t.cliente", "Clientes", "Quién compra. bloquear: deja de venderle; cambia datos.")
+	do revisa(S, "t.hereda", "(no)", "(no)")
+	do revisa(S, "t.lectura", "Consulta", "(no)")
+	do revisa(S, "t.completo", "Completo", "(no)")
+	do revisa(S, "t.sin", "(no)", "(no)")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallan))
+}

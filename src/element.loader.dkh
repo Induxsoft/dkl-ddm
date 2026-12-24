@@ -2978,6 +2978,8 @@ module "Cargador de elementos DDM:"
 		E<"parents*">: elem.__words(@@(node, "$attributes/parents"))
 		E<"ancestors*">: @@(info, "&ancestors")
 		E<"file">: @@(node, "$__file")
+		// title y note (1.6.1): propios de cada elemento, no se heredan; solo están si se declararon
+		if trim(@@(node, "$attributes/title")) != "" { E<"title">: trim(@@(node, "$attributes/title")) }
 		E<"deletion">: "physical"
 		E<"view_only">: field.exist(@@(info, "&ro"), name)
 		ref inputs = record.create()
@@ -3104,13 +3106,14 @@ module "Cargador de elementos DDM:"
 				atf<"attachment">: @true
 				attach<atn + "*">: at
 			}
+			if dn == "note" && dfrom == name { E<"note">: trim(@@(d, "$attributes/text")) }
 			if dn == "order"
 			{
 				// order "-campo, otro": orden por omisión de list cuando la petición no trae order (ESPEC §11.4)
 				E<"order">: trim(@@(d, "$attributes/fields"))
 				if @@(E, "$order") == "" { do elem.__err(124, "order vacío en '" + dfrom + "'") }
 			}
-			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard,expose,hide,where,own,attachment"))
+			if not(isanyword(dn, "member,part,collection,key,input,protected,fixed,deletion,operation,compute,virtual,folio,default,summary,order,report,dashboard,expose,hide,where,own,attachment,note"))
 			{
 				do elem.__err(111, "Construcción '" + dn + "' no admitida en el elemento '" + name + "' (declarada en '" + dfrom + "')")
 			}

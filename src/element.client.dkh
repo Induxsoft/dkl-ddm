@@ -147,6 +147,8 @@ module "Descripción de elementos para el cliente:"
 		ref E = elem.element(S, name)
 		ref m = elem.client.__struct(S, E)
 		m<"name">: @@(E, "$name")
+		if field.exist(E, "title") { m<"title">: @@(E, "$title") }
+		if field.exist(E, "note") { m<"note">: @@(E, "$note") }
 		m<"keys*">: @@(E, "&keys")
 		ref ops = record.create()
 		ref os = @@(E, "&operations")

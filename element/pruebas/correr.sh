@@ -36,6 +36,11 @@ x=$(cd "$AQUI/modelo" && "$DKL" ../incluir.dkl -hide-log 2>&1); echo "$x" | grep
 echo "$x" | grep -q "Fallan: 0" || fallas=$((fallas+1))
 r=$(lin incluir/combinado.ddm)
 if [ "$r" = "" ]; then echo "OK     1.6: el validador acepta lo repetido por #include"; else echo "FALLA  1.6: incluir/combinado.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
+echo "== 2a'. title y note de un element (1.6.1)"
+x=$(cd "$AQUI/modelo" && "$DKL" ../titulo.dkl -hide-log 2>&1); echo "$x" | grep -v '^$'
+echo "$x" | grep -q "Pasan: 5  Fallan: 0" || fallas=$((fallas+1))
+r=$(lin titulo.ddm)
+if [ "$r" = "" ]; then echo "OK     1.6.1: el validador acepta title y note en un element"; else echo "FALLA  1.6.1: titulo.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
 echo "== 2b. conversión JSON a XML (element.xml.dkh)"
 x=$(cd "$AQUI/xml" && mkdir -p out && DEVKRON_CULTURE=es-MX "$DKL" prueba-xml.dkl -hide-log 2>&1 | grep "^Pasan:" || echo "sin resumen (error)")
 echo "   $x"

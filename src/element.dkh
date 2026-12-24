@@ -5,45 +5,78 @@
 // Cada construcción produce un nodo XML que el cargador (elem.loader.dkh) convierte a la forma canónica.
 
 // --- Declaración (element y su sinónimo provisional document) ---
+// title (1.6.1) va al final, como en report y dashboard; la descripción es su note (ESPEC §3.24)
 #def element(name) "element"
 #pattern element "element '@name'"
+#pattern element "element '@name' title '@title'"
 #pattern element "element '@name' of '@entity'"
+#pattern element "element '@name' of '@entity' title '@title'"
 #pattern element "element '@name' : '@parents'"
+#pattern element "element '@name' : '@parents' title '@title'"
 #pattern element "element '@name' of '@entity' : '@parents'"
+#pattern element "element '@name' of '@entity' : '@parents' title '@title'"
 #pattern element "document '@name'"
+#pattern element "document '@name' title '@title'"
 #pattern element "document '@name' of '@entity'"
+#pattern element "document '@name' of '@entity' title '@title'"
 #pattern element "document '@name' : '@parents'"
+#pattern element "document '@name' : '@parents' title '@title'"
 #pattern element "document '@name' of '@entity' : '@parents'"
+#pattern element "document '@name' of '@entity' : '@parents' title '@title'"
 
 #def abstractElement(name) "element" (abstract="1")
 #pattern abstractElement "abstract element '@name'"
+#pattern abstractElement "abstract element '@name' title '@title'"
 #pattern abstractElement "abstract element '@name' of '@entity'"
+#pattern abstractElement "abstract element '@name' of '@entity' title '@title'"
 #pattern abstractElement "abstract element '@name' : '@parents'"
+#pattern abstractElement "abstract element '@name' : '@parents' title '@title'"
 #pattern abstractElement "abstract element '@name' of '@entity' : '@parents'"
+#pattern abstractElement "abstract element '@name' of '@entity' : '@parents' title '@title'"
 #pattern abstractElement "abstract document '@name'"
+#pattern abstractElement "abstract document '@name' title '@title'"
 #pattern abstractElement "abstract document '@name' of '@entity'"
+#pattern abstractElement "abstract document '@name' of '@entity' title '@title'"
 #pattern abstractElement "abstract document '@name' : '@parents'"
+#pattern abstractElement "abstract document '@name' : '@parents' title '@title'"
 #pattern abstractElement "abstract document '@name' of '@entity' : '@parents'"
+#pattern abstractElement "abstract document '@name' of '@entity' : '@parents' title '@title'"
 
 // readonly (1.4, ESPEC §3.18): solo read, list y blank (y operaciones nowrite); lo hereda todo descendiente
 #def elementRO(name) "element" (readonly="1")
 #pattern elementRO "element '@name' readonly"
+#pattern elementRO "element '@name' readonly title '@title'"
 #pattern elementRO "element '@name' of '@entity' readonly"
+#pattern elementRO "element '@name' of '@entity' readonly title '@title'"
 #pattern elementRO "element '@name' : '@parents' readonly"
+#pattern elementRO "element '@name' : '@parents' readonly title '@title'"
 #pattern elementRO "element '@name' of '@entity' : '@parents' readonly"
+#pattern elementRO "element '@name' of '@entity' : '@parents' readonly title '@title'"
 #pattern elementRO "document '@name' readonly"
+#pattern elementRO "document '@name' readonly title '@title'"
 #pattern elementRO "document '@name' of '@entity' readonly"
+#pattern elementRO "document '@name' of '@entity' readonly title '@title'"
 #pattern elementRO "document '@name' : '@parents' readonly"
+#pattern elementRO "document '@name' : '@parents' readonly title '@title'"
 #pattern elementRO "document '@name' of '@entity' : '@parents' readonly"
+#pattern elementRO "document '@name' of '@entity' : '@parents' readonly title '@title'"
 #def abstractElementRO(name) "element" (abstract="1" readonly="1")
 #pattern abstractElementRO "abstract element '@name' readonly"
+#pattern abstractElementRO "abstract element '@name' readonly title '@title'"
 #pattern abstractElementRO "abstract element '@name' of '@entity' readonly"
+#pattern abstractElementRO "abstract element '@name' of '@entity' readonly title '@title'"
 #pattern abstractElementRO "abstract element '@name' : '@parents' readonly"
+#pattern abstractElementRO "abstract element '@name' : '@parents' readonly title '@title'"
 #pattern abstractElementRO "abstract element '@name' of '@entity' : '@parents' readonly"
+#pattern abstractElementRO "abstract element '@name' of '@entity' : '@parents' readonly title '@title'"
 #pattern abstractElementRO "abstract document '@name' readonly"
+#pattern abstractElementRO "abstract document '@name' readonly title '@title'"
 #pattern abstractElementRO "abstract document '@name' of '@entity' readonly"
+#pattern abstractElementRO "abstract document '@name' of '@entity' readonly title '@title'"
 #pattern abstractElementRO "abstract document '@name' : '@parents' readonly"
+#pattern abstractElementRO "abstract document '@name' : '@parents' readonly title '@title'"
 #pattern abstractElementRO "abstract document '@name' of '@entity' : '@parents' readonly"
+#pattern abstractElementRO "abstract document '@name' of '@entity' : '@parents' readonly title '@title'"
 
 // --- Miembros: alias y referencias como objetos ---
 #def member(name) "member"
@@ -307,7 +340,7 @@
 #pattern reportRange "filter '@field' range default '@period'"
 #pattern reportRange "filter '@field' range default '@period' title '@title'"
 
-// Nota («De dónde salen los datos», en lenguaje de negocio) de un informe o de un tablero
+// Nota («De dónde salen los datos», en lenguaje de negocio) de un informe o de un tablero; en un element (1.6.1), qué es y qué hacen sus operaciones
 #def reportNote(text) "note"
 #pattern reportNote "note '@text'"
 

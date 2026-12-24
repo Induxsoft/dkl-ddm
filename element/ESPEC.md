@@ -747,6 +747,20 @@ element "ventas.pedido_activo" of "pedido"
 - **Al crear**, el documento guardado debe quedar dentro; si no, **220** (HTTP 422) y se revierte. Otra operación sí puede sacarlo (cancelar un pedido de una lista de activos): se guarda y se devuelve.
 - Al crear, una clave que ya existe **fuera** del alcance sigue siendo **212**: la clave es de la tabla.
 
+### 3.24 `title` y `note`: qué es el elemento (1.6.1)
+
+```dkl
+element "logistica.orden" of "ordentraslado" title "Órdenes de traslado"
+{
+	note "Qué se mueve, en qué unidad y con qué operador. cargar: da salida al inventario y deja la orden en camino; cambia datos."
+}
+```
+
+- Igual que en `report` y `dashboard`: `title` al final del encabezado (también con `: "padre"`, `readonly` y `abstract`) y `note` en el cuerpo. Los dos son opcionales.
+- La `note` dice qué es y, si tiene operaciones propias, qué hace cada una y si cambia datos o solo consulta. Todo elemento se puede consultar, aunque no declare operaciones.
+- **No se heredan:** describen a ese elemento, no a sus descendientes.
+- El motor no los usa: viajan en la forma canónica (`title`, `note`, solo si se declararon), en `elem.client_meta` y en el índice de DDM de V12.
+
 ---
 
 ## 4. Expresiones (`compute`, `virtual`, `set`)
