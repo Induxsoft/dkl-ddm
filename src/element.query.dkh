@@ -463,6 +463,8 @@ module "Capa de consultas:"
 				s = s + ifstr(i == 0 && isnull(gs), " GROUP BY ", ", ") + list.str(gx, i)
 			}
 		}
+		// condición sobre los grupos (having de un informe, 1.7): ya traducida
+		if @@(q, "$having") != "" { s = s + " HAVING " + @@(q, "$having") }
 		hay_orden = @false
 		ref os = @@(q, "&order")
 		if not(isnull(os))

@@ -1,0 +1,231 @@
+#include "dkli.dkh"
+#!
+program "pruebas de dkl-ddm 1.7 (report)"
+{
+	// Lo nuevo de 1.7 en report: where del elemento sin subconsulta, una sola pasada, count(distinct), virtual en
+	// measure/where/group y having. Uso: dkl pruebas17.dkl db=<conexión> model=v17.ddm [engine=<motor>] adj=<carpeta>
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+	#include "../../src/element.sample.dkh"
+	#include "../../src/element.xml.dkh"
+
+	@pasan = 0
+	@fallas = 0
+
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	run::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		if not(@@(res, "#ok")) { do print("        " + el + " " + op + ": " + to.json(res)) }
+		return res
+	}
+
+	rep::&cfg, nombre, p
+	{
+		ref res = elem.report(cfg, nombre, from.json(p))
+		if not(@@(res, "#ok")) { do print("        " + nombre + ": " + to.json(res)) }
+		return @@(res, "&data")
+	}
+
+	// número con 2 decimales (los motores devuelven decimal o double)
+	n2::v
+	{
+		return round(v * 100, 0) / 100
+	}
+
+	igual::v, esperado, nombre
+	{
+		if not(verifica(n2(v) == n2(esperado), nombre)) { do print("        dio " + str(v) + ", se esperaba " + str(esperado)) }
+		return 1
+	}
+
+	// renglones del último nivel con su etiqueta y una medida: "C1 — Uno=75;C2 — Dos=300"
+	filas::&d, medida
+	{
+		s = ""
+		ref rl = @@(d, "&rows")
+		for i = 0; i < list.count(rl)
+		{
+			ref r = list.obj(rl, i)
+			if @@(r, "#level") == list.count(@@(d, "&groups"))
+			{
+				if s != "" { s = s + ";" }
+				s = s + @@(r, "$label") + "=" + str(n2(@@(r, "#" + medida)))
+			}
+		}
+		return s
+	}
+
+	// renglones de un nivel cualquiera (con subtotales), sin una medida: para comparar dos informes
+	sin::&d, medida
+	{
+		ref c = from.json(to.json(@@(d, "&rows")))
+		for i = 0; i < list.count(c)
+		{
+			if field.exist(list.obj(c, i), medida) { do field.remove(list.obj(c, i), medida) }
+		}
+		return to.json(c)
+	}
+
+	carga::texto, codigo, nombre
+	{
+		// el modelo v17 más un informe escrito al vuelo: debe rechazarse con el código dado (0 = carga)
+		base = file.rtext(@modelo)
+		k = findstr(base, "\treport ")
+		f = @adj + "/carga17-" + md5(nombre) + ".ddm"
+		do file.wtext(f, substring(base, 0, k) + texto + "\n}\n")
+		c = carga1(f)
+		if not(verifica(c == codigo, nombre + " [" + str(codigo) + "]")) { do print("        dio " + str(c) + ": " + @carga_msg) }
+		return 1
+	}
+
+	carga1::f
+	{
+		@carga_msg = ""
+		ref S = elem.compile(f)
+		ref V = elem.views.compile(f, S)
+		return 0
+		exception
+		{
+			@carga_msg = last_error()
+			do pop_exception()
+			return elem.__errcode(@carga_msg)
+		}
+	}
+
+	ref args = commandline("=")
+	@adj = @@(args, "$adj")
+	if @adj == "" { @adj = "/tmp" }
+	do dir.ensure(@adj)
+	@modelo = @@(args, "$model")
+	ref cfg = elem.config(@@(args, "$db"), @modelo, "")
+	if @@(args, "$engine") != "" { cfg<"engine">: @@(args, "$engine") }
+	cfg<"report_cache">: 0
+	ref traza = list.create()
+	cfg<"report_trace*">: traza
+	do print("motor: " + @@(cfg, "$engine"))
+
+	do print("== datos")
+	do run(cfg, "r17.cliente", "create", "{}", "{\"codigo\":\"C1\",\"nombre\":\"Uno\"}")
+	do run(cfg, "r17.cliente", "create", "{}", "{\"codigo\":\"C2\",\"nombre\":\"Dos\"}")
+	do run(cfg, "r17.cliente", "create", "{}", "{\"codigo\":\"C3\",\"nombre\":\"Tres\"}")
+	do run(cfg, "r17.venta", "create", "{}", "{\"folio\":1,\"fecha\":\"2026-03-01\",\"documento\":4,\"estado\":3,\"cliente\":{\"codigo\":\"C1\"},\"partidas\":[{\"producto\":\"A\",\"cantidad\":2,\"precio\":50,\"descuento\":0},{\"producto\":\"B\",\"cantidad\":1,\"precio\":30,\"descuento\":5}]}")
+	do run(cfg, "r17.venta", "create", "{}", "{\"folio\":2,\"fecha\":\"2026-03-02\",\"documento\":5,\"estado\":3,\"cliente\":{\"codigo\":\"C1\"},\"partidas\":[{\"producto\":\"A\",\"cantidad\":1,\"precio\":50,\"descuento\":0}]}")
+	do run(cfg, "r17.venta", "create", "{}", "{\"folio\":3,\"fecha\":\"2026-03-03\",\"documento\":4,\"estado\":3,\"cliente\":{\"codigo\":\"C2\"},\"partidas\":[{\"producto\":\"B\",\"cantidad\":10,\"precio\":30,\"descuento\":0}]}")
+	do run(cfg, "r17.venta", "create", "{}", "{\"folio\":4,\"fecha\":\"2026-03-04\",\"documento\":4,\"estado\":1,\"cliente\":{\"codigo\":\"C2\"},\"partidas\":[{\"producto\":\"A\",\"cantidad\":1,\"precio\":1000,\"descuento\":0}]}")
+	do run(cfg, "r17.venta", "create", "{}", "{\"folio\":5,\"fecha\":\"2026-03-05\",\"documento\":3,\"estado\":3,\"cliente\":null,\"partidas\":[{\"producto\":\"C\",\"cantidad\":1,\"precio\":80}]}")
+	do run(cfg, "r17.venta", "create", "{}", "{\"folio\":6,\"fecha\":\"2026-04-01\",\"documento\":6,\"estado\":3,\"cliente\":{\"codigo\":\"C3\"},\"partidas\":[{\"producto\":\"C\",\"cantidad\":1,\"precio\":20,\"descuento\":0}]}")
+
+	do print("== 1. where del elemento sin subconsulta")
+	do list.clear(traza)
+	ref d = rep(cfg, "r17.por_cliente", "{}")
+	sq = ""
+	for i = 0; i < list.count(traza)
+	{
+		sq = sq + @@(list.obj(traza, i), "$sql") + "\n"
+	}
+	do verifica(list.count(traza) == 2, "por_cliente (count distinct): dos consultas (totales y renglones)")
+	do verifica(not(contains(toupper(sq), "IN (SELECT")), "report: la condición del where va sobre las uniones, sin IN (SELECT")
+	do verifica(contains(sq, "3"), "report: la condición del where sigue en la consulta")
+	do file.wtext(@adj + "/traza17-por_cliente.json", to.json(traza))
+	ref lr = run(cfg, "r17.partida", "list", "{\"size\":100}", "{}")
+	do igual(@@(lr, "#data/total"), 6, "list: 6 partidas aplicadas (la venta en estado 1 no)")
+	ref lr = run(cfg, "r17.partida", "list", "{\"size\":100,\"fields\":[\"producto\",\"cantidad\"]}", "{}")
+	do igual(@@(lr, "#data/total"), 6, "list con fields sin la referencia: 6 (sigue con subconsulta)")
+	ref lr = run(cfg, "r17.partida", "list", "{\"size\":100,\"filter\":[{\"field\":\"venta.cliente.codigo\",\"value\":\"C1\"}]}", "{}")
+	do igual(@@(lr, "#data/total"), 3, "list filtrada por cliente C1: 3")
+
+	do print("== 2. una pasada y 3. count(distinct)")
+	do igual(@@(d, "#totals/neto"), 475, "totales: neto 475")
+	do igual(@@(d, "#totals/partidas"), 6, "totales: 6 partidas")
+	do igual(@@(d, "#totals/docs"), 5, "totales: count(distinct venta) = 5 ventas")
+	do verifica(filas(d, "docs") == "C2 — Dos=1;=1;C1 — Uno=2;C3 — Tres=1", "renglones: ventas distintas por cliente (" + filas(d, "docs") + ")")
+	do verifica(filas(d, "neto") == "C2 — Dos=300;=80;C1 — Uno=75;C3 — Tres=20", "renglones: neto por cliente (" + filas(d, "neto") + ")")
+	ref m2 = list.obj(@@(d, "&measures"), 2)
+	do verifica(@@(m2, "$fn") == "count" && @@(m2, "#distinct") == 1, "measures: docs es count con distinct = 1")
+	do list.clear(traza)
+	ref f = rep(cfg, "r17.por_cliente_fold", "{}")
+	do verifica(list.count(traza) == 1, "por_cliente_fold (sum y count): una sola consulta")
+	do igual(@@(f, "#totals/neto"), 475, "una pasada: neto 475 (sumado de los grupos)")
+	do igual(@@(f, "#totals/partidas"), 6, "una pasada: 6 partidas")
+	do igual(@@(f, "#count"), 6, "una pasada: count 6")
+	do verifica(filas(f, "neto") == filas(d, "neto"), "una pasada: los mismos renglones que con dos pasadas")
+	ref f = rep(cfg, "r17.por_cliente_fold", "{\"periodo\":\"2030-01-01,2030-12-31\"}")
+	do verifica(list.count(@@(f, "&rows")) == 0 && n2(@@(f, "#totals/neto")) == 0 && @@(f, "#count") == 0, "una pasada sin renglones: totales en 0 como la consulta")
+	do list.clear(traza)
+	ref a = rep(cfg, "r17.dos_niveles", "{}")
+	do verifica(list.count(traza) == 1, "dos niveles con sum, max y min: una consulta")
+	ref b = rep(cfg, "r17.dos_niveles_avg", "{}")
+	do verifica(list.count(traza) == 4, "dos niveles con avg: una consulta por nivel (3 más)")
+	do verifica(sin(a, "x") == sin(b, "prom"), "dos niveles: renglones y subtotales iguales por las dos vías")
+	do verifica(to.json(@@(a, "&totals")) == "{\"neto\":475,\"mx\":10,\"mn\":20}" || n2(@@(a, "#totals/neto")) == 475, "dos niveles: totales " + to.json(@@(a, "&totals")))
+	do igual(@@(a, "#totals/mx"), 10, "dos niveles: max(cantidad) 10")
+	do igual(@@(a, "#totals/mn"), 20, "dos niveles: min(precio) 20")
+	// Firebird da avg de un decimal(12,2) con 2 decimales (2.66)
+	do verifica(abs(@@(b, "#totals/prom") - 16 / 6) < 0.011, "dos niveles con avg: avg(cantidad) de los renglones, no de los grupos (" + str(@@(b, "#totals/prom")) + ")")
+
+	do print("== 4. virtual en measure, where y group")
+	ref t = rep(cfg, "r17.por_tamano", "{}")
+	do verifica(filas(t, "neto") == "chico=75;grande=400", "group por virtual (con cadenas): " + filas(t, "neto"))
+	do igual(@@(t, "#totals/neto"), 475, "group por virtual: total 475")
+	ref w = rep(cfg, "r17.neto_mayor", "{}")
+	do igual(@@(w, "#totals/neto"), 480, "where por virtual (neto > 50): 480")
+	do igual(@@(w, "#totals/partidas"), 3, "where por virtual: 3 partidas")
+	ref j = elem.report_json(cfg, from.json("{\"name\":\"j\",\"of\":{\"element\":\"r17.partida\"},\"groups\":[{\"by\":\"venta.cliente\"}],\"measures\":[{\"name\":\"neto\",\"expr\":\"sum(neto)\"},{\"name\":\"docs\",\"expr\":\"count(distinct venta)\"}],\"where\":[\"signo > 0\"],\"having\":\"neto > 100\"}"), from.json("{}"))
+	do verifica(@@(j, "#ok") == 1, "forma JSON con virtual, count(distinct) y having")
+	do verifica(filas(@@(j, "&data"), "neto") == "C1 — Uno=125;C2 — Dos=300", "forma JSON: " + filas(@@(j, "&data"), "neto"))
+	do igual(@@(j, "#data/totals/neto"), 425, "forma JSON: totales de los grupos que salen")
+
+	do print("== 5. having")
+	do list.clear(traza)
+	ref h = rep(cfg, "r17.having", "{}")
+	do verifica(list.count(traza) == 1, "having con sum y count: una consulta")
+	do verifica(contains(toupper(@@(list.obj(traza, 0), "$sql")), " HAVING "), "having: va en la consulta")
+	do verifica(filas(h, "neto") == "C2 — Dos=300;=80;C1 — Uno=75", "having: los grupos que salen (" + filas(h, "neto") + ")")
+	do igual(@@(h, "#totals/neto"), 455, "having: totales de los grupos que salen (455)")
+	do igual(@@(h, "#totals/partidas"), 5, "having: 5 partidas")
+	ref h2 = rep(cfg, "r17.having_avg", "{}")
+	do verifica(filas(h2, "neto") == filas(h, "neto"), "having con avg: los mismos grupos")
+	do igual(@@(h2, "#totals/neto"), 455, "having con avg: neto 455 (incluye el grupo sin cliente)")
+	do igual(@@(h2, "#totals/partidas"), 5, "having con avg: 5 partidas")
+	do igual(@@(h2, "#totals/prom"), 15 / 5, "having con avg: avg(cantidad) de los renglones de esos grupos (3)")
+	ref h3 = rep(cfg, "r17.having_limit", "{}")
+	do verifica(filas(h3, "neto") == "C2 — Dos=300", "having con limit: un renglón")
+	do igual(@@(h3, "#totals/neto"), 455, "having con limit: totales sin limit (455)")
+	ref h4 = rep(cfg, "r17.having_dos", "{}")
+	do igual(@@(h4, "#totals/neto"), 430, "having con dos group: totales de los renglones que salen (430)")
+	do igual(@@(h4, "#totals/partidas"), 4, "having con dos group: 4 partidas")
+
+	do print("== errores al cargar")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tmeasure \"x\" = \"sum(neto)\"\n\t}\n", 0, "virtual en measure: carga")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tgroup \"etiqueta\"\n\t\tmeasure \"x\" = \"count()\"\n\t}\n", 124, "virtual con padleft (sin equivalente en SQL) en group")
+	do carga("\treport \"e\" of element \"r17.venta\"\n\t{\n\t\tmeasure \"x\" = \"sum(articulos)\"\n\t}\n", 124, "virtual con agregado de colección en measure")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tgroup \"producto\"\n\t\tmeasure \"x\" = \"sum(neto)\"\n\t\thaving \"y > 1\"\n\t}\n", 104, "having con un nombre que no es medida")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tmeasure \"x\" = \"sum(neto)\"\n\t\thaving \"x > 1\"\n\t}\n", 111, "having sin group")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tgroup \"producto\"\n\t\tgroup \"venta.cliente\"\n\t\tmeasure \"x\" = \"avg(cantidad)\"\n\t\thaving \"x > 1\"\n\t}\n", 111, "having con avg y dos group")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tmeasure \"x\" = \"count(distinct )\"\n\t}\n", 124, "count(distinct) sin ruta")
+	do carga("\treport \"e\" of element \"r17.partida\"\n\t{\n\t\tgroup \"producto\"\n\t\tmeasure \"x\" = \"sum(neto)\"\n\t\thaving \"padleft(x, 2) > 1\"\n\t}\n", 124, "having con una función sin equivalente")
+
+	do elem.close(cfg)
+	do print("")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+}

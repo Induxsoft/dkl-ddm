@@ -23,10 +23,10 @@ trap 'rm -rf "$RUN"' EXIT
 ln -s "$LAB/connections.xml" "$RUN/connections.xml"
 if [ -e "$LAB/adapters.xml" ]; then ln -s "$LAB/adapters.xml" "$RUN/adapters.xml"; else ln -s "$(dirname "$DKL")/adapters.xml" "$RUN/adapters.xml"; fi
 for f in ddm.dkh element.dkh induxsoft.abstracts.ddm; do ln -s "$SRC/$f" "$RUN/$f"; done
-for m in ventas v14; do ln -s "$PR/modelo/$m.ddm" "$RUN/$m.ddm"; done
+for m in ventas v14 v17; do ln -s "$PR/modelo/$m.ddm" "$RUN/$m.ddm"; done
 mkdir "$RUN/gen"; cp "$DKLDDM_SRC"/*.dkl "$RUN/gen/"
 for f in ddm.dkh element.dkh induxsoft.abstracts.ddm; do ln -s "$SRC/$f" "$RUN/gen/$f"; done
-for m in ventas v14; do ln -s "$PR/modelo/$m.ddm" "$RUN/gen/$m.ddm"; done
+for m in ventas v14 v17; do ln -s "$PR/modelo/$m.ddm" "$RUN/gen/$m.ddm"; done
 fallas=0
 for E in $MOTORES; do
 	case $E in
@@ -38,14 +38,14 @@ for E in $MOTORES; do
 	esac
 	echo "== $E ($QN)"
 	mal=0
-	for m in ventas v14; do
+	for m in ventas v14 v17; do
 		(cd "$RUN/gen" && "$DKL" dbgen.dkl src=$m.ddm out="$RUN/ddl-$m-$FMT.sql" fmt=$FMT -hide-log >/dev/null 2>&1)
 		python3 "$AQUI/ddl2json.py" $FMT "$RUN/ddl-$m-$FMT.sql" "$RUN/ddl-$m-$FMT.json" >/dev/null
 		(cd "$RUN" && "$DKL" "$AQUI/ejecutar.dkl" db=$QN sql="$RUN/ddl-$m-$FMT.json" -hide-log) || { echo "FALLA  preparar $E ($m)"; mal=1; }
 	done
 	[ $mal = 0 ] || { fallas=$((fallas+1)); continue; }
-	for P in pruebas api pruebas14; do
-		M=ventas; [ $P = pruebas14 ] && M=v14
+	for P in ${PRUEBAS:-pruebas api pruebas14 pruebas17}; do
+		M=ventas; [ $P = pruebas14 ] && M=v14; [ $P = pruebas17 ] && M=v17
 		(cd "$RUN" && "$DKL" "$PR/$P.dkl" db=$QN model=$M.ddm engine=$E adj="$RUN/adj-$E" jsout="$SAL/modelo14.mjs" -hide-log) > "$SAL/$P-$E.txt" 2>&1
 		grep -v "^OK" "$SAL/$P-$E.txt" | grep -v "^== \|^motor: \|^$"
 		r=$(grep -E "^Pasan:" "$SAL/$P-$E.txt" || echo "sin resumen (error)")

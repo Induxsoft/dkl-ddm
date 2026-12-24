@@ -322,6 +322,10 @@
 #pattern measure "measure '@name' = '@expr'"
 #pattern measure "measure '@name' = '@expr' title '@title'"
 
+// Qué grupos salen (1.7): condición sobre las medidas del informe; los totales son los de esos grupos
+#def reportHaving(expr) "having"
+#pattern reportHaving "having '@expr'"
+
 #def reportWhere(field) "where"
 #pattern reportWhere "where '@field' = '#value'"
 #pattern reportWhere "where '@field' = '@value'"

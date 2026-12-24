@@ -1,0 +1,63 @@
+motor: MY_SQL
+== datos
+== 1. where del elemento sin subconsulta
+OK     por_cliente (count distinct): dos consultas (totales y renglones)
+OK     report: la condición del where va sobre las uniones, sin IN (SELECT
+OK     report: la condición del where sigue en la consulta
+OK     list: 6 partidas aplicadas (la venta en estado 1 no)
+OK     list con fields sin la referencia: 6 (sigue con subconsulta)
+OK     list filtrada por cliente C1: 3
+== 2. una pasada y 3. count(distinct)
+OK     totales: neto 475
+OK     totales: 6 partidas
+OK     totales: count(distinct venta) = 5 ventas
+OK     renglones: ventas distintas por cliente (C2 — Dos=1;=1;C1 — Uno=2;C3 — Tres=1)
+OK     renglones: neto por cliente (C2 — Dos=300;=80;C1 — Uno=75;C3 — Tres=20)
+OK     measures: docs es count con distinct = 1
+OK     por_cliente_fold (sum y count): una sola consulta
+OK     una pasada: neto 475 (sumado de los grupos)
+OK     una pasada: 6 partidas
+OK     una pasada: count 6
+OK     una pasada: los mismos renglones que con dos pasadas
+OK     una pasada sin renglones: totales en 0 como la consulta
+OK     dos niveles con sum, max y min: una consulta
+OK     dos niveles con avg: una consulta por nivel (3 más)
+OK     dos niveles: renglones y subtotales iguales por las dos vías
+OK     dos niveles: totales {"neto":475.0000,"mx":10.00,"mn":20.00}
+OK     dos niveles: max(cantidad) 10
+OK     dos niveles: min(precio) 20
+OK     dos niveles con avg: avg(cantidad) de los renglones, no de los grupos (2.666667)
+== 4. virtual en measure, where y group
+OK     group por virtual (con cadenas): chico=75;grande=400
+OK     group por virtual: total 475
+OK     where por virtual (neto > 50): 480
+OK     where por virtual: 3 partidas
+OK     forma JSON con virtual, count(distinct) y having
+OK     forma JSON: C1 — Uno=125;C2 — Dos=300
+OK     forma JSON: totales de los grupos que salen
+== 5. having
+OK     having con sum y count: una consulta
+OK     having: va en la consulta
+OK     having: los grupos que salen (C2 — Dos=300;=80;C1 — Uno=75)
+OK     having: totales de los grupos que salen (455)
+OK     having: 5 partidas
+OK     having con avg: los mismos grupos
+OK     having con avg: neto 455 (incluye el grupo sin cliente)
+OK     having con avg: 5 partidas
+OK     having con avg: avg(cantidad) de los renglones de esos grupos (3)
+OK     having con limit: un renglón
+OK     having con limit: totales sin limit (455)
+OK     having con dos group: totales de los renglones que salen (430)
+OK     having con dos group: 4 partidas
+== errores al cargar
+OK     virtual en measure: carga [0]
+OK     virtual con padleft (sin equivalente en SQL) en group [124]
+OK     virtual con agregado de colección en measure [124]
+OK     having con un nombre que no es medida [104]
+OK     having sin group [111]
+OK     having con avg y dos group [111]
+OK     count(distinct) sin ruta [124]
+OK     having con una función sin equivalente [124]
+
+Pasan: 53  Fallan: 0
+

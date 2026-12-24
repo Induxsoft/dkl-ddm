@@ -13,7 +13,7 @@ module "Cargador de elementos DDM:"
 {
 	@ELEM_STD_OPS = "create,read,update,delete,list,blank,save"
 	@ELEM_SYS_VISIBLE = "sys_pk,sys_guid,sys_recver"
-	@ELEM_FORMAT_VERSION = 4
+	@ELEM_FORMAT_VERSION = 5
 	@ELEM_SQL_FUNCS = "if,ifnull,isnull,round,abs,datediff,today,year,month,user,var,adddays,upper,lower,trim,concat"
 
 	elem.__err::code, msg
@@ -1659,6 +1659,106 @@ module "Cargador de elementos DDM:"
 		return 1
 	}
 
+	// Texto de una ficha del mini lenguaje (para volver a escribir una expresión)
+	elem.__toktext::&xk
+	{
+		t = @@(xk, "$t")
+		if t == "str" { return "'" + @@(xk, "$v") + "'" }
+		if t == "param" { return "@" + @@(xk, "$v") }
+		return @@(xk, "$v")
+	}
+
+	// Un virtual del elemento se puede traducir a SQL: funciones con equivalente y sin colecciones (1.7)
+	elem.__vsqlcheck::&E, vn, ve, quien
+	{
+		ref xt = elem.x.tokens(ve)
+		ref cs = @@(E, "&collections")
+		for k = 0; k < list.count(xt)
+		{
+			ref xk = list.obj(xt, k)
+			if @@(xk, "$t") == "id"
+			{
+				xv = tolower(@@(xk, "$v"))
+				xn = ""
+				if k + 1 < list.count(xt) { xn = @@(list.obj(xt, k + 1), "$t") }
+				if xn == "(" && not(isanyword(xv, "and,or,not"))
+				{
+					if isanyword(xv, "sum,count,min,max,avg") { do elem.__err(124, quien + ": el virtual '" + vn + "' es un agregado de colección (" + @@(xk, "$v") + "(…)): se calcula al leer el documento y no se traduce a SQL") }
+					if not(isanyword(xv, @ELEM_SQL_FUNCS)) { do elem.__err(124, quien + ": el virtual '" + vn + "' usa " + @@(xk, "$v") + "(), que no tiene equivalente en SQL (" + @ELEM_SQL_FUNCS + ")") }
+				}
+				if xn != "(" && not(isnull(cs))
+				{
+					ref xp = split(@@(xk, "$v"), ".")
+					if field.exist(cs, list.str(xp, 0)) { do elem.__err(124, quien + ": el virtual '" + vn + "' usa la colección '" + list.str(xp, 0) + "': no se traduce a SQL") }
+				}
+			}
+		}
+		return 1
+	}
+
+	// Revisa (como sentencia, para que el error llegue con su código) los virtual que usa una expresión, y los que esos
+	// usan. ingroup: además sin user() ni var() (sus valores son parámetros y en GROUP BY no se repiten)
+	elem.__vcheck::&E, expr, quien, depth, ingroup
+	{
+		ref vs = @@(E, "&virtuals")
+		if isnull(vs) { return 0 }
+		if depth > 20 { do elem.__err(120, quien + ": los virtual se usan unos a otros en ciclo") }
+		ref xt = elem.x.tokens(expr)
+		for k = 0; k < list.count(xt)
+		{
+			ref xk = list.obj(xt, k)
+			if @@(xk, "$t") == "id"
+			{
+				xn = ""
+				if k + 1 < list.count(xt) { xn = @@(list.obj(xt, k + 1), "$t") }
+				if xn == "(" && ingroup && isanyword(tolower(@@(xk, "$v")), "user,var") { do elem.__err(124, quien + ": un group por virtual no admite " + @@(xk, "$v") + "()") }
+				if xn != "(" && field.exist(vs, @@(xk, "$v"))
+				{
+					ref vf = @@(vs, "&" + @@(xk, "$v"))
+					do elem.__vsqlcheck(E, @@(vf, "$name"), @@(vf, "$expr"), quien)
+					do elem.__vcheck(E, @@(vf, "$expr"), quien, depth + 1, ingroup)
+				}
+			}
+		}
+		return 1
+	}
+
+	// Sustituye los virtual del elemento (los de su primer nivel) por su expresión, como ifnull(expresión, null) (1.7): measure,
+	// where y group de un informe, y un virtual dentro de otro. Sin virtual en la expresión, la devuelve igual
+	elem.__vexpand::&E, expr, quien, depth
+	{
+		ref vs = @@(E, "&virtuals")
+		if isnull(vs) { return expr }
+		ref vk = list.create_from_fields(vs)
+		if list.count(vk) == 0 { return expr }
+		if depth > 20 { do elem.__err(120, quien + ": los virtual se usan unos a otros en ciclo") }
+		ref xt = elem.x.tokens(expr)
+		out = ""
+		hubo = 0
+		for k = 0; k < list.count(xt)
+		{
+			ref xk = list.obj(xt, k)
+			pz = elem.__toktext(xk)
+			if @@(xk, "$t") == "id"
+			{
+				xn = ""
+				if k + 1 < list.count(xt) { xn = @@(list.obj(xt, k + 1), "$t") }
+				if xn != "(" && field.exist(vs, @@(xk, "$v"))
+				{
+					ref vf = @@(vs, "&" + @@(xk, "$v"))
+					do elem.__vsqlcheck(E, @@(vf, "$name"), @@(vf, "$expr"), quien)
+					// ifnull(x, null) agrupa como un paréntesis, pero en una condición no se toma como valor lógico suelto
+					pz = "ifnull(" + elem.__vexpand(E, @@(vf, "$expr"), quien, depth + 1) + ", null)"
+					hubo = 1
+				}
+			}
+			if out != "" { out = out + " " }
+			out = out + pz
+		}
+		if not(hubo) { return expr }
+		return out
+	}
+
 	// summary/measure "nombre" = "fn(campo)" [by]: forma canónica (ESPEC §11.3); la usan summary y measure del informe
 	elem.__sumdef::&E, name, smn, sx, sby, dfrom
 	{
@@ -1673,10 +1773,18 @@ module "Cargador de elementos DDM:"
 			spath = trim(substring(sx, k1 + 1, length(sx) - k1 - 2))
 		}
 		if not(isanyword(sfn, "sum,count,min,max,avg")) { do elem.__err(124, "summary '" + smn + "': '" + sx + "' debe ser sum, count, min, max o avg de un campo (en '" + dfrom + "')") }
+		// count(distinct ruta) (1.7): cuántos valores distintos
+		sdist = 0
+		if sfn == "count" && (elem.__starts(tolower(spath), "distinct ") || tolower(spath) == "distinct")
+		{
+			sdist = 1
+			spath = trim(right(spath, length(spath) - 8))
+			if spath == "" { do elem.__err(124, "summary '" + smn + "': falta la ruta en '" + sx + "' (count(distinct ruta))") }
+		}
 		// sum/min/max/avg de una expresión (ESPEC §11.5): campos, números, + - * /, comparaciones, if, ifnull, round, abs
 		sxe = ""
 		ref sxp = list.create()
-		if sfn != "count" && containschar(spath, "+-*/()<>=, ")
+		if (sfn != "count" || sdist) && containschar(spath, "+-*/()<>=, ")
 		{
 			sxe = spath
 			do elem.__xcheck(E, name, "summary '" + smn + "'", spath, sxp)
@@ -1696,9 +1804,12 @@ module "Cargador de elementos DDM:"
 		}
 		if spath != "" && not(contains(spath, "."))
 		{
-			if not(field.exist(@@(E, "&fields"), spath)) && not(@@(E, "#sql")) { do elem.__err(104, "summary '" + smn + "': '" + spath + "' no es un campo de '" + name + "'") }
+			if not(field.exist(@@(E, "&fields"), spath)) && not(@@(E, "#sql")) && not(sdist && field.exist(@@(E, "&refs"), spath)) { do elem.__err(104, "summary '" + smn + "': '" + spath + "' no es un campo de '" + name + "'") }
 		}
-		if sby != "" && not(contains(sby, "."))
+		// by por un virtual del elemento (group de un informe, 1.7): lo revisa el group
+		sbyv = 0
+		if sby != "" && not(isnull(@@(E, "&virtuals"))) { sbyv = field.exist(@@(E, "&virtuals"), sby) }
+		if sby != "" && not(contains(sby, ".")) && not(sbyv)
 		{
 			if not(field.exist(@@(E, "&fields"), sby)) && not(field.exist(@@(E, "&refs"), sby)) && not(@@(E, "#sql")) { do elem.__err(104, "summary '" + smn + "': by '" + sby + "' no es un campo ni una referencia de '" + name + "'") }
 		}
@@ -1708,6 +1819,7 @@ module "Cargador de elementos DDM:"
 		sm<"field">: spath
 		sm<"when">: swhen
 		sm<"xexpr">: sxe
+		if sdist { sm<"distinct">: 1 }
 		sm<"paths*">: sxp
 		sm<"by">: sby
 		sm<"expr">: sx
@@ -2162,6 +2274,24 @@ module "Cargador de elementos DDM:"
 				rby = trim(@@(h, "$attributes/by"))
 				gp = tolower(@@(h, "$attributes/period"))
 				gt = elem.__pathtype(E, rby)
+				gvx = ""
+				// group por un virtual del elemento (1.7): agrupa por su expresión
+				if gt == "" && not(contains(rby, "."))
+				{
+					ref gvs = @@(E, "&virtuals")
+					if not(isnull(gvs))
+					{
+						if field.exist(gvs, rby)
+						{
+							do elem.__vcheck(E, rby, quien + " group '" + rby + "'", 0, 1)
+							gvx = elem.__vexpand(E, rby, quien + " group '" + rby + "'", 0)
+							ref gxp = list.create()
+							do elem.__xcheck(E, name, quien + " group '" + rby + "'", gvx, gxp)
+							do elem.__rpaths(E, gxp, quien + " group '" + rby + "'")
+							gt = @@(gvs, "$" + rby + "/type")
+						}
+					}
+				}
 				if gt == "" { do elem.__err(104, quien + ": group '" + rby + "' no es un campo ni una referencia de '" + name + "'") }
 				if gp != "" && not(isanyword(gt, "date,datetime,any")) { do elem.__err(124, quien + ": group '" + rby + "' by " + gp + " pide un campo de fecha") }
 				new g {}
@@ -2169,6 +2299,11 @@ module "Cargador de elementos DDM:"
 				g<"title">: @@(h, "$attributes/title")
 				if @@(g, "$title") == "" { g<"title">: rby }
 				g<"period">: gp
+				if gvx != ""
+				{
+					g<"vexpr">: gvx
+					g<"vtype">: gt
+				}
 				do list.add(gl, g)
 				if @@(rp, "$by") == ""
 				{
@@ -2185,7 +2320,9 @@ module "Cargador de elementos DDM:"
 			{
 				mn = @@(h, "$attributes/name")
 				if field.exist(ms, mn) { do elem.__err(124, quien + ": measure '" + mn + "' repetida") }
-				ref m = elem.__sumdef(E, name, mn, @@(h, "$attributes/expr"), @@(rp, "$by"), dfrom)
+				do elem.__vcheck(E, @@(h, "$attributes/expr"), quien + " measure '" + mn + "'", 0, 0)
+				mx = elem.__vexpand(E, @@(h, "$attributes/expr"), quien + " measure '" + mn + "'", 0)
+				ref m = elem.__sumdef(E, name, mn, mx, @@(rp, "$by"), dfrom)
 				do elem.__rpaths(E, @@(m, "&paths"), quien + " measure '" + mn + "'")
 				if @@(m, "$field") != ""
 				{
@@ -2200,7 +2337,9 @@ module "Cargador de elementos DDM:"
 			{
 				// condición escrita como expresión (se traduce a SQL como las medidas; admite @parametro)
 				new x {}
-				x<"expr">: trim(@@(h, "$attributes/expr"))
+				do elem.__vcheck(E, trim(@@(h, "$attributes/expr")), quien + " where", 0, 0)
+				wxe = elem.__vexpand(E, trim(@@(h, "$attributes/expr")), quien + " where", 0)
+				x<"expr">: wxe
 				ref xp = list.create()
 				do elem.__xcheck(E, name, quien + " where", @@(x, "$expr"), xp)
 				do elem.__rpaths(E, xp, quien + " where")
@@ -2237,8 +2376,14 @@ module "Cargador de elementos DDM:"
 				if @@(rp, "#limit") < 1 { do elem.__err(124, quien + ": limit debe ser mayor que 0") }
 			}
 			if hname == "note" { rp<"note">: trim(@@(h, "$attributes/text")) }
+			if hname == "having"
+			{
+				if @@(rp, "$having") != "" { do elem.__err(124, quien + ": having repetido (une las condiciones con and)") }
+				rp<"having">: trim(@@(h, "$attributes/expr"))
+				if @@(rp, "$having") == "" { do elem.__err(124, quien + ": having vacío") }
+			}
 			if hname == "sql" && not(essql) { do elem.__err(111, quien + ": sql solo va en un informe from sql") }
-			if not(isanyword(hname, "param,group,measure,where,filter,order,limit,note,sql")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
+			if not(isanyword(hname, "param,group,measure,where,filter,order,limit,note,sql,having")) { do elem.__err(111, "'" + hname + "' no se admite en el informe '" + rpn + "' (" + dfrom + ")") }
 		}
 		ref @elem__rparams = record.create()
 		if list.count(mk) == 0 && not(essql) { do elem.__err(124, quien + ": falta al menos un measure") }
@@ -2249,6 +2394,7 @@ module "Cargador de elementos DDM:"
 			if list.count(mk) == 0 && @@(rp, "$order") != "" { do elem.__err(124, quien + ": sin measure el orden va en la consulta (ORDER BY)") }
 		}
 		if @@(rp, "#limit") > 0 && list.count(gl) > 1 { do elem.__err(111, quien + ": limit solo con un group") }
+		if @@(rp, "$having") != "" { do elem.__havingcheck(rp, ms, mk, gl, essql, quien) }
 		// order: medidas del informe o rutas de sus group
 		if @@(rp, "$order") != ""
 		{
@@ -2272,6 +2418,52 @@ module "Cargador de elementos DDM:"
 		rp<"wherex*">: wx
 		rp<"groups*">: gl
 		return rp
+	}
+
+	// having "expresión sobre medidas" (1.7): qué grupos salen. Nombres = medidas del informe; @parámetros; funciones de SQL
+	elem.__havingcheck::&rp, &ms, &mk, &gl, essql, quien
+	{
+		if essql { do elem.__err(111, quien + ": having no va en un informe from sql (la condición va en la consulta)") }
+		if list.count(gl) == 0 { do elem.__err(111, quien + ": having pide al menos un group (decide qué grupos salen)") }
+		hx = @@(rp, "$having")
+		ref xt = elem.x.tokens(hx)
+		if list.count(xt) == 0 { do elem.__err(124, quien + ": having vacío") }
+		for k = 0; k < list.count(xt)
+		{
+			ref xk = list.obj(xt, k)
+			if @@(xk, "$t") == "param"
+			{
+				hayp = 0
+				if isset("@elem__rparams") { hayp = field.exist(@elem__rparams, @@(xk, "$v")) }
+				if not(hayp) { do elem.__err(104, quien + " having: '@" + @@(xk, "$v") + "' no es un parámetro del informe") }
+				if @@(@elem__rparams, "$" + @@(xk, "$v")) == "range" { do elem.__err(124, quien + " having: '@" + @@(xk, "$v") + "' es un parámetro range y no se usa como valor") }
+			}
+			if @@(xk, "$t") == "id"
+			{
+				xv = tolower(@@(xk, "$v"))
+				xn = ""
+				if k + 1 < list.count(xt) { xn = @@(list.obj(xt, k + 1), "$t") }
+				if xn == "(" && not(isanyword(xv, "and,or,not"))
+				{
+					if not(isanyword(xv, @ELEM_SQL_FUNCS)) { do elem.__err(124, quien + " having: función '" + @@(xk, "$v") + "' no admitida (" + @ELEM_SQL_FUNCS + ")") }
+				}
+				if xn != "(" && not(isanyword(xv, "and,or,not,null"))
+				{
+					if not(field.exist(ms, @@(xk, "$v"))) { do elem.__err(104, quien + " having: '" + @@(xk, "$v") + "' no es una medida del informe (having usa los nombres de sus measure)") }
+				}
+			}
+		}
+		// los totales son los de los grupos que salen: con avg o count(distinct) se sacan con una subconsulta sobre la
+		// llave del grupo, que solo hay con un group
+		if list.count(gl) > 1
+		{
+			for k = 0; k < list.count(mk)
+			{
+				ref m = @@(ms, "&" + list.str(mk, k))
+				if @@(m, "$fn") == "avg" || @@(m, "#distinct") { do elem.__err(111, quien + ": having con más de un group solo admite medidas sum, count, min y max ('" + list.str(mk, k) + "' es " + ifstr(@@(m, "$fn") == "avg", "avg", "count(distinct)") + ")") }
+			}
+		}
+		return 1
 	}
 
 	elem.__sqlname::s

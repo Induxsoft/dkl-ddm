@@ -1,0 +1,160 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_v17"
+{
+	// Modelo de pruebas de lo nuevo de dkl-ddm 1.7 en report (pruebas17.dkl). Datos ficticios.
+	#include "induxsoft.abstracts.ddm"
+
+	entity "r17_cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(80)
+	}
+
+	entity "r17_venta" : "TableModel"
+	{
+		@"folio" int unique required
+		@"fecha" date
+		@"documento" int
+		@"estado" int
+		@"icliente" ref:"r17_cliente"
+	}
+
+	entity "r17_dventa" : "TableModel"
+	{
+		@"iventa" ref:"r17_venta" required
+		@"producto" string(20)
+		@"cantidad" decimal(12,2)
+		@"precio" decimal(12,2)
+		@"descuento" decimal(12,2)
+		index "ux_r17_dventa" unique
+		{
+			field "iventa"
+			field "producto"
+		}
+	}
+
+	element "r17.cliente" of "r17_cliente"
+	{
+		key "codigo"
+	}
+
+	element "r17.venta" of "r17_venta"
+	{
+		key "folio"
+		@"icliente" as "cliente" : "codigo, nombre"
+		{
+			key "codigo"
+		}
+		collection "partidas" : "r17_dventa"
+		{
+			key "producto"
+		}
+		virtual "articulos" int = "count(partidas)"
+	}
+
+	// Partidas de ventas aplicadas: el where usa una ruta por referencia (1.7: sin subconsulta en report y list)
+	element "r17.partida" of "r17_dventa" readonly title "Partidas vendidas"
+	{
+		where "ifnull(sys_deleted, 0) = 0 and venta.estado = 3 and venta.documento >= 3"
+		@"iventa" as "venta" : "folio, fecha, documento, estado"
+		{
+			@"icliente" as "cliente" : "codigo, nombre"
+		}
+		virtual "signo" int = "if(venta.documento = 5, -1, 1)"
+		virtual "neto" decimal = "signo * cantidad * precio - signo * ifnull(descuento, 0)"
+		virtual "tamano" string = "if(cantidad * precio >= 100, 'grande', 'chico')"
+		virtual "etiqueta" string = "padleft(producto, 5, '0')"
+		operation "list"
+	}
+
+	report "r17.por_cliente" of element "r17.partida" title "Por cliente (count distinct: dos pasadas)"
+	{
+		param "periodo" range on "venta.fecha"
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		measure "docs" = "count(distinct venta)"
+		order "-neto"
+	}
+
+	report "r17.por_cliente_fold" of element "r17.partida" title "Por cliente (una pasada)"
+	{
+		param "periodo" range on "venta.fecha"
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		order "-neto"
+	}
+
+	report "r17.dos_niveles" of element "r17.partida" title "Cliente y producto (una pasada)"
+	{
+		group "venta.cliente"
+		group "producto"
+		measure "neto" = "sum(neto)"
+		measure "mx" = "max(cantidad)"
+		measure "mn" = "min(precio)"
+	}
+
+	report "r17.dos_niveles_avg" of element "r17.partida" title "Cliente y producto (con avg: una consulta por nivel)"
+	{
+		group "venta.cliente"
+		group "producto"
+		measure "neto" = "sum(neto)"
+		measure "mx" = "max(cantidad)"
+		measure "mn" = "min(precio)"
+		measure "prom" = "avg(cantidad)"
+	}
+
+	report "r17.por_tamano" of element "r17.partida" title "Por tamaño (group por virtual)"
+	{
+		group "tamano"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+	}
+
+	report "r17.neto_mayor" of element "r17.partida" title "Partidas con neto mayor a 50 (where por virtual)"
+	{
+		where "neto > 50"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+	}
+
+	report "r17.having" of element "r17.partida" title "Clientes con neto de 75 o más"
+	{
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		having "neto >= 75"
+		order "-neto"
+	}
+
+	report "r17.having_avg" of element "r17.partida" title "Clientes con neto de 75 o más, con avg"
+	{
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		measure "prom" = "avg(cantidad)"
+		having "neto >= 75"
+		order "-neto"
+	}
+
+	report "r17.having_limit" of element "r17.partida" title "El cliente con más neto, de los de 75 o más"
+	{
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		having "neto >= 75 and partidas > 0"
+		order "-neto"
+		limit 1
+	}
+
+	report "r17.having_dos" of element "r17.partida" title "Cliente y producto con neto mayor a 30"
+	{
+		group "venta.cliente"
+		group "producto"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		having "neto > 30"
+	}
+}

@@ -310,10 +310,37 @@ module "Motor de elementos:"
 		return 1
 	}
 
-	// where "expresión": con campos propios, la condición directa; con rutas por referencia, llave in (subconsulta)
+	// ¿Todas las rutas de la expresión están en el plan (sus uniones ya están en la consulta)?
+	elem.__paths_in::&map, &paths
+	{
+		for i = 0; i < list.count(paths)
+		{
+			if not(field.exist(map, list.str(paths, i))) { return @false }
+		}
+		return @true
+	}
+
+	// where "expresión": con campos propios, la condición directa; con rutas por referencia, llave in (subconsulta).
+	// 1.7: si la consulta ya trae las uniones de esas rutas (env.wmap, el plan del informe o de la lista), la condición va
+	// directa sobre ellas: las referencias y partes son N:1 y no multiplican renglones
 	elem.__where_expr::&env, &E, alias, &w, &where, &params
 	{
 		eng = @@(env, "$eng")
+		if @@(w, "#deep") && alias == "t0" && field.exist(env, "wmap")
+		{
+			ref wm = @@(env, "&wmap")
+			if not(isnull(wm))
+			{
+				if elem.__paths_in(wm, @@(w, "&paths"))
+				{
+					new cj {}
+					cj<"op">: "raw"
+					cj<"sql">: elem.__sqlx_cond(env, wm, params, @@(w, "$expr"))
+					do list.add(where, cj)
+					return 1
+				}
+			}
+		}
 		tc0 = @@(env, "#tc")
 		ac0 = @@(env, "#ac")
 		ta = alias
@@ -2827,7 +2854,19 @@ module "Motor de elementos:"
 					}
 				}
 			}
-			if tt == "str"
+			// group por un virtual (1.7): la expresión va en SELECT y en GROUP BY, y un parámetro en cada lugar no es la
+			// misma expresión para el motor; sus cadenas son del modelo (no del cliente) y van como literal
+			if tt == "str" && @@(env, "#xinline") == 1
+			{
+				lit = "'" + replace(tv, "'", "''") + "'"
+				if eng == "SQL_SERVER" { lit = "N" + lit }
+				// Firebird: una literal es CHAR y un if() de dos literales sale con espacios al final
+				nlit = length(tv)
+				if nlit < 1 { nlit = 1 }
+				if eng == "FB_SQL" { lit = "CAST(" + lit + " AS VARCHAR(" + str(nlit) + "))" }
+				out = out + lit
+			}
+			if tt == "str" && @@(env, "#xinline") != 1
 			{
 				n = @@(env, "#pc")
 				env<"pc">: n + 1
@@ -2936,9 +2975,12 @@ module "Motor de elementos:"
 						// la ruta se valida como sentencia: un error dentro de una expresión llega como «Tipos no coinciden»
 						if not(field.exist(map, tv)) { do elem.__err(303, "Campo desconocido en la expresión: '" + tv + "'") }
 						xc = elem.__pathcol(map, tv)
+						xid = elem.q.ident(eng, xc)
+						// una medida (having de un informe, 1.7): su agregado ya traducido
+						if @@(map, "$" + tv + "/raw") != "" { xid = "(" + @@(map, "$" + tv + "/raw") + ")" }
 						if solo { solo = elem.__sqlx_fin(tk, i + 1, b) }
-						if solo { out = out + "(" + elem.q.ident(eng, xc) + " <> 0)" }
-						else { out = out + elem.q.ident(eng, xc) }
+						if solo { out = out + "(" + xid + " <> 0)" }
+						else { out = out + xid }
 					}
 				}
 			}
@@ -2984,7 +3026,8 @@ module "Motor de elementos:"
 		eng = @@(env, "$eng")
 		sf = @@(sm, "$fn")
 		sexp = "COUNT(*)"
-		if @@(sm, "$xexpr") != "" { sexp = toupper(sf) + "(" + elem.__sqlx(env, map, qp, @@(sm, "$xexpr")) + ")" }
+		sdi = ifstr(@@(sm, "#distinct") == 1, "DISTINCT ", "")
+		if @@(sm, "$xexpr") != "" { sexp = toupper(sf) + "(" + sdi + elem.__sqlx(env, map, qp, @@(sm, "$xexpr")) + ")" }
 		if @@(sm, "$field") != ""
 		{
 			sc = elem.q.ident(eng, elem.__pathcol(map, @@(sm, "$field")))
@@ -2996,7 +3039,7 @@ module "Motor de elementos:"
 				qp<pn>: @@(sm, "$when")
 				sexp = "SUM(CASE WHEN " + sc + " = " + elem.q.param(eng, pn, @@(map, "$" + @@(sm, "$field") + "/type")) + " THEN 1 ELSE 0 END)"
 			}
-			else { sexp = toupper(sf) + "(" + sc + ")" }
+			else { sexp = toupper(sf) + "(" + sdi + sc + ")" }
 		}
 		new c {}
 		new e {}
@@ -3144,9 +3187,11 @@ module "Motor de elementos:"
 		do elem.__plan(env, E, q, "t0", "", map, want, @true)
 		ref where = list.create()
 		ref qp = record.create()
+		env<"wmap*">: map
 		do elem.__scope_where(env, E, "t0", where, qp)
 		// operation "list" { where … }: solo la lista (la lectura por liga no lo aplica)
 		if field.exist(op, "where") { do elem.__where_list(env, E, "t0", @@(op, "&where"), where, qp) }
+		do field.remove(env, "wmap")
 		for i = 0; i < list.count(filter)
 		{
 			ref f = list.obj(filter, i)
@@ -3401,6 +3446,171 @@ module "Motor de elementos:"
 		return o
 	}
 
+	elem.__trace::&env, sql, &qp
+	{
+		if not(field.exist(env, "trace")) { return 0 }
+		new t {}
+		t<"sql">: sql
+		t<"params*">: elem.__copy(qp)
+		do list.add(@@(env, "&trace"), t)
+		return 1
+	}
+
+	// having de un informe (1.7) a SQL: cada medida por su agregado (parámetros nuevos en cada uso)
+	elem.__having_sql::&env, &map, &qp, &R, &ms, &ml
+	{
+		ref hm = record.create()
+		for i = 0; i < list.count(ml)
+		{
+			mnm = @@(list.obj(ml, i), "$name")
+			ref c = elem.__sum_col(env, map, qp, @@(ms, "&" + mnm), "h" + str(i))
+			new me {}
+			me<"col">: mnm
+			me<"type">: "number"
+			me<"raw">: @@(c, "$expr/raw")
+			hm<mnm + "*">: me
+		}
+		hs = elem.__sqlx_cond(env, hm, qp, @@(R, "$having"))
+		return hs
+	}
+
+	// Totales de un informe con having que no se suman de los grupos (avg, count(distinct), limit): los renglones cuya
+	// llave de grupo está entre las que salen. Con llave nula, si el grupo nulo sale
+	elem.__having_in::&env, &map, &qp, &R, &ms, &ml, &qs, keysql
+	{
+		eng = @@(env, "$eng")
+		new q1 {}
+		q1<"from">: @@(qs, "$from")
+		if field.exist(qs, "fromraw")
+		{
+			q1<"fromraw">: @@(qs, "$fromraw")
+			q1<"with">: ""
+		}
+		q1<"alias">: "t0"
+		q1<"joins*">: @@(qs, "&joins")
+		q1<"where*">: @@(qs, "&where")
+		new c1 {}
+		new e1 {}
+		e1<"raw">: keysql
+		c1<"expr*">: e1
+		c1<"as">: "hk"
+		ref cl1 = list.create()
+		do list.add(cl1, c1)
+		q1<"columns*">: cl1
+		ref gx1 = list.create()
+		do list.addstr(gx1, keysql)
+		q1<"groupx*">: gx1
+		q1<"having">: elem.__having_sql(env, map, qp, R, ms, ml)
+		new q2 {}
+		q2<"from">: @@(qs, "$from")
+		if field.exist(qs, "fromraw")
+		{
+			q2<"fromraw">: @@(qs, "$fromraw")
+			q2<"with">: ""
+		}
+		q2<"alias">: "t0"
+		q2<"joins*">: @@(qs, "&joins")
+		ref w2 = list.create()
+		ref w0 = @@(qs, "&where")
+		for i = 0; i < list.count(w0)
+		{
+			do list.add(w2, list.obj(w0, i))
+		}
+		new cn {}
+		cn<"op">: "raw"
+		cn<"sql">: keysql + " IS NULL"
+		do list.add(w2, cn)
+		q2<"where*">: w2
+		new c2 {}
+		new e2 {}
+		e2<"raw">: "1"
+		c2<"expr*">: e2
+		c2<"as">: "x"
+		ref cl2 = list.create()
+		do list.add(cl2, c2)
+		q2<"columns*">: cl2
+		q2<"having">: elem.__having_sql(env, map, qp, R, ms, ml)
+		return keysql + " IN (" + elem.q.select(eng, q1) + ") OR (" + keysql + " IS NULL AND EXISTS (" + elem.q.select(eng, q2) + "))"
+	}
+
+	// Totales (k = 0) o subtotales (k niveles) sumados de los renglones del informe (1.7, pasada única): mismas columnas
+	// que daría la consulta del nivel (gN_i y kN de los niveles de arriba, sI de las medidas, n)
+	elem.__report_fold::&det, k, &ml
+	{
+		ref out = list.create()
+		ref idx = record.create()
+		for ri = 0; ri < list.count(det)
+		{
+			ref sr = list.obj(det, ri)
+			key = "r"
+			for g = 0; g < k
+			{
+				if isnull(@@(sr, "&k" + str(g))) { key = key + "\t~" }
+				else { key = key + "\t=" + @@(sr, "$k" + str(g)) }
+			}
+			if not(field.exist(idx, key))
+			{
+				ref nacc = elem.__fold_acc(sr, k, ml)
+				idx<key + "*">: nacc
+				do list.add(out, nacc)
+			}
+			ref acc = @@(idx, "&" + key)
+			do elem.__fold_add(acc, sr, ml)
+		}
+		// sin renglones, los totales salen como los daría la consulta (nulos y n = 0)
+		if k == 0 && list.count(out) == 0 { do list.add(out, elem.__fold_acc(@null, 0, ml)) }
+		return out
+	}
+
+	// Acumulador de un grupo: las columnas de los niveles de arriba (gN_i, kN con N < k) del primer renglón
+	elem.__fold_acc::&sr, k, &ml
+	{
+		ref acc = record.create()
+		if not(isnull(sr))
+		{
+			ref fk = list.create_from_fields(sr)
+			for i = 0; i < list.count(fk)
+			{
+				fnm = list.str(fk, i)
+				if elem.__starts(fnm, "g") || elem.__starts(fnm, "k")
+				{
+					gnum = substring(fnm, 1, length(fnm) - 1)
+					if findstr(gnum, "_") > 0 { gnum = substring(gnum, 0, findstr(gnum, "_")) }
+					if val(gnum) < k { do elem.__cp(sr, fnm, acc, fnm) }
+				}
+			}
+		}
+		for i = 0; i < list.count(ml)
+		{
+			acc<"s" + str(i) + "*">: @null
+		}
+		acc<"n">: 0
+		return acc
+	}
+
+	elem.__fold_add::&acc, &sr, &ml
+	{
+		for i = 0; i < list.count(ml)
+		{
+			sk = "s" + str(i)
+			if not(isnull(@@(sr, "&" + sk)))
+			{
+				v = @@(sr, "#" + sk)
+				if isnull(@@(acc, "&" + sk)) { acc<sk>: v }
+				else
+				{
+					a = @@(acc, "#" + sk)
+					fnx = @@(list.obj(ml, i), "$fn")
+					if fnx == "min" && v < a { acc<sk>: v }
+					if fnx == "max" && v > a { acc<sk>: v }
+					if fnx == "sum" || fnx == "count" { acc<sk>: a + v }
+				}
+			}
+		}
+		acc<"n">: @@(acc, "#n") + @@(sr, "#n")
+		return 1
+	}
+
 	// Agregados por SQL sobre el elemento, la entidad o la consulta del informe (E.fromraw)
 	elem.__report_agg::&env, &E, &R, &eff
 	{
@@ -3470,7 +3680,9 @@ module "Motor de elementos:"
 		ref where = list.create()
 		ref qp = record.create()
 		if field.exist(E, "qp") { ref qp = @@(E, "&qp") }
+		env<"wmap*">: map
 		do elem.__scope_where(env, E, "t0", where, qp)
+		do field.remove(env, "wmap")
 		for i = 0; i < list.count(filter)
 		{
 			ref f = list.obj(filter, i)
@@ -3506,8 +3718,20 @@ module "Motor de elementos:"
 		{
 			ref GR = list.obj(gl, g)
 			gb = @@(GR, "$by")
-			if not(field.exist(map, gb)) { do elem.__err(303, "report group: ruta desconocida '" + gb + "'") }
-			ref mb = @@(map, "&" + gb)
+			gvx = @@(GR, "$vexpr")
+			if gvx != ""
+			{
+				// group por un virtual (1.7): su expresión; no es referencia
+				new mb {}
+				mb<"col">: ""
+				mb<"type">: @@(GR, "$vtype")
+				mb<"ref">: 0
+			}
+			else
+			{
+				if not(field.exist(map, gb)) { do elem.__err(303, "report group: ruta desconocida '" + gb + "'") }
+				ref mb = @@(map, "&" + gb)
+			}
 			new L {}
 			L<"by">: gb
 			L<"title">: @@(GR, "$title")
@@ -3516,7 +3740,13 @@ module "Motor de elementos:"
 			ref kn = list.create()
 			ref gsql = list.create()
 			ref osql = list.create()
-			colsql = elem.q.ident(eng, @@(mb, "$col"))
+			if gvx != ""
+			{
+				env<"xinline">: 1
+				colsql = "(" + elem.__sqlx(env, map, qp, gvx) + ")"
+				env<"xinline">: 0
+			}
+			else { colsql = elem.q.ident(eng, @@(mb, "$col")) }
 			if @@(GR, "$period") != ""
 			{
 				px = elem.q.period(eng, @@(GR, "$period"), colsql)
@@ -3567,8 +3797,12 @@ module "Motor de elementos:"
 				{
 					new kc {}
 					new ke {}
-					ke<"col">: @@(mb, "$col")
-					ke<"out">: @@(mb, "$type")
+					if gvx != "" { ke<"raw">: elem.q.out(eng, @@(mb, "$type"), colsql) }
+					else
+					{
+						ke<"col">: @@(mb, "$col")
+						ke<"out">: @@(mb, "$type")
+					}
 					kc<"expr*">: ke
 					kc<"as">: "g" + str(g) + "_0"
 					do list.add(cols, kc)
@@ -3577,6 +3811,7 @@ module "Motor de elementos:"
 				}
 			}
 			L<"cols*">: cols
+			L<"vx">: ifstr(gvx != "", "1", "0") == "1"
 			L<"kn*">: kn
 			L<"gsql*">: gsql
 			L<"osql*">: osql
@@ -3594,6 +3829,7 @@ module "Motor de elementos:"
 			mm<"title">: @@(m, "$title")
 			mm<"fn">: @@(m, "$fn")
 			mm<"field">: @@(m, "$field")
+			if @@(m, "#distinct") == 1 { mm<"distinct">: 1 }
 			mm<"type">: "number"
 			if isanyword(@@(m, "$fn"), "min,max") && @@(m, "$field") != ""
 			{
@@ -3605,11 +3841,30 @@ module "Motor de elementos:"
 			}
 			do list.add(ml, mm)
 		}
-		// una consulta por nivel: 0 = totales, 1..n-1 = subtotales, n = renglones
+		// una consulta por nivel: 0 = totales, 1..n-1 = subtotales, n = renglones.
+		// 1.7: con sum, count, min y max numéricos y sin limit, una sola consulta (la de renglones) y los totales y
+		// subtotales se suman de sus grupos. Con avg, count(distinct), medidas de fecha o limit, una consulta por nivel.
 		n = list.count(lv)
-		ref byl = list.create()
+		hav = @@(R, "$having")
+		fold = n > 0 && @@(R, "#limit") == 0
+		for i = 0; i < list.count(ml)
+		{
+			ref mm = list.obj(ml, i)
+			if @@(mm, "$fn") == "avg" || @@(mm, "#distinct") == 1 || @@(mm, "$type") != "number" { fold = @false }
+		}
+		if hav != "" && not(fold) && n > 1 { do elem.__err(111, "El informe '" + @@(R, "$name") + "': having con más de un group solo admite medidas numéricas sum, count, min y max") }
+		ref korder = list.create()
+		if fold { do list.addnum(korder, n) }
 		for k = 0; k <= n
 		{
+			if not(fold) || k < n { do list.addnum(korder, k) }
+		}
+		ref byk = record.create()
+		ref det = @null
+		ref byl = list.create()
+		for kq = 0; kq < list.count(korder)
+		{
+			k = list.num(korder, kq)
 			new qs {}
 			qs<"from">: @@(q, "$from")
 			if field.exist(q, "fromraw")
@@ -3634,7 +3889,8 @@ module "Motor de elementos:"
 				new kk {}
 				new kke {}
 				kke<"raw">: elem.q.text(eng, @@(L, "$keysql"))
-				if @@(L, "$period") != "" { kke<"raw">: @@(L, "$keysql") }
+				// periodo o virtual (1.7): la expresión tal cual (MySQL no reconoce CAST(expresión agrupada))
+				if @@(L, "$period") != "" || @@(L, "#vx") == 1 { kke<"raw">: @@(L, "$keysql") }
 				kk<"expr*">: kke
 				kk<"as">: "k" + str(g)
 				do list.add(scl, kk)
@@ -3720,11 +3976,34 @@ module "Motor de elementos:"
 				if @@(R, "#limit") == 0 || @@(R, "#limit") > maxr { qs<"limit">: maxr + 1 }
 			}
 			qs<"columns*">: scl
-			ref srows = dbr.list(dbx, elem.q.select(eng, qs), qp)
-			if k == n && n > 0 && maxr > 0 && list.count(srows) > maxr { do elem.__err(217, "El informe '" + @@(R, "$name") + "' tiene demasiados renglones (más de " + str(maxr) + ")") }
-			if tmax > 0
+			// having: qué grupos salen (en los renglones); los totales son los de esos grupos
+			if hav != "" && k == n { qs<"having">: elem.__having_sql(env, map, qp, R, ms, ml) }
+			if hav != "" && k < n && not(fold)
 			{
-				if elem.__ticks() - t0 > tmax { do elem.__err(216, "El informe '" + @@(R, "$name") + "' tardó demasiado (más de " + str(tmax) + " s)") }
+				// un solo group (lo exige el cargador si no se puede sumar): la llave del grupo entre las que salen
+				ref wk = list.create()
+				for i = 0; i < list.count(where)
+				{
+					do list.add(wk, list.obj(where, i))
+				}
+				new hc {}
+				hc<"op">: "raw"
+				hc<"sql">: elem.__having_in(env, map, qp, R, ms, ml, qs, @@(list.obj(lv, 0), "$keysql"))
+				do list.add(wk, hc)
+				qs<"where*">: wk
+			}
+			if fold && k < n { ref srows = elem.__report_fold(det, k, ml) }
+			else
+			{
+				sqltx = elem.q.select(eng, qs)
+				do elem.__trace(env, sqltx, qp)
+				ref srows = dbr.list(dbx, sqltx, qp)
+				if k == n && n > 0 && maxr > 0 && list.count(srows) > maxr { do elem.__err(217, "El informe '" + @@(R, "$name") + "' tiene demasiados renglones (más de " + str(maxr) + ")") }
+				if tmax > 0
+				{
+					if elem.__ticks() - t0 > tmax { do elem.__err(216, "El informe '" + @@(R, "$name") + "' tardó demasiado (más de " + str(tmax) + " s)") }
+				}
+				if k == n { ref det = srows }
 			}
 			// renglones de salida
 			ref outl = list.create()
@@ -3821,7 +4100,11 @@ module "Motor de elementos:"
 				row<"count">: @@(sr, "#n")
 				do list.add(outl, row)
 			}
-			do list.add(byl, outl)
+			byk<"L" + str(k) + "*">: outl
+		}
+		for k = 0; k <= n
+		{
+			do list.add(byl, @@(byk, "&L" + str(k)))
 		}
 		// arma: renglones del último nivel con el subtotal de cada nivel de arriba al cerrar su grupo
 		ref rows = list.create()
@@ -4800,6 +5083,8 @@ module "Motor de elementos:"
 		if field.exist(cfg, "report_max_rows") { env<"max_rows">: @@(cfg, "#report_max_rows") }
 		if field.exist(cfg, "report_timeout") { env<"timeout">: @@(cfg, "#report_timeout") }
 		if field.exist(cfg, "report_cache") { env<"cache_ttl">: @@(cfg, "#report_cache") }
+		// 1.7: cfg.report_trace (una lista) recibe cada consulta de un informe con sus parámetros, para revisarla
+		if field.exist(cfg, "report_trace") { env<"trace*">: @@(cfg, "&report_trace") }
 		return env
 	}
 
@@ -5089,6 +5374,12 @@ module "Motor de elementos:"
 			new a {}
 			a<"text">: field.dstr(def, "note", "")
 			do list.add(nl, elem.__nd("note", a))
+		}
+		if field.dstr(def, "having", "") != ""
+		{
+			new a {}
+			a<"expr">: field.dstr(def, "having", "")
+			do list.add(nl, elem.__nd("having", a))
 		}
 		return d
 	}
