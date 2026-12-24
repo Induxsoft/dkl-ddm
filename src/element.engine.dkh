@@ -5682,6 +5682,8 @@ module "Motor de elementos:"
 				a<"on">: field.dstr(o, "on", "")
 				a<"default">: field.dstr(o, "default", "")
 				a<"title">: field.dstr(o, "title", "")
+				if field.dstr(o, "lookup", "") != "" { a<"lookup">: field.dstr(o, "lookup", "") }
+				if field.dstr(o, "column", "") != "" { a<"column">: field.dstr(o, "column", "") }
 				do list.add(nl, elem.__nd("param", a))
 			}
 		}
@@ -5916,6 +5918,314 @@ module "Motor de elementos:"
 		do elem.__view_auth(env, S, @@(D, "$action"), "dashboard", @@(D, "$name"))
 		res<"ok">: 1
 		res<"data*">: elem.__dash_plan(env, V, D, params, @null)
+		res<"warnings*">: warnings
+		return res
+		exception
+		{
+			return elem.__envelope_err(res, warnings, env)
+		}
+	}
+
+	// ---- lookup (1.9): convertir el nombre que escribió el usuario en el código de un parámetro ----
+
+	// Texto de una celda (cadena o número); "" si no es ninguno de los dos
+	elem.__lk_cell::&row, f
+	{
+		if not(field.exist(row, f)) { return "" }
+		t = field.typeof(row, f)
+		if t == 1 { return @@(row, "$" + f) }
+		if t == 2 { return str(@@(row, "#" + f)) }
+		return ""
+	}
+
+	// Nombre (de cualquier mayúscula) de un informe o tablero del modelo cargado; "" si no está
+	elem.__lk_name::&V, kind, name
+	{
+		ref rs = @@(V, "&" + kind)
+		if isnull(rs) { return "" }
+		if field.exist(rs, name) { return name }
+		ref ks = list.create_from_fields(rs)
+		for i = 0; i < list.count(ks)
+		{
+			if tolower(list.str(ks, i)) == tolower(name) { return list.str(ks, i) }
+		}
+		return ""
+	}
+
+	// ¿Tiene el usuario el privilegio del buscador? (el mismo cfg.authorize de siempre; 204 = no)
+	elem.__lk_auth::&env, &S, &FR
+	{
+		do elem.__view_auth(env, S, @@(FR, "$action"), "report", @@(FR, "$name"))
+		return 1
+		exception
+		{
+			m = last_error()
+			do pop_exception()
+			if findstr(m, "[ddm-element 204]") >= 0 { return 0 }
+			do rise_error(elem.__errcode(m), m)
+			return 0
+		}
+	}
+
+	// Corre el buscador con el texto en su primer parámetro. Con cfg.lookup (puntero a función, como action), se lo pide
+	// a esa función: recibe ctx {report, text, limit} y deja el resultado en ctx.result; devuelve 0 si no lo tiene o el
+	// usuario no puede usarlo. Sin puntero, lo busca en el modelo cargado. Devuelve el resultado o @null (= tal cual).
+	elem.__lk_fetch::&env, &cfg, &S, &V, finder, text
+	{
+		fn = trim(@@(cfg, "$lookup"))
+		if fn != ""
+		{
+			new ctx {}
+			ctx<"report">: finder
+			ctx<"text">: text
+			ctx<"limit">: 20
+			ctx<"result*">: @null
+			r = elem.__cfgcall(ctx, fn)
+			if r == 0 { return @null }
+			ref out = @@(ctx, "&result")
+			return out
+		}
+		fname = elem.__lk_name(V, "reports", finder)
+		if fname == "" { return @null }
+		ref FR = @@(V, "&reports/" + fname)
+		ok = elem.__lk_auth(env, S, FR)
+		if not(ok) { return @null }
+		ref fpl = @@(FR, "&params")
+		if list.count(fpl) == 0 { do elem.__err(225, "El buscador '" + fname + "' no tiene parámetros: su primer parámetro recibe el texto") }
+		new fp {}
+		fp<@@(list.obj(fpl, 0), "$name")>: text
+		ref eff = elem.__rparams_eff(env, FR, fp)
+		ref data = elem.__report_run(env, cfg, S, V, FR, eff)
+		return data
+	}
+
+	// Columnas del resultado del buscador, en orden
+	elem.__lk_cols::&data, finder
+	{
+		ref out = list.create()
+		ref cl = @@(data, "&columns")
+		if isnull(cl) { do elem.__err(225, "El buscador '" + finder + "' debe ser un informe from sql (con columnas)") }
+		for i = 0; i < list.count(cl) { do list.addstr(out, @@(list.obj(cl, i), "$name")) }
+		return out
+	}
+
+	// Renglón con la columna del valor primero y las demás en su orden
+	elem.__lk_row::&row, &cols, vcol
+	{
+		new o {}
+		ref ord = list.create()
+		do list.addstr(ord, vcol)
+		for i = 0; i < list.count(cols)
+		{
+			if list.str(cols, i) != vcol { do list.addstr(ord, list.str(cols, i)) }
+		}
+		for i = 0; i < list.count(ord)
+		{
+			c = list.str(ord, i)
+			if field.exist(row, c)
+			{
+				t = field.typeof(row, c)
+				if t == 1 { o<c>: @@(row, "$" + c) }
+				if t == 2 { o<c>: @@(row, "#" + c) }
+				if t != 1 && t != 2 { o<c>: "" }
+			}
+		}
+		return o
+	}
+
+	// Resuelve un parámetro: llena lk {status, value, name, rows, columns, more} y devuelve el estado
+	elem.__lk_one::&env, &cfg, &S, &V, &pa, text, &lk
+	{
+		finder = @@(pa, "$lookup")
+		ref data = elem.__lk_fetch(env, cfg, S, V, finder, text)
+		if isnull(data)
+		{
+			// sin buscador o sin su privilegio: el texto pasa tal cual, como código
+			lk<"status">: "as_is"
+			lk<"value">: text
+			return "as_is"
+		}
+		ref cols = elem.__lk_cols(data, finder)
+		vcol = trim(@@(pa, "$column"))
+		if vcol == ""
+		{
+			if list.count(cols) == 0 { do elem.__err(225, "El buscador '" + finder + "' no trae columnas") }
+			vcol = list.str(cols, 0)
+		}
+		hay = 0
+		for i = 0; i < list.count(cols)
+		{
+			if list.str(cols, i) == vcol { hay = 1 }
+		}
+		if not(hay) { do elem.__err(225, "param '" + @@(pa, "$name") + "': el buscador '" + finder + "' no trae la columna '" + vcol + "'; trae: " + list.join(cols, ", ")) }
+		// el nombre: la segunda columna; si el valor sale de la segunda, la primera que no sea esa
+		ncol = ""
+		if list.count(cols) > 1
+		{
+			ncol = list.str(cols, 1)
+			if ncol == vcol { ncol = list.str(cols, 0) }
+		}
+		lk<"column">: vcol
+		lk<"name_column">: ncol
+		ref rows = @@(data, "&rows")
+		if isnull(rows) { ref rows = list.create() }
+		n = list.count(rows)
+		more = 0
+		if n >= 20 { more = 1 }
+		if field.exist(data, "truncated") { if @@(data, "#truncated") { more = 1 } }
+		lk<"more">: more
+		t = tolower(trim(text))
+		pick = -1
+		// 1. el texto es el valor (código) de un renglón
+		for i = 0; i < n
+		{
+			if pick < 0
+			{
+				if tolower(trim(elem.__lk_cell(list.obj(rows, i), vcol))) == t { pick = i }
+			}
+		}
+		// 2. un solo renglón
+		if pick < 0 && n == 1 { pick = 0 }
+		// 3. uno y solo uno se llama exactamente así
+		if pick < 0 && n > 1 && ncol != ""
+		{
+			k = 0
+			kx = -1
+			for i = 0; i < n
+			{
+				if tolower(trim(elem.__lk_cell(list.obj(rows, i), ncol))) == t
+				{
+					k = k + 1
+					kx = i
+				}
+			}
+			if k == 1 { pick = kx }
+		}
+		if pick >= 0
+		{
+			ref x = list.obj(rows, pick)
+			lk<"status">: "resolved"
+			lk<"value">: elem.__lk_cell(x, vcol)
+			lk<"name">: ifstr(ncol == "", "", elem.__lk_cell(x, ncol))
+			return "resolved"
+		}
+		ref oc = list.create()
+		do list.addstr(oc, vcol)
+		for i = 0; i < list.count(cols)
+		{
+			if list.str(cols, i) != vcol { do list.addstr(oc, list.str(cols, i)) }
+		}
+		lk<"columns*">: oc
+		ref ol = list.create()
+		for i = 0; i < n
+		{
+			if i < 20 { do list.add(ol, elem.__lk_row(list.obj(rows, i), cols, vcol)) }
+		}
+		lk<"rows*">: ol
+		if n == 0
+		{
+			lk<"status">: "none"
+			return "none"
+		}
+		lk<"status">: "options"
+		return "options"
+	}
+
+	// elem.lookup(cfg, nombre, params) (1.9): antes de ejecutar un informe (o un tablero), convierte en códigos los
+	// nombres que llegan en sus parámetros con lookup. No ejecuta el informe. Devuelve {ok, status, params, lookups,
+	// warnings}: status = resolved (params ya trae los códigos), options (hay que elegir) o none (algún nombre sin
+	// coincidencias); lookups = uno por parámetro que lo necesitó. elem.report no cambia.
+	elem.lookup::&cfg, name, &params
+	{
+		new res {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		do elem.__user_init(env, cfg)
+		ref S = elem.model(cfg)
+		env<"entities*">: @@(S, "&entities")
+		do elem.q.tables(@@(S, "&entities"))
+		ref V = elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
+		ref op = record.create()
+		if not(isnull(params)) { ref op = elem.__copy(params) }
+		ref lks = list.create()
+		status = "resolved"
+		hayop = 0
+		haynone = 0
+		rn = elem.__lk_name(V, "reports", name)
+		ref rpl = list.create()
+		if rn != "" { ref rpl = @@(V, "&reports/" + rn + "/params") }
+		if rn == ""
+		{
+			// un tablero solo recibe el periodo: no hay nada que resolver, pero debe existir
+			dn = elem.__lk_name(V, "dashboards", name)
+			if dn == "" { do elem.__err(213, "El informe o tablero '" + name + "' no existe") }
+		}
+		for i = 0; i < list.count(rpl)
+		{
+			ref pa = list.obj(rpl, i)
+			pn = @@(pa, "$name")
+			if field.dstr(pa, "lookup", "") != "" && elem.__has(op, pn)
+			{
+				ty = field.typeof(op, pn)
+				text = ""
+				if ty == 1 { text = trim(@@(op, "$" + pn)) }
+				if ty == 2 { text = str(@@(op, "#" + pn)) }
+				if text != ""
+				{
+					new lk {}
+					lk<"param">: pn
+					lk<"text">: text
+					lk<"report">: @@(pa, "$lookup")
+					st = elem.__lk_one(env, cfg, S, V, pa, text, lk)
+					if st == "options" { hayop = 1 }
+					if st == "none" { haynone = 1 }
+					if st == "resolved" || st == "as_is"
+					{
+						if @@(pa, "$type") == "decimal" { op<pn>: val(@@(lk, "$value")) }
+						if @@(pa, "$type") != "decimal" { op<pn>: @@(lk, "$value") }
+					}
+					do list.add(lks, lk)
+				}
+			}
+		}
+		if haynone { status = "none" }
+		if hayop { status = "options" }
+		res<"ok">: 1
+		res<"status">: status
+		res<"params*">: op
+		res<"lookups*">: lks
+		res<"warnings*">: warnings
+		return res
+		exception
+		{
+			return elem.__envelope_err(res, warnings, env)
+		}
+	}
+
+	// elem.lookup_one(cfg, buscador, columna, texto) (1.9): las mismas reglas para un texto y un buscador dados (sin un
+	// param que lo declare; por ejemplo, un buscador deducido por convención). Devuelve {ok, lookup} con lookup como
+	// los de elem.lookup (status resolved, options, none o as_is)
+	elem.lookup_one::&cfg, finder, column, text
+	{
+		new res {}
+		ref warnings = list.create()
+		ref env = elem.__env(cfg, warnings)
+		do elem.__user_init(env, cfg)
+		ref S = elem.model(cfg)
+		env<"entities*">: @@(S, "&entities")
+		do elem.q.tables(@@(S, "&entities"))
+		ref V = elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
+		new pa {}
+		pa<"name">: "texto"
+		pa<"lookup">: finder
+		if trim(column) != "" { pa<"column">: trim(column) }
+		new lk {}
+		lk<"param">: ""
+		lk<"text">: trim(text)
+		lk<"report">: finder
+		st = elem.__lk_one(env, cfg, S, V, pa, trim(text), lk)
+		res<"ok">: 1
+		res<"lookup*">: lk
 		res<"warnings*">: warnings
 		return res
 		exception

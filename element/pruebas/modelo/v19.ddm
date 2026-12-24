@@ -1,0 +1,105 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_v19"
+{
+	// Modelo de pruebas de dkl-ddm 1.9 (pruebas19.dkl): lookup y column en los parámetros de report y la función
+	// elem.lookup, que convierte un nombre en el código antes de ejecutar el informe. Datos ficticios.
+	#include "induxsoft.abstracts.ddm"
+
+	entity "l19_prod" : "TableModel"
+	{
+		@"codigo" string(10) unique required
+		@"nombre" string(40)
+		@"unidad" string(6)
+	}
+
+	entity "l19_cli" : "TableModel"
+	{
+		@"codigo" string(10) unique required
+		@"nombre" string(40)
+	}
+
+	entity "l19_venta" : "TableModel"
+	{
+		@"iprod" ref:"l19_prod" required
+		@"icli" ref:"l19_cli" required
+		@"importe" decimal(12,2)
+	}
+
+	element "l19.prod" of "l19_prod"
+	{
+		key "codigo"
+	}
+
+	element "l19.cli" of "l19_cli"
+	{
+		key "codigo"
+	}
+
+	element "l19.venta" of "l19_venta"
+	{
+		@"iprod" as "prod" : "codigo"
+		{
+			key "codigo"
+		}
+		@"icli" as "cli" : "codigo"
+		{
+			key "codigo"
+		}
+	}
+
+	// buscador: código, nombre y unidad (el valor sale de la primera columna y el nombre de la segunda)
+	report "l19.productos_buscar" from sql title "Buscar un producto"
+	{
+		param "texto" string title "Código o parte del nombre"
+		sql mysql "SELECT codigo, nombre AS producto, unidad FROM l19_prod WHERE UPPER(codigo) = UPPER(@texto) OR UPPER(nombre) LIKE CONCAT('%', UPPER(@texto), '%') ORDER BY nombre, codigo"
+		sql mssql "SELECT codigo, nombre AS producto, unidad FROM l19_prod WHERE UPPER(codigo) = UPPER(@texto) OR UPPER(nombre) LIKE '%' + UPPER(@texto) + '%' ORDER BY nombre, codigo"
+		sql postgresql "SELECT codigo, nombre AS producto, unidad FROM l19_prod WHERE UPPER(codigo) = UPPER(CAST(@texto AS VARCHAR(60))) OR UPPER(nombre) LIKE '%' || UPPER(CAST(@texto AS VARCHAR(60))) || '%' ORDER BY nombre, codigo"
+		sql firebird "SELECT codigo, nombre AS producto, unidad FROM l19_prod WHERE UPPER(codigo) = UPPER(CAST(@texto AS VARCHAR(60))) OR UPPER(nombre) LIKE '%' || UPPER(CAST(@texto AS VARCHAR(60))) || '%' ORDER BY nombre, codigo"
+	}
+
+	// buscador con el código en la segunda columna (se usa con column "codigo"; el nombre es la primera)
+	report "l19.clientes_buscar" from sql title "Buscar un cliente"
+	{
+		param "texto" string
+		sql mysql "SELECT nombre AS cliente, codigo FROM l19_cli WHERE UPPER(codigo) = UPPER(@texto) OR UPPER(nombre) LIKE CONCAT('%', UPPER(@texto), '%') ORDER BY nombre"
+		sql mssql "SELECT nombre AS cliente, codigo FROM l19_cli WHERE UPPER(codigo) = UPPER(@texto) OR UPPER(nombre) LIKE '%' + UPPER(@texto) + '%' ORDER BY nombre"
+		sql postgresql "SELECT nombre AS cliente, codigo FROM l19_cli WHERE UPPER(codigo) = UPPER(CAST(@texto AS VARCHAR(60))) OR UPPER(nombre) LIKE '%' || UPPER(CAST(@texto AS VARCHAR(60))) || '%' ORDER BY nombre"
+		sql firebird "SELECT nombre AS cliente, codigo FROM l19_cli WHERE UPPER(codigo) = UPPER(CAST(@texto AS VARCHAR(60))) OR UPPER(nombre) LIKE '%' || UPPER(CAST(@texto AS VARCHAR(60))) || '%' ORDER BY nombre"
+	}
+
+	// buscador con privilegio propio (la prueba niega SECRETO)
+	report "l19.secreto_buscar" from sql "SELECT codigo, nombre FROM l19_prod WHERE codigo = @texto" title "Buscador con privilegio" action "SECRETO"
+	{
+		param "texto" string
+	}
+
+	// informe declarativo: las dos formas, sin column y con column
+	report "l19.ventas" of element "l19.venta" title "Ventas"
+	{
+		param "producto" on "prod.codigo" title "Producto (código)" lookup "l19.productos_buscar"
+		param "cliente" on "cli.codigo" title "Cliente (código)" lookup "l19.clientes_buscar" column "codigo"
+		measure "importe" = "sum(importe)"
+	}
+
+	// from sql, sin title, otro paquete (no existe aquí), sin privilegio, columna que el buscador no trae y sin lookup
+	report "l19.varios" from sql "SELECT codigo FROM l19_prod WHERE codigo = @producto" title "Varios"
+	{
+		param "producto" string lookup "l19.productos_buscar"
+		param "externo" string title "De otro paquete" lookup "otro.cosas_buscar"
+		param "secreto" string title "Con privilegio" lookup "l19.secreto_buscar"
+		param "remoto" string title "Por el puntero" lookup "x.remoto_buscar" column "clave"
+		param "linea" string title "Línea (código)"
+	}
+
+	report "l19.mal_columna" from sql "SELECT codigo FROM l19_prod WHERE codigo = @producto" title "Columna que el buscador no trae"
+	{
+		param "producto" string title "Producto" lookup "l19.productos_buscar" column "clave"
+	}
+
+	// un informe sin ningún lookup: su forma canónica no cambia
+	report "l19.sin_lookup" from sql "SELECT codigo FROM l19_prod WHERE codigo = @producto" title "Sin lookup"
+	{
+		param "producto" string title "Producto (código)"
+	}
+}

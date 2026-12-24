@@ -1,0 +1,14 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_e19a"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "e19_prod" : "TableModel"
+	{
+		@"codigo" string(10)
+	}
+	report "e19.uno" from sql "SELECT codigo FROM e19_prod WHERE codigo = @producto" title "column sin lookup"
+	{
+		param "producto" string title "Producto" column "codigo"
+	}
+}

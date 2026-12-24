@@ -1,0 +1,52 @@
+motor: FB_SQL
+== datos
+== 1. reglas
+OK     1. el texto es el código (sin distinguir mayúsculas): A4 ({"ok":1,"status":"resolved","params":{"producto":"A4"},"lookups":[{"param":"producto","text":"a4","report":"l19.productos_buscar","column":"codigo","name_column":"producto","more":0,"status":"resolved","value":"A4","name":"Refresco de cola"}],"warnings":[]})
+OK     1. lookup con value, name, report, column y text
+OK     2. un solo renglón: A4
+OK     3. dos renglones y uno se llama exactamente así: A5 (A5)
+OK     4. dos con el mismo nombre exacto: options con 2 (options)
+OK     4. con opciones, el parámetro queda como llegó
+OK     4. opciones con todas las columnas, el valor primero
+OK     4. more = 0
+OK     4. varias: options con 3
+OK     4. más de 20: 20 opciones y more = 1
+OK     5. sin renglones: none
+== 2. column (el valor de la segunda columna; el nombre, la primera)
+OK     column codigo: C1 Abarrotes Lupita
+OK     column codigo con opciones: el código primero
+OK     column codigo: el texto es el código
+== 3. dos parámetros a la vez
+OK     dos con opciones: options y 2 lookups
+OK     los demás parámetros pasan sin tocar
+OK     uno resuelto y otro sin coincidencias: none
+OK     los dos resueltos
+OK     elem.report con los códigos resueltos: 100
+OK     elem.report no resuelve ni devuelve opciones: con el nombre, 0
+OK     sin parámetros: resolved y ningún lookup
+OK     texto vacío: no busca
+== 4. buscador de otro paquete, sin privilegio, columna que no trae
+OK     otro paquete y sin privilegio no truenan
+OK     buscador que no está en el modelo: tal cual (as_is)
+OK     sin el privilegio del buscador: tal cual (as_is)
+OK     sin lookup: ni se busca ni aparece
+OK     column que el buscador no trae: 225 con las que sí trae (param 'producto': el buscador 'l19.productos_buscar' no trae la columna 'clave'; trae: codigo, producto, unidad)
+OK     informe inexistente: 213
+== 5. puntero cfg.lookup (buscador en otro .ddm)
+OK     el puntero resuelve con column clave: R1 ({"ok":1,"status":"resolved","params":{"remoto":"R1"},"lookups":[{"param":"remoto","text":"uno","report":"x.remoto_buscar","column":"clave","name_column":"nombre","more":0,"status":"resolved","value":"R1","name":"Uno remoto"}],"warnings":[]})
+OK     el puntero recibe report, text y limit 20
+OK     el puntero con dos: options
+OK     con puntero, lo que el puntero no tiene va tal cual
+== 6. forma canónica y errores de carga
+OK     lookup y column en la forma canónica
+OK     sin lookup, el parámetro no cambia ({"name":"producto","kind":"eq","on":"","type":"string","default":"","title":"Producto (c\u00F3digo)"})
+OK     report_json acepta lookup en params
+OK     column sin lookup: 124 (report 'e19.uno' (errores19/column-sin-lookup.ddm): param 'producto': column sin lookup (column dice de qué columna del buscador sale el valor))
+OK     lookup en un range: 124 (report 'e19.dos' (errores19/lookup-en-range.ddm): param 'periodo': lookup solo va en un parámetro de igualdad, no en uno range)
+OK     lookup en un date: 124 (report 'e19.tres' (errores19/lookup-en-date.ddm): param 'corte': lookup solo va en un parámetro de igualdad, no en uno date)
+== 7. elem.lookup_one (un texto con un buscador dado)
+OK     lookup_one: A4
+OK     lookup_one con column: options
+OK     lookup_one con un buscador que no está: as_is
+Pasan: 41  Fallan: 0
+

@@ -1,0 +1,14 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_e19b"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "e19_prod" : "TableModel"
+	{
+		@"codigo" string(10)
+	}
+	report "e19.dos" from sql "SELECT codigo FROM e19_prod" title "lookup en un range"
+	{
+		param "periodo" range title "Periodo" lookup "e19.periodos_buscar"
+	}
+}

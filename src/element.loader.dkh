@@ -2253,6 +2253,13 @@ module "Cargador de elementos DDM:"
 				pa<"default">: tolower(trim(@@(h, "$attributes/default")))
 				pa<"title">: @@(h, "$attributes/title")
 				if @@(pa, "$title") == "" { pa<"title">: pn }
+				// lookup y column (1.9): solo se guardan si vienen (sin ellos, la forma canónica no cambia)
+				plk = trim(@@(h, "$attributes/lookup"))
+				pcl = trim(@@(h, "$attributes/column"))
+				if pcl != "" && plk == "" { do elem.__err(124, quien + ": param '" + pn + "': column sin lookup (column dice de qué columna del buscador sale el valor)") }
+				if plk != "" && pk != "eq" { do elem.__err(124, quien + ": param '" + pn + "': lookup solo va en un parámetro de igualdad, no en uno " + pk) }
+				if plk != "" { pa<"lookup">: plk }
+				if pcl != "" { pa<"column">: pcl }
 				if @@(pa, "$default") != ""
 				{
 					if pk == "range" { do elem.__period_check(@@(pa, "$default"), quien + " param '" + pn + "'") }

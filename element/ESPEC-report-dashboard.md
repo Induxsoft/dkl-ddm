@@ -187,6 +187,55 @@ Se sustituye por su expresión en el SQL: «venta neta» se define una vez y la 
 
 **Armado de los renglones.** Los ciclos que arman los renglones de salida, la suma de los grupos (§3.8) y los renglones de `from sql` ya no llaman a funciones por celda (nombres de columna precalculados). Con 49,568 grupos, de 11.4 s a 7.7 s; con 60,001 renglones `from sql`, de 10.5 s a 7.6 s, con el mismo JSON. Lo que queda (unos 80 µs por renglón) es el costo del intérprete de crear cada renglón y su llave.
 
+### 3.10 Lo nuevo de 1.9: `lookup` y `column` (de un nombre al código)
+
+Un parámetro de igualdad puede declarar **qué informe convierte lo que escribe el usuario** (un nombre o parte de él) en el valor que recibe el informe (un código). Dos formas:
+
+```dkl
+param "producto" string title "Producto (código)" lookup "ventas.productos_buscar"
+param "producto" string title "Producto (código)" lookup "ventas.productos_buscar" column "codigo"
+param "cliente" on "venta.cliente.codigo" title "Cliente (código)" lookup "cxc.clientes_buscar"
+```
+
+- **`lookup`**: nombre de un `report` (el *buscador*). Su **primer parámetro** recibe el texto. Debe ser `from sql` (devuelve columnas).
+- **Regla de posición.** Sin `column`, el valor sale de la **primera columna** del buscador. Con `column`, de la columna con ese nombre. El **nombre** que se muestra es la **segunda** columna; si `column` señala la segunda, la primera que no sea esa.
+- Solo en parámetros de igualdad (`param … on`, `string`, `number` o sin tipo). **Errores de carga (124):** `lookup` en un `range` o un `date`, y `column` sin `lookup`.
+- El buscador **puede estar en otro `.ddm` o paquete**: no se exige al cargar. Un `lookup` con un nombre que no está en el modelo no es error.
+- Sin `lookup` y sin `column`, la forma canónica del parámetro es la de siempre (no aparecen los campos). En la forma JSON (§3.6), `params:[{…, lookup, column}]`.
+
+**`elem.report` no cambia** y nunca devuelve opciones: un informe se ejecuta o no. Para convertir los nombres antes de ejecutarlo está una función aparte:
+
+`elem.lookup(cfg, nombre, params)` → `{ok, status, params, lookups, warnings}` (o `{ok: 0, error}`). No ejecuta el informe.
+- `status`: **`resolved`** (en `params` ya van los códigos: se puede llamar a `elem.report` con ellos), **`options`** (algún parámetro tiene varias coincidencias: hay que elegir) o **`none`** (algún nombre no tuvo coincidencias). Si hay opciones y también un nombre sin coincidencias, `options`.
+- `params`: una copia de los recibidos, con el código en cada parámetro resuelto; los que no se resolvieron quedan como llegaron.
+- `lookups`: uno por parámetro con `lookup` que traía un texto: `param`, `text`, `status` (`resolved`, `options`, `none` o `as_is`), `report` (el buscador), `column` y `name_column` (de dónde salen valor y nombre), `value` y `name` si se resolvió, `columns` y `rows` (hasta 20; la columna del valor primero) si hay opciones o ninguna, y `more` (1 si pudo haber más de las que se muestran: 20 o más, o el buscador cortó).
+- Un parámetro sin texto (ausente, nulo o vacío) no se busca.
+
+**Reglas para resolver un parámetro** (sin distinguir mayúsculas ni espacios de los extremos):
+1. si el texto es igual al **valor** (código) de un renglón, ese;
+2. si hay **un solo** renglón, ese;
+3. si **uno y solo uno** se llama exactamente igual (columna del nombre), ese;
+4. si hay varios, incluidos dos o más con el mismo nombre exacto, **`options`**;
+5. sin renglones, **`none`**.
+
+**Sin buscador o sin su privilegio, el texto pasa tal cual, como código** (`as_is`): el informe lo recibe igual que antes de 1.9.
+
+**Dónde está el buscador.** Si la configuración trae el puntero **`cfg.lookup`** (nombre de una función, como `authorize`; §8.6 del ESPEC), el motor se lo pide siempre a esa función: recibe `ctx` con `report` (el buscador), `text` y `limit` (20), deja el resultado del buscador (como el `data` de `elem.report`: `columns` y `rows`) en `ctx.result` y devuelve 1; devuelve 0 si no lo conoce o el usuario no puede usarlo (el texto va tal cual). Así un buscador de otro paquete se encuentra con el índice del sistema (en V12, `dbext` con `sys_ddm_index`). **Sin puntero**, el motor lo busca en el modelo cargado y revisa su `action` con el `cfg.authorize` de siempre (204 = tal cual).
+
+- Una `column` que el buscador no trae es **225** con las columnas que sí trae («el buscador 'x' no trae la columna 'clave'; trae: codigo, producto, unidad»). También 225 si el buscador no es `from sql` o no tiene parámetros.
+- **Tableros:** `elem.lookup` acepta el nombre de un tablero. Un tablero solo recibe `period` y sus informes reciben los parámetros que les pasa el tablero, así que no hay nada que resolver: `resolved` y `lookups` vacío.
+- `elem.lookup_one(cfg, buscador, columna, texto)` → `{ok, lookup}`: las mismas reglas para un texto y un buscador dados, sin un `param` que lo declare (por ejemplo, un buscador deducido por convención en un sistema con paquetes viejos).
+
+```json
+{"ok": 1, "status": "options", "params": {"producto": "pizza hawaiana", "periodo": "month"},
+ "lookups": [{"param": "producto", "text": "pizza hawaiana", "report": "ventas.productos_buscar", "column": "codigo",
+              "name_column": "producto", "more": 0, "columns": ["codigo", "producto", "unidad"],
+              "rows": [{"codigo": "A2", "producto": "Pizza Hawaiana", "unidad": "PZA"},
+                       {"codigo": "A3", "producto": "Pizza Hawaiana", "unidad": "KG"}], "status": "options"}]}
+```
+
+Pruebas: `pruebas/pruebas19.dkl` (modelo `modelo/v19.ddm` y `modelo/errores19/`), en los 4 motores con `motores/correr-motores.sh`.
+
 ## 4. `dashboard`
 
 ```
@@ -365,6 +414,7 @@ informe_miembro = "param" cadena "range" "on" cadena [ "default" cadena ] [ "tit
                | "param" cadena "on" cadena [ "title" cadena ] NL
                | "param" cadena [ "string" | "number" ] [ "title" cadena ] NL                        (* sin on: solo from sql *)
                | "param" cadena ( "date" | "range" ) [ "default" cadena ] [ "title" cadena ] NL       (* sin on: solo from sql *)
+               | "param" cadena [ "on" cadena | "string" | "number" ] [ "title" cadena ] "lookup" cadena [ "column" cadena ] NL   (* 1.9, §3.10 *)
                | "group" cadena [ "by" ( "day" | "week" | "month" | "year" ) ] [ "title" cadena ] NL
                | "measure" cadena "=" cadena [ "title" cadena ] NL
                | "where" cadena NL | "where" cadena "=" ( cadena | numero ) NL | "where" cadena "in" "(" lista ")" NL
@@ -394,13 +444,15 @@ tablero_miembro = "period" "default" cadena NL
 |---|---|
 | `elem.report(cfg, nombre, params)` | `{report, title, groups, measures, rows, totals, count, params, order, limit, note}` |
 | `elem.report_json(cfg, definicion, params)` | Igual, con un informe dado como JSON: `{name, of:{element\|entity}, title, action, params:[{name, kind, on, default, title}], groups, measures, where:[], having, order, limit, note}` (`having` desde 1.7) |
+| `elem.lookup(cfg, nombre, params)` (1.9) | Sin sobre `data`: `{ok, status, params, lookups, warnings}` (§3.10); no ejecuta |
+| `elem.lookup_one(cfg, buscador, columna, texto)` (1.9) | `{ok, lookup}` (§3.10) |
 | `elem.dashboard(cfg, nombre, params)` | Plan (§5.1): `{dashboard, title, note, period, executions, kpis, charts, tables}` |
 | `elem.kpi(cfg, tablero, kpi, params)` | `{id, title, value, format, executions}`; `kpi` es el `id` (`k1`…) o el título; `value` nulo = sin dato |
 | `elem.xml.from(&data, kind, nombre, &tipos)`, `elem.xml.document(…)` | XML del §6 sobre cualquier JSON ya obtenido (`element.xml.dkh`) |
 
 Parámetros: un `range` acepta `{"from", "to"}`, una lista de dos fechas `["aaaa-mm-dd","aaaa-mm-dd"]` (1.8.3; con otro número de elementos, **218**), una palabra de periodo (`today`, `week`, `month`, `year`, `last N days`) o `"aaaa-mm-dd,aaaa-mm-dd"`; un `date`, `aaaa-mm-dd` o `today`. En el tablero, `period` con las mismas formas. Fecha de hoy: la del servidor de base de datos.
 
-Configuración (`cfg`): `report_limit` (1.8; renglones que se piden, sin corte por omisión; §3.9), `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). `report_trace` (1.7): una lista que recibe `{sql, params}` de cada consulta. La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
+Configuración (`cfg`): `lookup` (1.9; puntero a la función que encuentra y corre un buscador, §3.10), `report_limit` (1.8; renglones que se piden, sin corte por omisión; §3.9), `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). `report_trace` (1.7): una lista que recibe `{sql, params}` de cada consulta. La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
 
 ### 9.4 Errores nuevos
 
@@ -414,6 +466,7 @@ Configuración (`cfg`): `report_limit` (1.8; renglones que se piden, sin corte p
 | 218 | Parámetro o periodo inválido | 400 |
 | 127 | Consulta de `from sql` ausente o que no es de solo lectura (1.4) | — (carga) |
 | 223 | `from sql` sin consulta para el motor de la conexión (1.4) | 500 |
+| 225 | `lookup`: el buscador no trae la `column` pedida, no es `from sql` o no tiene parámetros (1.9) | 500 |
 | 202 | `elem.run(…, "report", …)`: los informes ya no cuelgan del elemento | 404 |
 
 ### 9.5 HTTP (`element.api.dkh`)

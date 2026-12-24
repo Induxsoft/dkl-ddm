@@ -41,6 +41,15 @@ x=$(cd "$AQUI/modelo" && "$DKL" ../titulo.dkl -hide-log 2>&1); echo "$x" | grep 
 echo "$x" | grep -q "Pasan: 5  Fallan: 0" || fallas=$((fallas+1))
 r=$(lin titulo.ddm)
 if [ "$r" = "" ]; then echo "OK     1.6.1: el validador acepta title y note en un element"; else echo "FALLA  1.6.1: titulo.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
+echo "== 2a''. lookup y column en param (1.9)"
+r=$(lin v19.ddm)
+if [ "$r" = "" ]; then echo "OK     1.9: el validador acepta lookup y column"; else echo "FALLA  1.9: v19.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
+for f in column-sin-lookup lookup-en-range lookup-en-date; do
+	for g in ddm.dkh element.dkh induxsoft.abstracts.ddm; do ln -sf ../../../../src/$g "$AQUI/modelo/errores19/$g"; done
+	r=$(lin errores19/$f.ddm)
+	if [ "$r" = "12:124" ]; then echo "OK     1.9: $f es 124 en su línea"; else echo "FALLA  1.9: $f: se esperaba 12:124 y hubo '$r'"; fallas=$((fallas+1)); fi
+	rm -f "$AQUI/modelo/errores19/ddm.dkh" "$AQUI/modelo/errores19/element.dkh" "$AQUI/modelo/errores19/induxsoft.abstracts.ddm"
+done
 echo "== 2b. conversión JSON a XML (element.xml.dkh)"
 x=$(cd "$AQUI/xml" && mkdir -p out && DEVKRON_CULTURE=es-MX "$DKL" prueba-xml.dkl -hide-log 2>&1 | grep "^Pasan:" || echo "sin resumen (error)")
 echo "   $x"
