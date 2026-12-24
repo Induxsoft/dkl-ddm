@@ -3942,6 +3942,10 @@ module "Motor de elementos:"
 		rl = @@(env, "#rlimit")
 		cut = rl > 0 && n > 0 && (@@(R, "#limit") == 0 || rl < @@(R, "#limit"))
 		cutsql = cut && not(hav != "" && n > 1)
+		// si caben (hasta report_max_rows), se traen todos los grupos: los totales se suman de ellos y rows_total es su
+		// cuenta, sin consultas aparte (la consulta puede ser cara). Si pasan de ahí, los rl primeros y consultas aparte.
+		fmax = 0
+		if cutsql && maxr > 0 { fmax = maxr }
 		trunc = @false
 		rtot = 0
 		if cut { maxr = 0 }
@@ -4067,7 +4071,12 @@ module "Motor de elementos:"
 			{
 				if @@(R, "#limit") == 0 || @@(R, "#limit") > maxr { qs<"limit">: maxr + 1 }
 			}
-			if k == n && cutsql { qs<"limit">: rl + 1 }
+			if k == n && cutsql
+			{
+				qs<"limit">: rl + 1
+				if fmax > rl { qs<"limit">: fmax + 1 }
+				if fmax > rl && @@(R, "#limit") > 0 && @@(R, "#limit") <= fmax { qs<"limit">: @@(R, "#limit") }
+			}
 			qs<"columns*">: scl
 			// having: qué grupos salen (en los renglones); los totales son los de esos grupos
 			if hav != "" && k == n { qs<"having">: elem.__having_sql(env, map, qp, R, ms, ml) }
@@ -4100,7 +4109,7 @@ module "Motor de elementos:"
 					{
 						trunc = @true
 						// los niveles que faltan salen de su consulta: los grupos traídos no son todos
-						if cutsql
+						if cutsql && (fmax <= rl || rtot > fmax)
 						{
 							fold = @false
 							rtot = elem.__count_rows(env, qs, qp)

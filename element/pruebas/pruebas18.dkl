@@ -17,6 +17,8 @@ program "pruebas de dkl-ddm 1.8 (report)"
 
 	@pasan = 0
 	@fallas = 0
+	// tope de renglones con corte (report_max_rows): 0 = el de omisión (se traen todos los grupos que caben)
+	@cutmax = 0
 
 	verifica::cond, nombre
 	{
@@ -45,8 +47,10 @@ program "pruebas de dkl-ddm 1.8 (report)"
 	{
 		if field.exist(cfg, "report_limit") { do field.remove(cfg, "report_limit") }
 		if lim > 0 { cfg<"report_limit">: lim }
+		if lim > 0 && @cutmax > 0 { cfg<"report_max_rows">: @cutmax }
 		ref res = elem.report(cfg, nombre, from.json(p))
 		if field.exist(cfg, "report_limit") { do field.remove(cfg, "report_limit") }
+		if field.exist(cfg, "report_max_rows") { do field.remove(cfg, "report_max_rows") }
 		if not(@@(res, "#ok")) { do print("        " + nombre + ": " + to.json(res)) }
 		return @@(res, "&data")
 	}
@@ -218,7 +222,28 @@ program "pruebas de dkl-ddm 1.8 (report)"
 	do compara(cfg, "r18.sql_grupo", "{}", 2)
 	do list.clear(traza)
 	ref x = rep(cfg, "r18.por_cliente", "{}", 2)
-	do verifica(list.count(traza) == 3, "por cliente con corte: renglones, cuenta y totales (3 consultas; " + str(list.count(traza)) + ")")
+	do verifica(list.count(traza) == 1, "por cliente con corte, los grupos caben en report_max_rows: una consulta (" + str(list.count(traza)) + ")")
+	do verifica(@@(x, "#rows_total") == 6 && @@(x, "#truncated"), "por cliente con corte 2: rows_total 6, truncated")
+	// más grupos que report_max_rows: los rl primeros en el SQL y la cuenta y los totales en consultas aparte
+	@cutmax = 3
+	do compara(cfg, "r18.por_cliente", "{}", 2)
+	do compara(cfg, "r18.por_cliente", "{}", 1)
+	do compara(cfg, "r18.por_cliente", "{}", 3)
+	do compara(cfg, "r18.por_cliente", "{}", 5)
+	do compara(cfg, "r18.tipo_cliente", "{}", 1)
+	do compara(cfg, "r18.cliente_avg", "{}", 2)
+	do compara(cfg, "r18.having", "{}", 1)
+	do compara(cfg, "r18.having_dos", "{}", 2)
+	do compara(cfg, "r18.limit3", "{}", 2)
+	do compara(cfg, "r18.sql_grupo", "{}", 2)
+	do list.clear(traza)
+	ref x = rep(cfg, "r18.por_cliente", "{}", 2)
+	do verifica(list.count(traza) == 3, "por cliente con corte y más grupos que report_max_rows: renglones, cuenta y totales (3 consultas; " + str(list.count(traza)) + ")")
+	do verifica(contains(sqls(traza), "LIMIT 4") || contains(sqls(traza), "FIRST 4") || contains(sqls(traza), "TOP 4") || contains(sqls(traza), "FETCH NEXT 4") || contains(sqls(traza), "TOP (4)"), "se piden report_max_rows + 1 renglones")
+	do list.clear(traza)
+	ref x = rep(cfg, "r18.limit3", "{}", 2)
+	do verifica(list.count(traza) == 2 && @@(x, "#rows_total") == 3, "limit 3 del informe, caben: renglones y totales, sin COUNT aparte (" + str(list.count(traza)) + ")")
+	@cutmax = 0
 	do list.clear(traza)
 	ref x = rep(cfg, "r18.por_cliente", "{}", 100)
 	do verifica(list.count(traza) == 1, "por cliente con corte que no corta: una consulta")
