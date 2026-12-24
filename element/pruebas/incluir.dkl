@@ -43,6 +43,23 @@ program "prueba-incluir"
 		exception { do revisa(archivos + ": " + last_error(), @false) }
 	}
 
+	// Columnas propias (sin las sys_*) en el orden del modelo compilado: el de la última declaración, y al final lo que
+	// solo traían las anteriores (así un modelo cuya última declaración ya tenía todo compila igual que en 1.5)
+	orden::archivos, esperado
+	{
+		ref S = elem.compile(archivos)
+		ref ks = list.create_from_fields(@@(S, "&entities/inc_producto/columns"))
+		r = ""
+		for i = 0; i < list.count(ks)
+		{
+			k = list.str(ks, i)
+			if findstr(k, "sys_") != 0 { r = r + ifstr(r == "", "", ",") + k }
+		}
+		do revisa(archivos + ": orden de columnas '" + r + "' (se esperaba '" + esperado + "')", r == esperado)
+		return 1
+		exception { do revisa(archivos + ": " + last_error(), @false) }
+	}
+
 	tablero::archivos
 	{
 		ref S = elem.compile(archivos)
@@ -55,6 +72,9 @@ program "prueba-incluir"
 	do modelo("incluir/combinado.ddm")
 	do modelo("incluir/ventas.ddm,incluir/inventario.ddm")
 	do modelo("incluir/inventario.ddm,incluir/ventas.ddm")
+	do orden("incluir/combinado.ddm", "codigo,existencia,precio")
+	do orden("incluir/ventas.ddm,incluir/inventario.ddm", "codigo,existencia,precio")
+	do orden("incluir/inventario.ddm,incluir/ventas.ddm", "codigo,precio,existencia")
 	do tablero("incluir/combinado.ddm")
 	do tablero("incluir/combinado.ddm,incluir/combinado.ddm")
 	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallan))

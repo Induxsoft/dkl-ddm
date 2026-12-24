@@ -154,8 +154,23 @@ module "Cargador de elementos DDM:"
 		return t
 	}
 
+	// Copia en dst las claves de src que dst todavía no tiene (al final, en el orden de src)
+	elem.__merge_missing::&src, &dst
+	{
+		if isnull(src) { return 0 }
+		ref ks = list.create_from_fields(src)
+		for i = 0; i < list.count(ks)
+		{
+			k = list.str(ks, i)
+			if not(field.exist(dst, k)) { dst<k + "*">: @@(src, "&" + k) }
+		}
+		return 1
+	}
+
 	// Agrega una entidad al modelo. Si ya estaba (dos paquetes que declaran la misma tabla, o un archivo incluido por dos
-	// caminos) suma columnas e índices, como install-model; si uno se repite, vale su última declaración.
+	// caminos) suma columnas e índices, como install-model; si uno se repite, vale su última declaración. El orden es el
+	// de la última declaración (como cuando la última reemplazaba a las anteriores, hasta 1.5), y al final lo que solo
+	// traían las anteriores.
 	elem.__add_table::&tables, &node, &abstracts
 	{
 		ref t = elem.__table(node, abstracts)
@@ -164,21 +179,21 @@ module "Cargador de elementos DDM:"
 		{
 			ref p = @@(tables, "&" + tn)
 			ref cols = record.create()
-			do elem.__merge(@@(p, "&columns"), cols)
 			do elem.__merge(@@(t, "&columns"), cols)
+			do elem.__merge_missing(@@(p, "&columns"), cols)
 			t<"columns*">: cols
 			ref idx = record.create()
-			do elem.__merge(@@(p, "&indexes"), idx)
 			do elem.__merge(@@(t, "&indexes"), idx)
+			do elem.__merge_missing(@@(p, "&indexes"), idx)
 			t<"indexes*">: idx
 			if @@(p, "#enum") { t<"enum">: @true }
 			ref maps = record.create()
-			do elem.__merge(@@(p, "&maps"), maps)
 			do elem.__merge(@@(t, "&maps"), maps)
+			do elem.__merge_missing(@@(p, "&maps"), maps)
 			t<"maps*">: maps
 			ref links = record.create()
-			do elem.__merge(@@(p, "&links"), links)
 			do elem.__merge(@@(t, "&links"), links)
+			do elem.__merge_missing(@@(p, "&links"), links)
 			t<"links*">: links
 		}
 		tables<tn + "*">: t

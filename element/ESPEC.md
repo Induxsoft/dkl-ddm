@@ -94,6 +94,7 @@ model "mi_modelo"
 - **Un `.ddm` puede incluir otros `.ddm`** (1.6), incluso hacer solo eso: `#include "ventas/_ddm/ventas.ddm"` dentro de `model { … }`. Devkron inserta el contenido cada vez, así que lo que llega por dos caminos aparece dos veces en el árbol. El cargador lo resuelve:
   - `element`, `report` y `dashboard`: **vale el último**.
   - `entity`: **se suman** columnas e índices, como hace `install-model`; si uno se repite, vale su última declaración. Así se combinan paquetes que declaran, cada uno, solo las columnas que usan de una tabla.
+    - Orden: el de la **última** declaración, y al final lo que solo traían las anteriores. Así un modelo que ya cargaba en 1.5 (donde la última reemplazaba a las demás) compila igual, con los campos de sus elementos en el mismo orden.
 - El archivo de caché se revisa contra el tamaño y la fecha de las rutas que se pasan al cargador, **no** de lo que ellas incluyen: si cambia un archivo incluido hay que borrar la caché, o trabajar sin ella (`carpeta_cache` = `""`).
 
 En el programa que usa el motor (detalle en `README.md`), un solo include después de las bibliotecas estándar:
