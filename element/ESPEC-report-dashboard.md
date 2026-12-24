@@ -1,6 +1,6 @@
 # `report` y `dashboard` fuera de `element`: especificación
 
-Decisiones D107 y D108 (Emmanuel, 2026-12-20). Implementada en dkl-ddm 1.3 (detalles de la implementación en §9). `report … from sql` (D113) es de 1.4 (§3.7). Reemplaza §11.5–§11.7 de `ESPEC.md`.
+Decisiones D107 y D108 (Emmanuel, 2026-12-20). Implementada en dkl-ddm 1.3 (detalles de la implementación en §9). `report … from sql` (D113) es de 1.4 (§3.7). `count(distinct …)`, `virtual` en el informe, `having` y la consulta única son de 1.7 (§3.8). Reemplaza §11.5–§11.7 de `ESPEC.md`.
 
 ## 1. Principio
 
@@ -36,6 +36,7 @@ report "<nombre>" of entity "<entidad>"   [title "…"] [action "…"]
 	group "<ruta>" [by day|week|month|year] [title "…"]
 	measure "<nombre>" = "<expresión>" [title "…"]
 	where "<expresión>"
+	having "<expresión sobre medidas>"                             // 1.7: qué grupos salen
 	order "<-medida, grupo>"
 	limit <n>
 	note "<texto>"
@@ -61,7 +62,7 @@ La entidad no sabe qué renglones son válidos para el negocio: las condiciones 
 
 ### 3.3 Medidas, grupos y demás
 
-Igual que hoy (`ESPEC.md` §11.5–§11.6): `sum`, `count`, `min`, `max`, `avg` de un campo o de una expresión; `count()` y `count(campo = valor)`; grupos por ruta o por periodo con subtotales por nivel; `order` y `limit`. Los totales se calculan sobre todo lo que pasa los parámetros y las condiciones, sin página ni `limit`.
+Igual que hoy (`ESPEC.md` §11.5–§11.6): `sum`, `count`, `min`, `max`, `avg` de un campo o de una expresión; `count()` y `count(campo = valor)`; grupos por ruta o por periodo con subtotales por nivel; `order` y `limit`. Los totales se calculan sobre todo lo que pasa los parámetros y las condiciones, sin página ni `limit`. Con `having`, sobre los grupos que salen (§3.8). Desde 1.7, también `count(distinct <ruta>)` y los `virtual` del elemento (§3.8).
 
 ### 3.4 Autorización
 
@@ -106,6 +107,59 @@ report "saldo_al_dia" from sql title "Saldo por cuenta" action "VT09"
 - **Lo que no hace:** no aplica alcance, `own`, `fixed` ni borrado lógico (no sabe qué tablas son de qué elemento): la consulta los escribe, y el privilegio es `action`. **Pida siempre `action`** si los datos no son públicos dentro del sistema.
 - Un informe recibido como JSON (`elem.report_json`, `POST /_report`) **no** puede ser `from sql`: el SQL solo sale del modelo.
 - En CRUD-L aparece en el índice de la entidad de análisis (`elem.crudl.bind_analisis`), porque no tiene elemento.
+
+### 3.8 Lo nuevo de 1.7: `count(distinct)`, `virtual`, `having` y una sola consulta
+
+Forma exacta (la usan las recetas del corpus):
+
+```dkl
+element "ventas.partida_neta" of "dventa" readonly
+{
+	where "ifnull(sys_deleted, 0) = 0 and venta.statusadministrativo = 3"
+	@"fk_venta_detalle" as "venta" : "fecha, documento, statusadministrativo, tipocambio, sys_deleted"
+	{
+		@"icliente" as "cliente" : "codigo, nombre"
+	}
+	virtual "signo" int = "if(venta.documento = 5, -1, 1)"
+	virtual "venta_neta" decimal = "ifnull(venta.tipocambio, 1) * signo * ifnull(precio, 0) * ifnull(cantidad, 0)"
+	virtual "tamano" string = "if(cantidad * precio >= 1000, 'grande', 'chico')"
+}
+report "ventas.por_cliente" of element "ventas.partida_neta"
+{
+	param "periodo" range on "venta.fecha"
+	group "venta.cliente"
+	measure "ventas" = "sum(venta_neta)"
+	measure "documentos" = "count(distinct venta)"
+	measure "partidas" = "count()"
+	where "venta_neta <> 0"
+	having "ventas >= 1000 and partidas > 1"
+	order "-ventas"
+}
+```
+
+**`count(distinct <ruta>)`** en `measure` (y en `summary`): cuántos valores distintos hay de la ruta (un campo, una referencia como `venta`, o una ruta por referencia como `venta.cliente`) o de una expresión. En `measures` de la respuesta lleva `"fn": "count"` y `"distinct": 1`.
+
+**`virtual` en el informe.** Un `virtual` del primer nivel del elemento (`of element`) se usa por su nombre:
+- en `measure` (`sum(venta_neta)`), en `where` (`venta_neta <> 0`) y en `group` (`group "tamano"`: agrupa por la expresión; la llave y la etiqueta son su valor);
+- dentro de otro `virtual` (`venta_neta` usa `signo`), a cualquier profundidad.
+
+Se sustituye por su expresión en el SQL: «venta neta» se define una vez y la usan el documento (al leer) y los informes. No es una construcción nueva: es el mismo `virtual` de `ESPEC.md` §4.2.
+- **Error al cargar (124)** si el `virtual` que se usa (o uno que este usa) no se traduce a SQL: un agregado de colección (`count(partidas)`), una función sin equivalente (`padleft`, `hours`, `days`, `now`…; las admitidas son las de `where`) o una colección. El mensaje nombra el `virtual` y la función.
+- En `group`, además, sin `user()` ni `var()` (124): sus valores van como parámetros y un `GROUP BY` no admite uno distinto al del `SELECT`. Las cadenas de un `virtual` en `group` van como literal en el SQL (son del modelo, no del cliente).
+- Los `virtual` de partes y colecciones no se usan en informes.
+
+**`having "<expresión>"`**: qué grupos salen.
+- La expresión usa los **nombres de las medidas** del informe, números, cadenas, comparaciones, `and`/`or`/`not` y las funciones de `where`. Un nombre que no es medida: **104**; una función sin equivalente: **124**; sin `group`: **111**; dos `having`: **124**; en un informe `from sql`: **111** (la condición va en la consulta).
+- Se aplica a los grupos del **último nivel** (los renglones del informe).
+- **Totales y subtotales son los de los grupos que salen**: `totals`, `count` y los subtotales de los niveles de arriba suman solo los renglones que pasan `having`. Un grupo de arriba sin renglones que salgan no aparece. Con `limit`, los totales son los de todos los grupos que pasan `having`, no solo los que caben en el límite (como sin `having`).
+- Con `avg` o `count(distinct)` los totales no se pueden sumar de los grupos: se calculan con una subconsulta sobre la llave del grupo (la llave entre las que pasan `having`; la llave nula, si su grupo pasa). Por eso, con más de un `group`, `having` solo admite `sum`, `count`, `min` y `max` (**111** al cargar; si una medida `min`/`max` resulta de fecha, 111 al ejecutar).
+- En la forma JSON: `"having": "<expresión>"`.
+
+**Una sola consulta.** Con `group` y medidas `sum`, `count`, `min` y `max` numéricas, sin `limit`, el motor hace solo la consulta de renglones (con su `having`) y suma de ella los totales y los subtotales. Con `avg`, `count(distinct)`, `min`/`max` de una fecha o `limit`, sigue una consulta por nivel. Si los renglones pasan de `report_max_rows`, el informe falla con 217 igual que antes, así que nunca se suma de un resultado cortado. La respuesta es la misma; las sumas de columnas de punto flotante (`double`) pueden diferir de la de SQL en los últimos decimales (orden de la suma) y un entero que salía como `54104478` puede salir como `54104478.0` (mismo valor).
+
+**`where` del elemento sin subconsulta.** Un `where` del elemento con rutas por referencia (`venta.statusadministrativo = 3`) se aplica en `report of element` sobre las mismas uniones del informe, sin `sys_pk IN (SELECT …)`: las referencias y partes son N:1 y no multiplican renglones. En `list` igual cuando la lista ya une esas rutas (sin `fields`, o con `fields` que las incluyen); si no, sigue la subconsulta. La lectura de un documento (`read`, alcance al escribir) sigue con subconsulta.
+
+**Para revisar el SQL**: `cfg.report_trace` (una lista) recibe `{sql, params}` de cada consulta de un informe.
 
 ## 4. `dashboard`
 
@@ -288,6 +342,7 @@ informe_miembro = "param" cadena "range" "on" cadena [ "default" cadena ] [ "tit
                | "group" cadena [ "by" ( "day" | "week" | "month" | "year" ) ] [ "title" cadena ] NL
                | "measure" cadena "=" cadena [ "title" cadena ] NL
                | "where" cadena NL | "where" cadena "=" ( cadena | numero ) NL | "where" cadena "in" "(" lista ")" NL
+               | "having" cadena NL                                                                      (* 1.7, §3.8 *)
                | "order" cadena NL | "limit" numero NL | "note" cadena NL ;
 tablero        = "dashboard" cadena [ "title" cadena ] [ "action" cadena ] NL "{" NL { tablero_miembro } "}" NL ;
 tablero_miembro = "period" "default" cadena NL
@@ -312,14 +367,14 @@ tablero_miembro = "period" "default" cadena NL
 | Función | Devuelve (sobre `{ok, data}` / `{ok:0, error}`) |
 |---|---|
 | `elem.report(cfg, nombre, params)` | `{report, title, groups, measures, rows, totals, count, params, order, limit, note}` |
-| `elem.report_json(cfg, definicion, params)` | Igual, con un informe dado como JSON: `{name, of:{element\|entity}, title, action, params:[{name, kind, on, default, title}], groups, measures, where:[], order, limit, note}` |
+| `elem.report_json(cfg, definicion, params)` | Igual, con un informe dado como JSON: `{name, of:{element\|entity}, title, action, params:[{name, kind, on, default, title}], groups, measures, where:[], having, order, limit, note}` (`having` desde 1.7) |
 | `elem.dashboard(cfg, nombre, params)` | Plan (§5.1): `{dashboard, title, note, period, executions, kpis, charts, tables}` |
 | `elem.kpi(cfg, tablero, kpi, params)` | `{id, title, value, format, executions}`; `kpi` es el `id` (`k1`…) o el título; `value` nulo = sin dato |
 | `elem.xml.from(&data, kind, nombre, &tipos)`, `elem.xml.document(…)` | XML del §6 sobre cualquier JSON ya obtenido (`element.xml.dkh`) |
 
 Parámetros: un `range` acepta `{"from", "to"}`, una palabra de periodo (`today`, `week`, `month`, `year`, `last N days`) o `"aaaa-mm-dd,aaaa-mm-dd"`; un `date`, `aaaa-mm-dd` o `today`. En el tablero, `period` con las mismas formas. Fecha de hoy: la del servidor de base de datos.
 
-Configuración (`cfg`): `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
+Configuración (`cfg`): `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). `report_trace` (1.7): una lista que recibe `{sql, params}` de cada consulta. La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
 
 ### 9.4 Errores nuevos
 

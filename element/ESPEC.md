@@ -790,6 +790,7 @@ virtual "articulos" int = "count(partidas)"
 ```
 
 - Campo que **no es columna**. Tipo: uno de DDM (`int`, `decimal`, `string`, `bool`, `date`, `datetime`, `time`).
+- Desde 1.7 un `virtual` del primer nivel también se usa por su nombre en `measure`, `where` y `group` de los informes del elemento, y dentro de otro `virtual`: se sustituye por su expresión en el SQL (ESPEC-report-dashboard.md §3.8). Si no se traduce a SQL (agregado de colección, función sin equivalente), el informe que lo usa da 124 al cargar.
 - El motor lo calcula **al leer** y lo agrega al JSON, en el mismo orden que `compute` (filas de colecciones, partes, raíz): en `read` (después de armar el documento, antes de `pos`), en `blank` y en `list` **solo si la expresión no usa agregados de colección** (en `list` no hay colecciones; un virtual con `sum`/`count`/… no viaja en `list`). Un `virtual` en el bloque de una parte viaja dentro del objeto de la parte (`domicilio.etiqueta` en `ventas.ddm`).
 - También se recalcula en el documento devuelto por una escritura (se relee) y en `nowrite`.
 - Nunca se escribe; en la entrada se ignora. Un nombre igual a un campo expuesto: **107**.
