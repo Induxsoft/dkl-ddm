@@ -398,7 +398,7 @@ tablero_miembro = "period" "default" cadena NL
 | `elem.kpi(cfg, tablero, kpi, params)` | `{id, title, value, format, executions}`; `kpi` es el `id` (`k1`…) o el título; `value` nulo = sin dato |
 | `elem.xml.from(&data, kind, nombre, &tipos)`, `elem.xml.document(…)` | XML del §6 sobre cualquier JSON ya obtenido (`element.xml.dkh`) |
 
-Parámetros: un `range` acepta `{"from", "to"}`, una palabra de periodo (`today`, `week`, `month`, `year`, `last N days`) o `"aaaa-mm-dd,aaaa-mm-dd"`; un `date`, `aaaa-mm-dd` o `today`. En el tablero, `period` con las mismas formas. Fecha de hoy: la del servidor de base de datos.
+Parámetros: un `range` acepta `{"from", "to"}`, una lista de dos fechas `["aaaa-mm-dd","aaaa-mm-dd"]` (1.8.3; con otro número de elementos, **218**), una palabra de periodo (`today`, `week`, `month`, `year`, `last N days`) o `"aaaa-mm-dd,aaaa-mm-dd"`; un `date`, `aaaa-mm-dd` o `today`. En el tablero, `period` con las mismas formas. Fecha de hoy: la del servidor de base de datos.
 
 Configuración (`cfg`): `report_limit` (1.8; renglones que se piden, sin corte por omisión; §3.9), `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). `report_trace` (1.7): una lista que recibe `{sql, params}` de cada consulta. La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
 

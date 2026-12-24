@@ -438,6 +438,11 @@ program "pruebas-element"
 	ref r = rep(cfg, "cli_prod", '{"cliente":"C1","fecha":"2000-01-01,2099-12-31"}', "report con param de igualdad")
 	c1sql = cuenta(cfg, "SELECT COALESCE(SUM(d.importe),0) FROM dventa d INNER JOIN venta v ON v.sys_pk = d.iventa INNER JOIN cliente c ON c.sys_pk = v.icliente WHERE c.codigo = 'C1' AND v.fecha >= '2000-01-01' AND v.fecha <= '2099-12-31 23:59:59'")
 	do verifica(abs(@@(r, "#data/totals/importe") - c1sql) < 0.01, "param de igualdad: solo el cliente C1 (" + str(c1sql) + ")")
+	// 1.8.3: periodo como lista ["desde","hasta"]; antes, error interno de field.exist
+	ref r = rep(cfg, "cli_prod", '{"cliente":"C1","fecha":["2000-01-01","2099-12-31"]}', "1.8.3: periodo como lista")
+	do verifica(abs(@@(r, "#data/totals/importe") - c1sql) < 0.01, "1.8.3: periodo como lista = como cadena (" + str(@@(r, "#data/totals/importe")) + ")")
+	ref r = falla_rep(cfg, "cli_prod", '{"fecha":["2000-01-01"]}', 218, "1.8.3: periodo como lista de una fecha")
+	do verifica(contains(@@(r, "$error/message"), "dos fechas"), "1.8.3: el mensaje pide dos fechas")
 	totv = cuenta(cfg, "SELECT COALESCE(SUM(total),0) FROM venta")
 	nclv = cuenta(cfg, "SELECT COUNT(DISTINCT icliente) FROM venta")
 	ref r = rep(cfg, "ventas.por_cliente", "{}", "report of entity (sin elemento)")
