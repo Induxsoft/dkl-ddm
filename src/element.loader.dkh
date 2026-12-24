@@ -154,6 +154,37 @@ module "Cargador de elementos DDM:"
 		return t
 	}
 
+	// Agrega una entidad al modelo. Si ya estaba (dos paquetes que declaran la misma tabla, o un archivo incluido por dos
+	// caminos) suma columnas e índices, como install-model; si uno se repite, vale su última declaración.
+	elem.__add_table::&tables, &node, &abstracts
+	{
+		ref t = elem.__table(node, abstracts)
+		tn = @@(t, "$name")
+		if field.exist(tables, tn)
+		{
+			ref p = @@(tables, "&" + tn)
+			ref cols = record.create()
+			do elem.__merge(@@(p, "&columns"), cols)
+			do elem.__merge(@@(t, "&columns"), cols)
+			t<"columns*">: cols
+			ref idx = record.create()
+			do elem.__merge(@@(p, "&indexes"), idx)
+			do elem.__merge(@@(t, "&indexes"), idx)
+			t<"indexes*">: idx
+			if @@(p, "#enum") { t<"enum">: @true }
+			ref maps = record.create()
+			do elem.__merge(@@(p, "&maps"), maps)
+			do elem.__merge(@@(t, "&maps"), maps)
+			t<"maps*">: maps
+			ref links = record.create()
+			do elem.__merge(@@(p, "&links"), links)
+			do elem.__merge(@@(t, "&links"), links)
+			t<"links*">: links
+		}
+		tables<tn + "*">: t
+		return 1
+	}
+
 	// ---------------------------------------------------------------- bases ajenas (ESPEC-externo.md)
 	// Política efectiva de una entidad: "native" (tabla propia), "add", "none" o "readonly".
 	// Lo de la entidad (readonly, control) manda sobre lo del modelo.
@@ -2815,8 +2846,20 @@ module "Cargador de elementos DDM:"
 		return db
 	}
 
+	// Copia de una lista de nodos sin los que se llamen «nombre»
+	elem.__sin_nombre::&l, nombre
+	{
+		ref r = list.create()
+		for i = 0; i < list.count(l)
+		{
+			ref o = list.obj(l, i)
+			if @@(o, "$attributes/name") != nombre { do list.add(r, o) }
+		}
+		return r
+	}
+
 	// Compila los informes y tableros de los archivos (aparte de los elementos): {version, signature, reports, dashboards}.
-	// Nombres opacos dentro del conjunto compilado junto; un nombre repetido es error (118) con los dos archivos.
+	// Nombres opacos dentro del conjunto compilado junto; si uno se repite (un archivo incluido por dos caminos) vale el último.
 	elem.views.compile::files, &S
 	{
 		ref fl = elem.__words(files)
@@ -2846,14 +2889,13 @@ module "Cargador de elementos DDM:"
 			of = @@(o, "$__file")
 			if @@(o, "$name") == "report"
 			{
-				if field.exist(reps, on) { do elem.__err(118, "El informe '" + on + "' está declarado dos veces ('" + @@(reps, "$" + on + "/file") + "' y '" + of + "')") }
 				ref R = elem.__reportdef(S, o, of)
 				R<"file">: of
 				reps<on + "*">: R
 			}
 			if @@(o, "$name") == "dashboard"
 			{
-				if field.exist(dnames, on) { do elem.__err(118, "El tablero '" + on + "' está declarado dos veces ('" + @@(dnames, "$" + on) + "' y '" + of + "')") }
+				if field.exist(dnames, on) { ref dsh = elem.__sin_nombre(dsh, on) }
 				dnames<on>: of
 				do list.add(dsh, o)
 			}
@@ -3113,13 +3155,13 @@ module "Cargador de elementos DDM:"
 		for i = 0; i < list.count(items)
 		{
 			ref o = list.obj(items, i)
-			if @@(o, "$name") == "entity" { tables<@@(o, "$attributes/name") + "*">: elem.__table(o, abstracts) }
+			if @@(o, "$name") == "entity" { do elem.__add_table(tables, o, abstracts) }
 			if @@(o, "$name") == "element"
 			{
 				en = @@(o, "$attributes/name")
-				if field.exist(raws, en) { do elem.__err(117, "El elemento '" + en + "' está declarado dos veces") }
+				// repetido (el mismo archivo incluido por dos caminos): vale el último
+				if not(field.exist(raws, en)) { do list.addstr(order, en) }
 				raws<en + "*">: o
-				do list.addstr(order, en)
 			}
 		}
 		do elem.__ext_links(tables)

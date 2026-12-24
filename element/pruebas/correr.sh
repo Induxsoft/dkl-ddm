@@ -30,6 +30,12 @@ r=$(lin errores-vistas.ddm | tr ' ' '\n' | grep ':118$' | tr '\n' ' ')
 if [ "$r" = "47:118 " ]; then echo "OK     1.5: informe repetido en su segunda aparición (47)"; else echo "FALLA  1.5: informe repetido: hubo '$r'"; fallas=$((fallas+1)); fi
 r=$(lin errores.ddm | tr ' ' '\n' | grep -E ':(110|121)$' | tr '\n' ' ')
 if [ "$r" = "42:110 52:121 57:121 " ]; then echo "OK     1.5: clave y expresiones en su línea"; else echo "FALLA  1.5: líneas de errores.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
+echo "== 2a. modelos repetidos por #include (1.6)"
+for f in ddm.dkh element.dkh induxsoft.abstracts.ddm; do ln -sf ../../../src/$f "$AQUI/modelo/$f"; done
+x=$(cd "$AQUI/modelo" && "$DKL" ../incluir.dkl -hide-log 2>&1); echo "$x" | grep -v '^$'
+echo "$x" | grep -q "Fallan: 0" || fallas=$((fallas+1))
+r=$(lin incluir/combinado.ddm)
+if [ "$r" = "" ]; then echo "OK     1.6: el validador acepta lo repetido por #include"; else echo "FALLA  1.6: incluir/combinado.ddm: hubo '$r'"; fallas=$((fallas+1)); fi
 echo "== 2b. conversión JSON a XML (element.xml.dkh)"
 x=$(cd "$AQUI/xml" && mkdir -p out && DEVKRON_CULTURE=es-MX "$DKL" prueba-xml.dkl -hide-log 2>&1 | grep "^Pasan:" || echo "sin resumen (error)")
 echo "   $x"

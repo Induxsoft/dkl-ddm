@@ -1,0 +1,16 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Lo común: lo incluyen ventas.ddm e inventario.ddm (1.6)
+model "comun"
+{
+	#include "induxsoft.abstracts.ddm"
+	entity "inc_producto" : "TableModel"
+	{
+		@"codigo" string(20) unique
+	}
+	element "inc.producto" of "inc_producto" readonly
+	{
+		key "codigo"
+		expose "codigo"
+	}
+}

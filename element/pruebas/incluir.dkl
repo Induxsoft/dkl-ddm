@@ -1,0 +1,61 @@
+#include "dkli.dkh"
+#!
+/*
+	incluir.dkl — modelos que llegan repetidos por #include (1.6). Sin base de datos. Se corre desde pruebas/modelo.
+	element, report y dashboard: vale el último. entity: se suman columnas e índices.
+*/
+program "prueba-incluir"
+{
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/ddm-element.dkh"
+
+	@pasan = 0
+	@fallan = 0
+
+	revisa::que, bien
+	{
+		if bien { @pasan = @pasan + 1 }
+		else
+		{
+			@fallan = @fallan + 1
+			do print("FALLA  " + que)
+		}
+		return 1
+	}
+
+	cuenta::&r, campo
+	{
+		return list.count(list.create_from_fields(@@(r, "&" + campo)))
+	}
+
+	modelo::archivos
+	{
+		ref S = elem.compile(archivos)
+		ref V = elem.views.compile(archivos, S)
+		do revisa(archivos + ": 3 elementos", cuenta(S, "elements") == 3)
+		do revisa(archivos + ": 2 informes", cuenta(V, "reports") == 2)
+		ref c = @@(S, "&entities/inc_producto/columns")
+		do revisa(archivos + ": inc_producto suma columnas", field.exist(c, "codigo") && field.exist(c, "precio") && field.exist(c, "existencia"))
+		do revisa(archivos + ": inc_producto conserva sus índices", field.exist(@@(S, "&entities/inc_producto/indexes"), "ix_inc_precio"))
+		return 1
+		exception { do revisa(archivos + ": " + last_error(), @false) }
+	}
+
+	tablero::archivos
+	{
+		ref S = elem.compile(archivos)
+		ref V = elem.views.compile(archivos, S)
+		do revisa(archivos + ": 1 tablero", cuenta(V, "dashboards") == 1)
+		return 1
+		exception { do revisa(archivos + ": " + last_error(), @false) }
+	}
+
+	do modelo("incluir/combinado.ddm")
+	do modelo("incluir/ventas.ddm,incluir/inventario.ddm")
+	do modelo("incluir/inventario.ddm,incluir/ventas.ddm")
+	do tablero("incluir/combinado.ddm")
+	do tablero("incluir/combinado.ddm,incluir/combinado.ddm")
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallan))
+}

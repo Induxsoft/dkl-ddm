@@ -1,0 +1,20 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "inventario"
+{
+	#include "incluir/comun.ddm"
+	// Otra declaración parcial de la misma tabla: se suma a la de ventas
+	entity "inc_producto" : "TableModel"
+	{
+		@"codigo" string(20) unique
+		@"existencia" decimal(12,2)
+	}
+	element "inc.existencia" of "inc_producto" readonly
+	{
+		expose "codigo, existencia"
+	}
+	report "inc.existencia" of entity "inc_producto" title "Existencia"
+	{
+		measure "existencia" = "sum(existencia)"
+	}
+}

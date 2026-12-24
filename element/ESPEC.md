@@ -91,6 +91,10 @@ model "mi_modelo"
 
 - Los elementos pueden vivir en el mismo archivo que las entidades (como `pruebas/modelo/ventas.ddm`) o en otro `.ddm`. El diseño recomienda separarlos; el instalador ignora los nodos `element` en cualquier caso.
 - El cargador recibe una ruta o una lista de rutas separadas por comas; las entidades pueden estar en un archivo y los elementos en otro.
+- **Un `.ddm` puede incluir otros `.ddm`** (1.6), incluso hacer solo eso: `#include "ventas/_ddm/ventas.ddm"` dentro de `model { … }`. Devkron inserta el contenido cada vez, así que lo que llega por dos caminos aparece dos veces en el árbol. El cargador lo resuelve:
+  - `element`, `report` y `dashboard`: **vale el último**.
+  - `entity`: **se suman** columnas e índices, como hace `install-model`; si uno se repite, vale su última declaración. Así se combinan paquetes que declaran, cada uno, solo las columnas que usan de una tabla.
+- El archivo de caché se revisa contra el tamaño y la fecha de las rutas que se pasan al cargador, **no** de lo que ellas incluyen: si cambia un archivo incluido hay que borrar la caché, o trabajar sin ella (`carpeta_cache` = `""`).
 
 En el programa que usa el motor (detalle en `README.md`), un solo include después de las bibliotecas estándar:
 
@@ -290,7 +294,7 @@ document "NotaCredito" : "DocVenta"
 
 | Parte | Significado | Validación |
 |---|---|---|
-| nombre | Identificador del elemento; único en la configuración | Repetido: **117** |
+| nombre | Identificador del elemento; único en la configuración | Repetido: vale el último (§1.4); escrito dos veces, el validador da **117** |
 | `of "entidad"` | Entidad raíz. Obligatoria en un concreto, salvo que la herede | Falta en concreto: **102**; no existe: **103** |
 | `: "A, B"` | Ancestros en orden (herencia múltiple, §9) | No definido: **108**; ciclo: **109** |
 | `abstract` | Solo sirve de ancestro; no se puede pedir | Pedirlo: **201** |
@@ -1643,13 +1647,13 @@ Comportamiento: en cada `input`/`change` recalcula como el motor (filas, raíz, 
 | 112 | — | `expose` y `hide` en un mismo bloque (o en la raíz de un mismo elemento); `hide` de una columna de identidad o de control (§3.17) |
 | 113 | — | `expose` de un descendiente que nombra un campo que un ancestro ocultó con `hide` (§3.17, §9) |
 | 115 | — | Gancho no permitido en esa operación (`init`/`ext` en `read`/`list`/`blank`) |
-| 117 | — | Elemento repetido |
+| 117 | — | Elemento escrito dos veces (solo el validador desde 1.6; el motor toma el último) |
 | 120 | — | Expresión inválida (sintaxis, función desconocida, aridad, `next()` en `virtual`) |
 | 121 | — | Nombre (campo o colección) desconocido en una expresión |
 | 122 | — | `compute`/`set`/`folio` sobre un campo inexistente o de sistema; `folio` numérico con `prefix` |
 | 123 | — | `default` con fuente que no es `referencia.campo`, referencia inexistente o campo no declarado en ella |
 | 124 | — | `summary` que no es `sum`/`count`/`min`/`max`/`avg` de un campo; en un informe, `param range` sobre una ruta que no es fecha o usado como valor; `group`, `where` u `order` sin `measure` en uno `from sql` |
-| 118 | — | Informe o tablero repetido (cita los dos archivos) |
+| 118 | — | Informe o tablero escrito dos veces (solo el validador desde 1.6; el motor toma el último) |
 | 125 | — | Expresión de `kpi` o de periodo inválida; tipos de periodo que no casan; informe con dos parámetros de tiempo sin enlace por nombre |
 | 130 | — | Función de gancho no encontrada en los archivos de código (`codigo=` del validador) |
 | 132 | — | `folio` sin índice único con su columna (y la de `by`; las demás solo de `fixed`) (§3.13, 1.5; solo validador) |
@@ -1716,7 +1720,7 @@ Revisa:
 | Existencia de los archivos de modelo y de código | 101 |
 | Sintaxis del `.ddm` (error del analizador de Devkron, con su línea) | 100 |
 | Entidades y abstractos (ascendentes, referencias) | los del cargador, con el prefijo «Entidades:»; desde 1.5, en la línea de la entidad que cita el mensaje (o de su columna) |
-| Elementos repetidos | 117 (en la aparición repetida, 1.5) |
+| Elementos escritos dos veces | 117 (en la aparición repetida, 1.5). Repetidos por un `#include`: sin error (1.6) |
 | Cada elemento concreto: todo lo que revisa el cargador (entidades, columnas, referencias, partes, enlaces, alias, ancestros, ciclos, claves, construcciones fuera de lugar, ganchos no permitidos, `when`, `set`, `compute`, `virtual`, `folio`, `require`, `check`, `where`, `own`, `attachment`, `only`) | 102–113, 115, 120–123, 126 |
 | Cada función de gancho existe en los archivos `codigo=` (declaraciones `nombre::` o `function nombre(`, sin distinguir mayúsculas) | 130 |
 | Elementos que declaran ganchos propios | 131 (advertencia) |

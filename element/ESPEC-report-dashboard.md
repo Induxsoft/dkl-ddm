@@ -20,7 +20,7 @@ model
 
 - Los nombres de informes y tableros son cadenas opacas. El punto (`ventas.top_clientes`) es una convención para evitar choques entre paquetes, no una regla.
 - Se resuelven dentro del conjunto que se compiló junto (el `.ddm` y lo que incluye con `#include`).
-- Dos informes o dos tableros con el mismo nombre en el mismo conjunto: error al cargar que indica ambos archivos.
+- Dos informes o dos tableros con el mismo nombre en el mismo conjunto: vale el último (1.6), para poder incluir un `.ddm` por dos caminos. Escritos dos veces, el validador da 118.
 - Una referencia a un informe, elemento o entidad inexistente: error al cargar (104).
 - Informes y tableros se compilan aparte de la forma canónica de los elementos y se cargan solo cuando se piden. El CRUD no los interpreta.
 
@@ -304,7 +304,7 @@ tablero_miembro = "period" "default" cadena NL
 
 - `elem.views.compile(archivos, &S)` arma informes y tableros desde los mismos `.ddm` del modelo, aparte de la forma canónica de los elementos; `elem.views.load` los guarda en caché (`views-<md5>.json`, junto a la del modelo) y `elem.views(cfg)` los carga la primera vez que se pide un informe o tablero. CRUD no los toca.
 - `of entity`: la entidad se ve como un elemento de solo lectura cuyas columnas `ref:` son objetos con las columnas no `sys_` de la entidad referida; borrado lógico solo si la tabla tiene `sys_deleted`.
-- Revisiones al cargar: nombres duplicados (118, con los dos archivos), referencias inexistentes y `@param` no declarado (104), un `param` `range` sobre una ruta que no es fecha o usado como valor (124), expresiones de `kpi` y de periodo mal formadas o con tipos que no casan (125), informe con dos parámetros de tiempo sin enlace por nombre (125).
+- Revisiones al cargar: referencias inexistentes y `@param` no declarado (104), un `param` `range` sobre una ruta que no es fecha o usado como valor (124), expresiones de `kpi` y de periodo mal formadas o con tipos que no casan (125), informe con dos parámetros de tiempo sin enlace por nombre (125).
 - Enlace por nombre en un `kpi`: `informe.medida[param: expresión, otro: expresión]`. Un rango pasado a un parámetro `date` se convierte en `end(rango)`; una fecha pasada a un `range` es 125.
 
 ### 9.3 API DKL
@@ -325,7 +325,7 @@ Configuración (`cfg`): `report_max_rows` (10000), `report_timeout` en segundos 
 
 | Código | Cuándo | HTTP |
 |---|---|---|
-| 118 | Informe o tablero duplicado | — (carga) |
+| 118 | Informe o tablero escrito dos veces | — (validador) |
 | 125 | Expresión de `kpi` o de periodo inválida, o tipos de periodo que no casan | — (carga) |
 | 213 | Informe, tablero o `kpi` inexistente | 404 |
 | 216 | La ejecución tardó demasiado | 504 |

@@ -1,0 +1,30 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ventas"
+{
+	#include "incluir/comun.ddm"
+	entity "inc_producto" : "TableModel"
+	{
+		@"codigo" string(20) unique
+		@"precio" decimal(12,2)
+		index "ix_inc_precio"
+		{
+			field "precio"
+		}
+	}
+	entity "inc_venta" : "TableModel"
+	{
+		@"fecha" datetime
+		@"producto" ref:"inc_producto"
+		@"importe" decimal(12,2)
+	}
+	element "inc.precio" of "inc_producto" readonly
+	{
+		expose "codigo, precio"
+	}
+	report "inc.ventas" of entity "inc_venta" title "Ventas"
+	{
+		param "periodo" range on "fecha" default "month"
+		measure "importe" = "sum(importe)"
+	}
+}

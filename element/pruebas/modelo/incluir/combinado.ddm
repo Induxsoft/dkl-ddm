@@ -1,0 +1,13 @@
+#include "ddm.dkh"
+#include "element.dkh"
+// Solo includes y el tablero que los une: comun.ddm llega por dos caminos (1.6)
+model "combinado"
+{
+	#include "incluir/ventas.ddm"
+	#include "incluir/inventario.ddm"
+	dashboard "inc.tablero" title "Ventas y existencia"
+	{
+		period default "month"
+		kpi "Ventas entre existencia" = "total(inc.ventas.importe) / total(inc.existencia.existencia)"
+	}
+}
