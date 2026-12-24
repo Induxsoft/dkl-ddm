@@ -1181,6 +1181,8 @@ module "Motor de elementos:"
 					j<"alias">: ta
 					j<"left">: alias + "." + @@(r, "$column")
 					j<"right">: ta + "." + @@(r, "$target")
+					// 1.8: unión a la llave de la entidad (a lo más un renglón): un informe la quita si no la usa
+					j<"uniq">: @@(r, "$target") == @@(r, "$pk") || isanyword(@@(r, "$target"), "sys_pk,sys_guid")
 					do list.add(@@(q, "&joins"), j)
 					mr<"alias">: ta
 					// la identidad de la referencia siempre viaja
@@ -3530,7 +3532,56 @@ module "Motor de elementos:"
 		do list.add(cl2, c2)
 		q2<"columns*">: cl2
 		q2<"having">: elem.__having_sql(env, map, qp, R, ms, ml)
+		q1<"joins*">: elem.__prune_joins(eng, q1)
+		q2<"joins*">: elem.__prune_joins(eng, q2)
 		return keysql + " IN (" + elem.q.select(eng, q1) + ") OR (" + keysql + " IS NULL AND EXISTS (" + elem.q.select(eng, q2) + "))"
+	}
+
+	// 1.8: uniones que usa la consulta de un informe. Una unión a la llave de su entidad (uniq: LEFT JOIN a un renglón a
+	// lo más) que nada nombra (columnas, where, group, having, orden) no cambia los renglones y se quita; se conservan las
+	// demás y las que necesita una unión que se conserva. Se busca «alias.» como lo escribe elem.q.ident, en el SQL sin
+	// las cláusulas JOIN.
+	elem.__prune_joins::eng, &qs
+	{
+		ref js = @@(qs, "&joins")
+		if isnull(js) { return js }
+		nj = list.count(js)
+		if nj == 0 { return js }
+		txt = elem.q.select(eng, qs)
+		for i = 0; i < nj
+		{
+			ref j = list.obj(js, i)
+			txt = replace(txt, " LEFT JOIN " + elem.q.ident(eng, @@(j, "$table")) + " " + elem.q.ident(eng, @@(j, "$alias")) + " ON " + elem.q.ident(eng, @@(j, "$left")) + " = " + elem.q.ident(eng, @@(j, "$right")), " ")
+		}
+		ref keep = record.create()
+		for i = 0; i < nj
+		{
+			ref j = list.obj(js, i)
+			ja = @@(j, "$alias")
+			if not(field.exist(j, "uniq")) || @@(j, "#uniq") == 0 { keep<ja>: 1 }
+			else
+			{
+				if contains(txt, elem.q.ident(eng, ja) + ".") { keep<ja>: 1 }
+			}
+		}
+		// la unión de la que cuelga una que se conserva (left = alias.columna), del final al principio
+		for i = nj - 1; i >= 0; i - 1
+		{
+			ref j = list.obj(js, i)
+			if field.exist(keep, @@(j, "$alias"))
+			{
+				lf = @@(j, "$left")
+				pa = substring(lf, 0, findstr(lf, "."))
+				keep<pa>: 1
+			}
+		}
+		ref out = list.create()
+		for i = 0; i < nj
+		{
+			ref j = list.obj(js, i)
+			if field.exist(keep, @@(j, "$alias")) { do list.add(out, j) }
+		}
+		return out
 	}
 
 	// Totales (k = 0) o subtotales (k niveles) sumados de los renglones del informe (1.7, pasada única): mismas columnas
@@ -3539,14 +3590,29 @@ module "Motor de elementos:"
 	{
 		ref out = list.create()
 		ref idx = record.create()
+		// 1.8: nombres y funciones precalculados y la suma en línea (sin una llamada por renglón)
+		ref ksk = list.create()
+		ref kfn = list.create()
+		for i = 0; i < list.count(ml)
+		{
+			do list.addstr(ksk, "s" + str(i))
+			do list.addstr(kfn, @@(list.obj(ml, i), "$fn"))
+		}
+		ref kgk = list.create()
+		for g = 0; g < k
+		{
+			do list.addstr(kgk, "k" + str(g))
+		}
+		nm = list.count(ml)
 		for ri = 0; ri < list.count(det)
 		{
 			ref sr = list.obj(det, ri)
 			key = "r"
 			for g = 0; g < k
 			{
-				if isnull(@@(sr, "&k" + str(g))) { key = key + "\t~" }
-				else { key = key + "\t=" + @@(sr, "$k" + str(g)) }
+				kg = list.str(kgk, g)
+				if isnull(@@(sr, "&" + kg)) { key = key + "\t~" }
+				else { key = key + "\t=" + @@(sr, "$" + kg) }
 			}
 			if not(field.exist(idx, key))
 			{
@@ -3555,7 +3621,24 @@ module "Motor de elementos:"
 				do list.add(out, nacc)
 			}
 			ref acc = @@(idx, "&" + key)
-			do elem.__fold_add(acc, sr, ml)
+			for i = 0; i < nm
+			{
+				sk = list.str(ksk, i)
+				if not(isnull(@@(sr, "&" + sk)))
+				{
+					v = @@(sr, "#" + sk)
+					if isnull(@@(acc, "&" + sk)) { acc<sk>: v }
+					else
+					{
+						a = @@(acc, "#" + sk)
+						fnx = list.str(kfn, i)
+						if fnx == "min" && v < a { acc<sk>: v }
+						if fnx == "max" && v > a { acc<sk>: v }
+						if fnx == "sum" || fnx == "count" { acc<sk>: a + v }
+					}
+				}
+			}
+			acc<"n">: @@(acc, "#n") + @@(sr, "#n")
 		}
 		// sin renglones, los totales salen como los daría la consulta (nulos y n = 0)
 		if k == 0 && list.count(out) == 0 { do list.add(out, elem.__fold_acc(@null, 0, ml)) }
@@ -3853,6 +3936,15 @@ module "Motor de elementos:"
 			if @@(mm, "$fn") == "avg" || @@(mm, "#distinct") == 1 || @@(mm, "$type") != "number" { fold = @false }
 		}
 		if hav != "" && not(fold) && n > 1 { do elem.__err(111, "El informe '" + @@(R, "$name") + "': having con más de un group solo admite medidas numéricas sum, count, min y max") }
+		// 1.8: corte pedido (cfg.report_limit) menor que el limit del informe: en el SQL se piden rl + 1 renglones del último
+		// nivel; si sobran, los totales y subtotales salen de su consulta (no de los grupos) y rows_total de un COUNT.
+		// Con having y más de un group (los totales solo se suman de los grupos) se trae todo y se corta al armar.
+		rl = @@(env, "#rlimit")
+		cut = rl > 0 && n > 0 && (@@(R, "#limit") == 0 || rl < @@(R, "#limit"))
+		cutsql = cut && not(hav != "" && n > 1)
+		trunc = @false
+		rtot = 0
+		if cut { maxr = 0 }
 		ref korder = list.create()
 		if fold { do list.addnum(korder, n) }
 		for k = 0; k <= n
@@ -3975,6 +4067,7 @@ module "Motor de elementos:"
 			{
 				if @@(R, "#limit") == 0 || @@(R, "#limit") > maxr { qs<"limit">: maxr + 1 }
 			}
+			if k == n && cutsql { qs<"limit">: rl + 1 }
 			qs<"columns*">: scl
 			// having: qué grupos salen (en los renglones); los totales son los de esos grupos
 			if hav != "" && k == n { qs<"having">: elem.__having_sql(env, map, qp, R, ms, ml) }
@@ -3995,19 +4088,78 @@ module "Motor de elementos:"
 			if fold && k < n { ref srows = elem.__report_fold(det, k, ml) }
 			else
 			{
+				qs<"joins*">: elem.__prune_joins(eng, qs)
 				sqltx = elem.q.select(eng, qs)
 				do elem.__trace(env, sqltx, qp)
 				ref srows = dbr.list(dbx, sqltx, qp)
 				if k == n && n > 0 && maxr > 0 && list.count(srows) > maxr { do elem.__err(217, "El informe '" + @@(R, "$name") + "' tiene demasiados renglones (más de " + str(maxr) + ")") }
+				if k == n && n > 0 && rl > 0 { rtot = list.count(srows) }
+				if k == n && cut
+				{
+					if rtot > rl
+					{
+						trunc = @true
+						// los niveles que faltan salen de su consulta: los grupos traídos no son todos
+						if cutsql
+						{
+							fold = @false
+							rtot = elem.__count_rows(env, qs, qp)
+							if @@(R, "#limit") > 0 && rtot > @@(R, "#limit") { rtot = @@(R, "#limit") }
+						}
+					}
+				}
 				if tmax > 0
 				{
 					if elem.__ticks() - t0 > tmax { do elem.__err(216, "El informe '" + @@(R, "$name") + "' tardó demasiado (más de " + str(tmax) + " s)") }
 				}
 				if k == n { ref det = srows }
 			}
-			// renglones de salida
+			// renglones de salida (1.8: sin llamadas a funciones por celda; nombres de columna precalculados)
 			ref outl = list.create()
-			for ri = 0; ri < list.count(srows)
+			nsr = list.count(srows)
+			if k == n && trunc { nsr = rl }
+			ref pgf = list.create()
+			ref pgk = list.create()
+			ref pkn = list.create()
+			ref plb = list.create()
+			ref pmode = list.create()
+			for g = 0; g < k
+			{
+				ref L = list.obj(lv, g)
+				ref kn = @@(L, "&kn")
+				ref gf1 = list.create()
+				ref lb1 = list.create()
+				for i = 0; i < list.count(kn)
+				{
+					do list.addstr(gf1, "g" + str(g) + "_" + str(i))
+					if elem.__starts(list.str(kn, i), "sys_") { do list.addnum(lb1, 0) }
+					else { do list.addnum(lb1, 1) }
+				}
+				do list.add(pgf, gf1)
+				do list.add(plb, lb1)
+				do list.add(pkn, kn)
+				do list.addstr(pgk, "k" + str(g))
+				md = 2
+				if @@(L, "$period") != "" { md = 0 }
+				else
+				{
+					if list.count(kn) == 1 && list.str(kn, 0) == "" { md = 1 }
+				}
+				do list.addnum(pmode, md)
+			}
+			ref pmn = list.create()
+			ref pms = list.create()
+			ref pmt = list.create()
+			for i = 0; i < list.count(ml)
+			{
+				ref mm = list.obj(ml, i)
+				do list.addstr(pmn, @@(mm, "$name"))
+				do list.addstr(pms, "s" + str(i))
+				if @@(mm, "$type") != "number" { do list.addnum(pmt, 0) }
+				else { do list.addnum(pmt, 1) }
+			}
+			nmm = list.count(ml)
+			for ri = 0; ri < nsr
 			{
 				ref sr = list.obj(srows, ri)
 				new row {}
@@ -4015,60 +4167,87 @@ module "Motor de elementos:"
 				ref keys = list.create()
 				ref labels = list.create()
 				pref = ""
+				lty = 0
 				for g = 0; g < k
 				{
-					ref L = list.obj(lv, g)
-					ref kn = @@(L, "&kn")
-					new kh {}
-					if @@(L, "$period") != ""
+					ref gf = list.obj(pgf, g)
+					md = list.num(pmode, g)
+					if md == 0
 					{
+						f0 = list.str(gf, 0)
 						kv = ""
-						if not(isnull(@@(sr, "&g" + str(g) + "_0"))) { kv = @@(sr, "$g" + str(g) + "_0") }
-						kh<"v">: kv
-						lab = elem.__period_label(@@(L, "$period"), kv)
-						do list.addstr(labels, lab)
+						if not(isnull(@@(sr, "&" + f0))) { kv = @@(sr, "$" + f0) }
+						do list.addstr(keys, kv)
+						lty = 1
+						do list.addstr(labels, elem.__period_label(@@(list.obj(lv, g), "$period"), kv))
 					}
-					else
+					if md == 1
 					{
-						if list.count(kn) == 1 && list.str(kn, 0) == ""
-						{
-							do elem.__cp(sr, "g" + str(g) + "_0", kh, "v")
-							lab = ""
-							if not(isnull(@@(sr, "&g" + str(g) + "_0"))) { lab = @@(sr, "$g" + str(g) + "_0") }
-							do list.addstr(labels, lab)
-						}
+						f0 = list.str(gf, 0)
+						lab = ""
+						lty = 1
+						if not(field.exist(sr, f0)) { do list.addstr(keys, "") }
 						else
 						{
-							new ko {}
-							lab = ""
-							nlab = 0
-							for i = 0; i < list.count(kn)
+							if isnull(@@(sr, "&" + f0)) { do list.addstr(keys, "") }
+							else
 							{
-								do elem.__cp(sr, "g" + str(g) + "_" + str(i), ko, list.str(kn, i))
-								tv = ""
-								if not(isnull(@@(sr, "&g" + str(g) + "_" + str(i)))) { tv = @@(sr, "$g" + str(g) + "_" + str(i)) }
-								// etiqueta: los dos primeros campos que no son sys_ (en of entity la referencia trae sys_pk y sys_guid)
-								if nlab < 2 && tv != "" && not(elem.__starts(list.str(kn, i), "sys_"))
+								ty = field.typeof(sr, f0)
+								lty = ty
+								if ty == 3 { do list.add(keys, @@(sr, "&" + f0)) }
+								if ty == 2 { do list.addnum(keys, @@(sr, "#" + f0)) }
+								if ty == 1 { do list.addstr(keys, @@(sr, "$" + f0)) }
+								if ty == 0
+								{
+									do list.addstr(keys, "")
+									lty = 1
+								}
+								lab = @@(sr, "$" + f0)
+							}
+						}
+						do list.addstr(labels, lab)
+					}
+					if md == 2
+					{
+						ref kn = list.obj(pkn, g)
+						ref lb = list.obj(plb, g)
+						new ko {}
+						lab = ""
+						nlab = 0
+						for i = 0; i < list.count(kn)
+						{
+							fi = list.str(gf, i)
+							kni = list.str(kn, i)
+							tv = ""
+							if field.exist(sr, fi)
+							{
+								if isnull(@@(sr, "&" + fi)) { ko<kni + "*">: @null }
+								else
+								{
+									ty = field.typeof(sr, fi)
+									if ty == 1 { ko<kni>: @@(sr, "$" + fi) }
+									if ty == 2 { ko<kni>: @@(sr, "#" + fi) }
+									if ty == 3 { ko<kni + "*">: @@(sr, "&" + fi) }
+									tv = @@(sr, "$" + fi)
+								}
+							}
+							// etiqueta: los dos primeros campos que no son sys_ (en of entity la referencia trae sys_pk y sys_guid)
+							if nlab < 2 && tv != ""
+							{
+								if list.num(lb, i) == 1
 								{
 									lab = lab + ifstr(lab != "", " — ", "") + tv
 									nlab = nlab + 1
 								}
 							}
-							kh<"v*">: ko
-							do list.addstr(labels, lab)
 						}
+						do list.add(keys, ko)
+						lty = 3
+						do list.addstr(labels, lab)
 					}
-					kty = 0
-					if field.exist(kh, "v")
-					{
-						if not(isnull(@@(kh, "&v"))) { kty = field.typeof(kh, "v") }
-					}
-					if kty == 3 { do list.add(keys, @@(kh, "&v")) }
-					if kty == 2 { do list.addnum(keys, @@(kh, "#v")) }
-					if kty == 1 { do list.addstr(keys, @@(kh, "$v")) }
-					if kty == 0 { do list.addstr(keys, "") }
+					kg = list.str(pgk, g)
 					kraw = ""
-					if not(isnull(@@(sr, "&k" + str(g)))) { kraw = @@(sr, "$k" + str(g)) }
+					if not(isnull(@@(sr, "&" + kg))) { kraw = @@(sr, "$" + kg) }
 					pref = pref + replace(replace(kraw, "/", "_"), "*", "_") + "\t"
 				}
 				if k > 0
@@ -4076,24 +4255,26 @@ module "Motor de elementos:"
 					row<"keys*">: keys
 					row<"labels*">: labels
 					// compatibilidad con la primera vuelta: key = llave del último nivel, label = su texto
-					do elem.__report_key(row, keys, k - 1)
+					if lty == 2 { row<"key">: list.num(keys, k - 1) }
+					if lty == 1 { row<"key">: list.str(keys, k - 1) }
+					if lty == 3 { row<"key*">: list.obj(keys, k - 1) }
 					row<"label">: list.str(labels, k - 1)
 				}
 				row<"__p">: pref
-				for i = 0; i < list.count(ml)
+				for i = 0; i < nmm
 				{
-					ref mm = list.obj(ml, i)
-					mnm = @@(mm, "$name")
-					if @@(mm, "$type") != "number"
+					mnm = list.str(pmn, i)
+					sk = list.str(pms, i)
+					if list.num(pmt, i) == 0
 					{
 						sv = ""
-						if not(isnull(@@(sr, "&s" + str(i)))) { sv = @@(sr, "$s" + str(i)) }
+						if not(isnull(@@(sr, "&" + sk))) { sv = @@(sr, "$" + sk) }
 						row<mnm>: sv
 					}
 					else
 					{
 						nv = 0
-						if not(isnull(@@(sr, "&s" + str(i)))) { nv = @@(sr, "#s" + str(i)) }
+						if not(isnull(@@(sr, "&" + sk))) { nv = @@(sr, "#" + sk) }
 						row<mnm>: nv
 					}
 				}
@@ -4206,7 +4387,32 @@ module "Motor de elementos:"
 		out<"order">: @@(R, "$order")
 		out<"limit">: @@(R, "#limit")
 		out<"note">: @@(R, "$note")
+		if rl > 0
+		{
+			out<"truncated">: trunc
+			out<"rows_total">: rtot
+		}
 		return out
+	}
+
+	// 1.8: renglones del último nivel sin corte (la consulta del nivel sin limit ni orden, contada)
+	elem.__count_rows::&env, &qs, &qp
+	{
+		eng = @@(env, "$eng")
+		new qc {}
+		qc<"from">: @@(qs, "$from")
+		if field.exist(qs, "fromraw") { qc<"fromraw">: @@(qs, "$fromraw") }
+		qc<"with">: ""
+		qc<"alias">: "t0"
+		qc<"joins*">: @@(qs, "&joins")
+		qc<"where*">: @@(qs, "&where")
+		qc<"columns*">: @@(qs, "&columns")
+		if field.exist(qs, "groupx") { qc<"groupx*">: @@(qs, "&groupx") }
+		if field.exist(qs, "having") { qc<"having">: @@(qs, "$having") }
+		sqlc = @@(qs, "$with") + "SELECT COUNT(*) AS " + elem.q.as(eng, "n") + " FROM (" + elem.q.select(eng, qc) + ") elem_cnt"
+		do elem.__trace(env, sqlc, qp)
+		nc = dbr.num(@@(env, "&db"), sqlc, qp)
+		return nc
 	}
 
 	// ---------------------------------------------------------------- report … from sql (§3.7)
@@ -4506,6 +4712,15 @@ module "Motor de elementos:"
 		if maxr > 0 { tope = maxr + 1 }
 		lim = @@(R, "#limit")
 		if lim > 0 && (tope == 0 || lim < tope) { tope = lim }
+		// 1.8: corte pedido (cfg.report_limit): rl + 1 renglones; si sobran, los totales y la cuenta salen de una consulta
+		rl = @@(env, "#rlimit")
+		cut = rl > 0 && (lim == 0 || rl < lim)
+		if cut
+		{
+			maxr = 0
+			tope = rl + 1
+		}
+		trunc = @false
 		sql = cte + main
 		if tope > 0
 		{
@@ -4523,6 +4738,12 @@ module "Motor de elementos:"
 		}
 		nr = 0
 		if not(isnull(t)) { nr = table.rows(t) }
+		rtot = nr
+		if cut && nr > rl
+		{
+			trunc = @true
+			nr = rl
+		}
 		if maxr > 0 && nr > maxr { do elem.__err(217, "El informe '" + @@(R, "$name") + "' tiene demasiados renglones (más de " + str(maxr) + ")") }
 		if isnull(t) { ref cols = elem.__sql_cols_try(env, cte, main + ifstr(eng == "SQL_SERVER" && ordfix, " OFFSET 0 ROWS", ""), qp) }
 		else { ref cols = elem.__sql_tcols(eng, t) }
@@ -4535,6 +4756,7 @@ module "Motor de elementos:"
 		}
 		// por columna: valores con su tipo; una fecha sin hora en toda la columna es una fecha
 		ref ml = list.create()
+		ref mcols = list.create()
 		ref kn = list.create()
 		ref tot = record.create()
 		for c = 0; c < nc
@@ -4574,7 +4796,10 @@ module "Motor de elementos:"
 				for i = 0; i < nr
 				{
 					ref w = list.obj(data, i)
-					if elem.__has(w, cn) { w<cn>: substring(@@(w, "$" + cn), 0, 10) }
+					if field.exist(w, cn)
+					{
+						if not(isnull(@@(w, "&" + cn))) { w<cn>: substring(@@(w, "$" + cn), 0, 10) }
+					}
 				}
 			}
 			if ty == "decimal"
@@ -4587,6 +4812,8 @@ module "Motor de elementos:"
 				mm<"type">: "number"
 				do list.add(ml, mm)
 				tot<cn>: acc
+				// 1.8: nombre de la columna en la consulta (para sumarla en SQL)
+				do list.addstr(mcols, @@(co, "$column"))
 			}
 			else { do list.addstr(kn, cn) }
 		}
@@ -4610,6 +4837,20 @@ module "Motor de elementos:"
 		}
 		if list.count(gl) > 0
 		{
+			// 1.8: sin llamadas a funciones por celda; qué columnas pasan al renglón, precalculado
+			nk = list.count(kn)
+			ref cnm = list.create()
+			ref cpas = list.create()
+			for c = 0; c < nc
+			{
+				cn = @@(list.obj(cols, c), "$name")
+				do list.addstr(cnm, cn)
+				// un nombre del sobre (level, keys, …) no se pisa: esa columna queda en su llave
+				if isanyword(cn, "level,keys,labels,key,label,count,subtotal") { do list.addnum(cpas, 0) }
+				else { do list.addnum(cpas, 1) }
+			}
+			k0 = ""
+			if nk > 0 { k0 = list.str(kn, 0) }
 			for i = 0; i < nr
 			{
 				ref w = list.obj(data, i)
@@ -4618,46 +4859,77 @@ module "Motor de elementos:"
 				ref keys = list.create()
 				ref labels = list.create()
 				lab = ""
+				lty = 0
 				if not(conk)
 				{
 					do list.addnum(keys, i + 1)
 					lab = str(i + 1)
+					lty = 2
 				}
-				if list.count(kn) == 1
+				if nk == 1
 				{
-					if elem.__has(w, list.str(kn, 0)) { lab = field.dstr(w, list.str(kn, 0), "") }
+					if field.exist(w, k0)
+					{
+						if not(isnull(@@(w, "&" + k0))) { lab = field.dstr(w, k0, "") }
+					}
 					do list.addstr(keys, lab)
+					lty = 1
 				}
-				if list.count(kn) > 1
+				if nk > 1
 				{
 					new ko {}
 					nlab = 0
-					for c = 0; c < list.count(kn)
+					for c = 0; c < nk
 					{
 						cn = list.str(kn, c)
-						do elem.__cp(w, cn, ko, cn)
-						if nlab < 2 && elem.__has(w, cn)
+						if field.exist(w, cn)
 						{
-							tv = field.dstr(w, cn, "")
-							if tv != ""
+							if isnull(@@(w, "&" + cn)) { ko<cn + "*">: @null }
+							else
 							{
-								lab = lab + ifstr(lab != "", " — ", "") + tv
-								nlab = nlab + 1
+								fty = field.typeof(w, cn)
+								if fty == 1 { ko<cn>: @@(w, "$" + cn) }
+								if fty == 2 { ko<cn>: @@(w, "#" + cn) }
+								if fty == 3 { ko<cn + "*">: @@(w, "&" + cn) }
+								if nlab < 2
+								{
+									tv = field.dstr(w, cn, "")
+									if tv != ""
+									{
+										lab = lab + ifstr(lab != "", " — ", "") + tv
+										nlab = nlab + 1
+									}
+								}
 							}
 						}
 					}
 					do list.add(keys, ko)
+					lty = 3
 				}
 				do list.addstr(labels, lab)
 				row<"keys*">: keys
 				row<"labels*">: labels
-				do elem.__report_key(row, keys, 0)
+				if lty == 2 { row<"key">: list.num(keys, 0) }
+				if lty == 1 { row<"key">: list.str(keys, 0) }
+				if lty == 3 { row<"key*">: list.obj(keys, 0) }
 				row<"label">: lab
 				for c = 0; c < nc
 				{
-					cn = @@(list.obj(cols, c), "$name")
-					// un nombre del sobre (level, keys, …) no se pisa: esa columna queda en su llave
-					if not(isanyword(cn, "level,keys,labels,key,label,count,subtotal")) { do elem.__cp(w, cn, row, cn) }
+					if list.num(cpas, c) == 1
+					{
+						cn = list.str(cnm, c)
+						if field.exist(w, cn)
+						{
+							if isnull(@@(w, "&" + cn)) { row<cn + "*">: @null }
+							else
+							{
+								fty = field.typeof(w, cn)
+								if fty == 1 { row<cn>: @@(w, "$" + cn) }
+								if fty == 2 { row<cn>: @@(w, "#" + cn) }
+								if fty == 3 { row<cn + "*">: @@(w, "&" + cn) }
+							}
+						}
+					}
 				}
 				row<"count">: 1
 				do list.add(rows, row)
@@ -4677,15 +4949,78 @@ module "Motor de elementos:"
 			c1<"type">: @@(list.obj(cols, c), "$type")
 			do list.add(oc, c1)
 		}
+		cnt = nr
+		// rows_total: los renglones que salen (un solo renglón de puros números son los totales: 0)
+		if not(trunc) { rtot = list.count(rows) }
+		if trunc
+		{
+			ref tq = elem.__plain_totals(env, cte, main + ifstr(eng == "SQL_SERVER" && ordfix, " OFFSET 0 ROWS", ""), qp, mcols)
+			for i = 0; i < list.count(ml)
+			{
+				mnm = @@(list.obj(ml, i), "$name")
+				nv = 0
+				if not(isnull(@@(tq, "&s" + str(i)))) { nv = @@(tq, "#s" + str(i)) }
+				tot<mnm>: nv
+			}
+			rtot = @@(tq, "#n")
+			cnt = rtot
+		}
 		out<"columns*">: oc
 		out<"rows*">: rows
 		out<"totals*">: tot
-		out<"count">: nr
+		out<"count">: cnt
 		out<"params*">: eff
 		out<"order">: ""
 		out<"limit">: lim
 		out<"note">: @@(R, "$note")
+		if rl > 0
+		{
+			out<"truncated">: trunc
+			out<"rows_total">: rtot
+		}
 		return out
+	}
+
+	// letras, dígitos y _ (sin empezar por dígito)
+	elem.__simple_ident::s
+	{
+		if s == "" { return @false }
+		ok = "abcdefghijklmnopqrstuvwxyz_0123456789"
+		ls = tolower(s)
+		if findstr("0123456789", substring(ls, 0, 1)) >= 0 { return @false }
+		for i = 0; i < length(ls)
+		{
+			if findstr(ok, substring(ls, i, 1)) < 0 { return @false }
+		}
+		return @true
+	}
+
+	// 1.8: suma de las columnas numéricas (medidas de un from sql sin measure) y cuenta de todos los renglones
+	elem.__plain_totals::&env, cte, main, &qp, &mcols
+	{
+		eng = @@(env, "$eng")
+		sc = ""
+		qc = ""
+		for i = 0; i < list.count(mcols)
+		{
+			cn = list.str(mcols, i)
+			if eng == "MY_SQL" { qc = "`" + cn + "`" }
+			if eng == "SQL_SERVER" { qc = "[" + cn + "]" }
+			if eng == "POSTGRE_SQL" { qc = '"' + cn + '"' }
+			// Firebird: el adaptador puede dar el nombre en minúsculas; sin comillas no distingue mayúsculas
+			if eng == "FB_SQL"
+			{
+				qc = '"' + cn + '"'
+				if elem.__simple_ident(cn) { qc = cn }
+			}
+			sc = sc + "SUM(elem_src." + qc + ") AS " + elem.q.as(eng, "s" + str(i)) + ", "
+		}
+		sc = sc + "COUNT(*) AS " + elem.q.as(eng, "n")
+		if eng == "SQL_SERVER" && cte != "" { sql = cte + ", elem_src AS (" + main + ") SELECT " + sc + " FROM elem_src" }
+		else { sql = "SELECT " + sc + " FROM (" + cte + main + ") elem_src" }
+		do elem.__trace(env, sql, qp)
+		ref r = dbr.rec(@@(env, "&db"), sql, qp)
+		return r
 	}
 
 	// En un informe agrupado from sql una fecha sin hora sale como aaaa-mm-dd (el tipo del resultado no las distingue)
@@ -5083,6 +5418,10 @@ module "Motor de elementos:"
 		if field.exist(cfg, "report_max_rows") { env<"max_rows">: @@(cfg, "#report_max_rows") }
 		if field.exist(cfg, "report_timeout") { env<"timeout">: @@(cfg, "#report_timeout") }
 		if field.exist(cfg, "report_cache") { env<"cache_ttl">: @@(cfg, "#report_cache") }
+		// 1.8: cfg.report_limit = renglones que se piden (0 = sin corte). El corte va en el SQL y la respuesta trae los
+		// totales y la cuenta de todo, truncated y rows_total
+		env<"rlimit">: 0
+		if field.exist(cfg, "report_limit") { env<"rlimit">: trun(@@(cfg, "#report_limit")) }
 		// 1.7: cfg.report_trace (una lista) recibe cada consulta de un informe con sus parámetros, para revisarla
 		if field.exist(cfg, "report_trace") { env<"trace*">: @@(cfg, "&report_trace") }
 		return env
@@ -5187,7 +5526,7 @@ module "Motor de elementos:"
 		ck = ""
 		if ttl > 0
 		{
-			ck = "elem.rpt:" + md5(@@(cfg, "$qname") + "|" + @@(env, "$eng") + "|" + @@(V, "$signature") + "|" + @@(R, "$name") + "|" + to.json(eff) + elem.__rcache_ctx(env, S, R))
+			ck = "elem.rpt:" + md5(@@(cfg, "$qname") + "|" + @@(env, "$eng") + "|" + @@(V, "$signature") + "|" + @@(R, "$name") + "|" + to.json(eff) + elem.__rcache_ctx(env, S, R) + ifstr(@@(env, "#rlimit") > 0, "|rl:" + str(@@(env, "#rlimit")), ""))
 			ref hit = elem.__rc_get(ck)
 			if not(isnull(hit)) { return hit }
 		}
@@ -5699,6 +6038,8 @@ module "Motor de elementos:"
 		ref S = elem.model(cfg)
 		env<"entities*">: @@(S, "&entities")
 		do elem.q.tables(@@(S, "&entities"))
+		// 1.8: un indicador se calcula con todos los renglones de sus informes (sin cfg.report_limit)
+		env<"rlimit">: 0
 		ref V = elem.views.load(@@(cfg, "$models"), @@(cfg, "$cache"), S)
 		ref D = elem.__views_find(V, "dashboards", dname)
 		do elem.__view_auth(env, S, @@(D, "$action"), "dashboard", @@(D, "$name"))

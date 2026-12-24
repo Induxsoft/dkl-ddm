@@ -37,6 +37,8 @@ El motor deja la plomería declarada en el `.ddm`: forma del documento JSON, ref
 
 Cuando `measure` y `group` no alcanzan (un saldo a una fecha, una unión de movimientos), `report "x" from sql "SELECT …"` (1.4, D113): consulta de solo lectura con parámetros enlazados y variantes por motor ([ESPEC-report-dashboard §3.7](ESPEC-report-dashboard.md)).
 
+Desde 1.8, un informe une solo las referencias que usa y acepta un corte pedido (`cfg.report_limit`): corta en el SQL y trae siempre los totales y la cuenta de todo, con `truncated` y `rows_total` ([ESPEC-report-dashboard §3.9](ESPEC-report-dashboard.md)).
+
 ## Reglas sin ganchos (desde 1.4.0)
 
 | Se quiere | Se declara | ESPEC |

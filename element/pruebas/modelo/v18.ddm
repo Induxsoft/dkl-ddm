@@ -1,0 +1,190 @@
+#include "ddm.dkh"
+#include "element.dkh"
+model "ddmelem_v18"
+{
+	// Modelo de pruebas de lo nuevo de dkl-ddm 1.8 en report (pruebas18.dkl): uniones que no se usan y corte pedido
+	// (cfg.report_limit). Datos ficticios.
+	#include "induxsoft.abstracts.ddm"
+
+	entity "r18_tipo" : "TableModel"
+	{
+		@"clave" string(10) unique required
+		@"nombre" string(40)
+	}
+
+	entity "r18_cliente" : "TableModel"
+	{
+		@"codigo" string(20) unique required
+		@"nombre" string(80)
+		@"itipo" ref:"r18_tipo"
+	}
+
+	entity "r18_venta" : "TableModel"
+	{
+		@"folio" int unique required
+		@"fecha" date
+		@"estado" int
+		@"icliente" ref:"r18_cliente"
+	}
+
+	entity "r18_dventa" : "TableModel"
+	{
+		@"iventa" ref:"r18_venta" required
+		@"producto" string(20)
+		@"cantidad" decimal(12,2)
+		@"precio" decimal(12,2)
+		index "ux_r18_dventa" unique
+		{
+			field "iventa"
+			field "producto"
+		}
+	}
+
+	element "r18.tipo" of "r18_tipo"
+	{
+		key "clave"
+	}
+
+	element "r18.cliente" of "r18_cliente"
+	{
+		key "codigo"
+		@"itipo" as "tipo" : "clave, nombre"
+		{
+			key "clave"
+		}
+	}
+
+	element "r18.venta" of "r18_venta"
+	{
+		key "folio"
+		@"icliente" as "cliente" : "codigo, nombre"
+		{
+			key "codigo"
+		}
+		collection "partidas" : "r18_dventa"
+		{
+			key "producto"
+		}
+	}
+
+	// Partidas aplicadas: cliente y tipo declarados; cada informe une solo los que usa
+	element "r18.partida" of "r18_dventa" readonly title "Partidas"
+	{
+		where "ifnull(sys_deleted, 0) = 0 and venta.estado = 3"
+		@"iventa" as "venta" : "folio, fecha, estado"
+		{
+			@"icliente" as "cliente" : "codigo, nombre"
+			{
+				@"itipo" as "tipo" : "clave, nombre"
+			}
+		}
+		virtual "neto" decimal = "cantidad * precio"
+		operation "list"
+	}
+
+	report "r18.por_cliente" of element "r18.partida" title "Por cliente (una pasada)"
+	{
+		param "periodo" range on "venta.fecha"
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		order "-neto"
+	}
+
+	report "r18.por_producto" of element "r18.partida" title "Por producto (sin cliente ni tipo)"
+	{
+		group "producto"
+		measure "neto" = "sum(neto)"
+		measure "mx" = "max(cantidad)"
+		measure "mn" = "min(precio)"
+	}
+
+	report "r18.por_tipo" of element "r18.partida" title "Por tipo (une venta, cliente y tipo)"
+	{
+		group "venta.cliente.tipo"
+		measure "neto" = "sum(neto)"
+	}
+
+	report "r18.filtro_tipo" of element "r18.partida" title "Por producto de un tipo (el where usa tipo)"
+	{
+		param "tipo" on "venta.cliente.tipo.clave"
+		group "producto"
+		measure "neto" = "sum(neto)"
+	}
+
+	report "r18.tipo_cliente" of element "r18.partida" title "Tipo y cliente (subtotales)"
+	{
+		group "venta.cliente.tipo"
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+	}
+
+	report "r18.cliente_avg" of element "r18.partida" title "Por cliente con avg y count(distinct)"
+	{
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "prom" = "avg(precio)"
+		measure "docs" = "count(distinct venta)"
+		order "-neto"
+	}
+
+	report "r18.having" of element "r18.partida" title "Clientes con más de una partida"
+	{
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+		having "partidas > 1"
+		order "-neto"
+	}
+
+	report "r18.having_dos" of element "r18.partida" title "Tipo y cliente con neto mayor a 30"
+	{
+		group "venta.cliente.tipo"
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		having "neto > 30"
+	}
+
+	report "r18.limit3" of element "r18.partida" title "Los 3 con más neto"
+	{
+		group "venta.cliente"
+		measure "neto" = "sum(neto)"
+		order "-neto"
+		limit 3
+	}
+
+	report "r18.sin_grupo" of element "r18.partida" title "Solo totales"
+	{
+		measure "neto" = "sum(neto)"
+		measure "partidas" = "count()"
+	}
+
+	report "r18.plano" from sql "SELECT v.folio, d.producto, d.cantidad * d.precio AS importe, d.cantidad FROM r18_venta v INNER JOIN r18_dventa d ON d.iventa = v.sys_pk WHERE v.estado = 3 ORDER BY v.folio, d.producto"
+	{
+		note "Partidas tal cual (sin measure)"
+	}
+
+	report "r18.plano_cte" from sql "WITH x AS (SELECT v.folio, d.producto, d.cantidad * d.precio AS importe FROM r18_venta v INNER JOIN r18_dventa d ON d.iventa = v.sys_pk WHERE v.estado = 3) SELECT folio, producto, importe FROM x ORDER BY folio, producto"
+	{
+		note "Con WITH y ORDER BY"
+	}
+
+	report "r18.sql_grupo" from sql "SELECT c.codigo, d.producto, d.cantidad * d.precio AS importe FROM r18_venta v INNER JOIN r18_dventa d ON d.iventa = v.sys_pk INNER JOIN r18_cliente c ON c.sys_pk = v.icliente WHERE v.estado = 3"
+	{
+		group "codigo"
+		measure "importe" = "sum(importe)"
+		measure "partidas" = "count()"
+		order "-importe"
+	}
+
+	dashboard "r18.tablero" title "Tablero"
+	{
+		period default "year"
+		kpi "Neto" = "total(r18.por_cliente.neto)"
+		kpi "Clientes" = "count(r18.por_cliente)"
+		kpi "Mayor" = "max(r18.por_cliente.neto)"
+		table "r18.por_cliente"
+		table "r18.plano"
+	}
+}

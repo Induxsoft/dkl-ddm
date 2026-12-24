@@ -1,0 +1,142 @@
+motor: POSTGRE_SQL
+== datos
+== 1. solo las uniones que usa el informe
+OK     por producto: une la venta (where del elemento) y no cliente ni tipo
+OK     por producto: neto 667.5 (667.5000)
+OK     por cliente: une venta y cliente, no tipo
+OK     por tipo: une venta, cliente y tipo (el tipo cuelga del cliente)
+OK     por tipo: 3 renglones (MAY, MEN y sin tipo)
+OK     filtro por tipo: une tipo por el parámetro
+OK     filtro por tipo MEN: neto 382.5 (382.5000)
+OK     list del elemento sin cambios: 10 partidas aplicadas
+== 2. corte pedido (cfg.report_limit)
+OK     r18.por_cliente limit 2: sin corte no trae truncated ni rows_total
+OK     r18.por_cliente limit 2: totales iguales (neto=667.5;partidas=10; / neto=667.5;partidas=10;)
+OK     r18.por_cliente limit 2: count de todo (10)
+OK     r18.por_cliente limit 2: rows_total 6 = 6
+OK     r18.por_cliente limit 2: truncated 1
+OK     r18.por_cliente limit 2: renglones: los primeros 2 de 6
+OK     r18.por_cliente limit 2: subtotales iguales a los de sin corte
+OK     r18.por_cliente limit 1: sin corte no trae truncated ni rows_total
+OK     r18.por_cliente limit 1: totales iguales (neto=667.5;partidas=10; / neto=667.5;partidas=10;)
+OK     r18.por_cliente limit 1: count de todo (10)
+OK     r18.por_cliente limit 1: rows_total 6 = 6
+OK     r18.por_cliente limit 1: truncated 1
+OK     r18.por_cliente limit 1: renglones: los primeros 1 de 6
+OK     r18.por_cliente limit 1: subtotales iguales a los de sin corte
+OK     r18.por_cliente limit 6: sin corte no trae truncated ni rows_total
+OK     r18.por_cliente limit 6: totales iguales (neto=667.5;partidas=10; / neto=667.5;partidas=10;)
+OK     r18.por_cliente limit 6: count de todo (10)
+OK     r18.por_cliente limit 6: rows_total 6 = 6
+OK     r18.por_cliente limit 6: truncated 0
+OK     r18.por_cliente limit 6: renglones: los primeros 6 de 6
+OK     r18.por_cliente limit 6: subtotales iguales a los de sin corte
+OK     r18.por_cliente limit 100: sin corte no trae truncated ni rows_total
+OK     r18.por_cliente limit 100: totales iguales (neto=667.5;partidas=10; / neto=667.5;partidas=10;)
+OK     r18.por_cliente limit 100: count de todo (10)
+OK     r18.por_cliente limit 100: rows_total 6 = 6
+OK     r18.por_cliente limit 100: truncated 0
+OK     r18.por_cliente limit 100: renglones: los primeros 6 de 6
+OK     r18.por_cliente limit 100: subtotales iguales a los de sin corte
+OK     r18.por_producto limit 3: sin corte no trae truncated ni rows_total
+OK     r18.por_producto limit 3: totales iguales (neto=667.5;mx=10;mn=5; / neto=667.5;mx=10;mn=5;)
+OK     r18.por_producto limit 3: count de todo (10)
+OK     r18.por_producto limit 3: rows_total 5 = 5
+OK     r18.por_producto limit 3: truncated 1
+OK     r18.por_producto limit 3: renglones: los primeros 3 de 5
+OK     r18.por_producto limit 3: subtotales iguales a los de sin corte
+OK     r18.tipo_cliente limit 3: sin corte no trae truncated ni rows_total
+OK     r18.tipo_cliente limit 3: totales iguales (neto=667.5;partidas=10; / neto=667.5;partidas=10;)
+OK     r18.tipo_cliente limit 3: count de todo (10)
+OK     r18.tipo_cliente limit 3: rows_total 6 = 6
+OK     r18.tipo_cliente limit 3: truncated 1
+OK     r18.tipo_cliente limit 3: renglones: los primeros 3 de 6
+OK     r18.tipo_cliente limit 3: subtotales iguales a los de sin corte
+OK     r18.tipo_cliente limit 1: sin corte no trae truncated ni rows_total
+OK     r18.tipo_cliente limit 1: totales iguales (neto=667.5;partidas=10; / neto=667.5;partidas=10;)
+OK     r18.tipo_cliente limit 1: count de todo (10)
+OK     r18.tipo_cliente limit 1: rows_total 6 = 6
+OK     r18.tipo_cliente limit 1: truncated 1
+OK     r18.tipo_cliente limit 1: renglones: los primeros 1 de 6
+OK     r18.tipo_cliente limit 1: subtotales iguales a los de sin corte
+OK     r18.cliente_avg limit 2: sin corte no trae truncated ni rows_total
+OK     r18.cliente_avg limit 2: totales iguales (neto=667.5;prom=29.25;docs=7; / neto=667.5;prom=29.25;docs=7;)
+OK     r18.cliente_avg limit 2: count de todo (10)
+OK     r18.cliente_avg limit 2: rows_total 6 = 6
+OK     r18.cliente_avg limit 2: truncated 1
+OK     r18.cliente_avg limit 2: renglones: los primeros 2 de 6
+OK     r18.cliente_avg limit 2: subtotales iguales a los de sin corte
+OK     r18.having limit 1: sin corte no trae truncated ni rows_total
+OK     r18.having limit 1: totales iguales (neto=517.5;partidas=7; / neto=517.5;partidas=7;)
+OK     r18.having limit 1: count de todo (7)
+OK     r18.having limit 1: rows_total 3 = 3
+OK     r18.having limit 1: truncated 1
+OK     r18.having limit 1: renglones: los primeros 1 de 3
+OK     r18.having limit 1: subtotales iguales a los de sin corte
+OK     r18.having_dos limit 2: sin corte no trae truncated ni rows_total
+OK     r18.having_dos limit 2: totales iguales (neto=647.5; / neto=647.5;)
+OK     r18.having_dos limit 2: count de todo (9)
+OK     r18.having_dos limit 2: rows_total 5 = 5
+OK     r18.having_dos limit 2: truncated 1
+OK     r18.having_dos limit 2: renglones: los primeros 2 de 5
+OK     r18.having_dos limit 2: subtotales iguales a los de sin corte
+OK     r18.limit3 limit 2: sin corte no trae truncated ni rows_total
+OK     r18.limit3 limit 2: totales iguales (neto=667.5; / neto=667.5;)
+OK     r18.limit3 limit 2: count de todo (10)
+OK     r18.limit3 limit 2: rows_total 3 = 3
+OK     r18.limit3 limit 2: truncated 1
+OK     r18.limit3 limit 2: renglones: los primeros 2 de 3
+OK     r18.limit3 limit 2: subtotales iguales a los de sin corte
+OK     r18.limit3 limit 5: sin corte no trae truncated ni rows_total
+OK     r18.limit3 limit 5: totales iguales (neto=667.5; / neto=667.5;)
+OK     r18.limit3 limit 5: count de todo (10)
+OK     r18.limit3 limit 5: rows_total 3 = 3
+OK     r18.limit3 limit 5: truncated 0
+OK     r18.limit3 limit 5: renglones: los primeros 3 de 3
+OK     r18.limit3 limit 5: subtotales iguales a los de sin corte
+OK     r18.plano limit 4: sin corte no trae truncated ni rows_total
+OK     r18.plano limit 4: totales iguales (folio=42;importe=667.5;cantidad=26; / folio=42;importe=667.5;cantidad=26;)
+OK     r18.plano limit 4: count de todo (10)
+OK     r18.plano limit 4: rows_total 10 = 10
+OK     r18.plano limit 4: truncated 1
+OK     r18.plano limit 4: renglones: los primeros 4 de 10
+OK     r18.plano limit 4: subtotales iguales a los de sin corte
+OK     r18.plano limit 50: sin corte no trae truncated ni rows_total
+OK     r18.plano limit 50: totales iguales (folio=42;importe=667.5;cantidad=26; / folio=42;importe=667.5;cantidad=26;)
+OK     r18.plano limit 50: count de todo (10)
+OK     r18.plano limit 50: rows_total 10 = 10
+OK     r18.plano limit 50: truncated 0
+OK     r18.plano limit 50: renglones: los primeros 10 de 10
+OK     r18.plano limit 50: subtotales iguales a los de sin corte
+OK     r18.plano_cte limit 3: sin corte no trae truncated ni rows_total
+OK     r18.plano_cte limit 3: totales iguales (folio=42;importe=667.5; / folio=42;importe=667.5;)
+OK     r18.plano_cte limit 3: count de todo (10)
+OK     r18.plano_cte limit 3: rows_total 10 = 10
+OK     r18.plano_cte limit 3: truncated 1
+OK     r18.plano_cte limit 3: renglones: los primeros 3 de 10
+OK     r18.plano_cte limit 3: subtotales iguales a los de sin corte
+OK     r18.sql_grupo limit 2: sin corte no trae truncated ni rows_total
+OK     r18.sql_grupo limit 2: totales iguales (importe=587.5;partidas=9; / importe=587.5;partidas=9;)
+OK     r18.sql_grupo limit 2: count de todo (9)
+OK     r18.sql_grupo limit 2: rows_total 5 = 5
+OK     r18.sql_grupo limit 2: truncated 1
+OK     r18.sql_grupo limit 2: renglones: los primeros 2 de 5
+OK     r18.sql_grupo limit 2: subtotales iguales a los de sin corte
+OK     por cliente con corte: renglones, cuenta y totales (3 consultas; 3)
+OK     por cliente con corte que no corta: una consulta
+OK     por cliente sin cortar: rows_total 6
+OK     limit 3 del informe con corte 2: rows_total 3 (3)
+OK     sin group: solo totales, rows_total 0 y sin cortar
+OK     from sql plano con corte: importe 667.5, cantidad 26 y count 10 de todo, 4 renglones
+OK     from sql con WITH y corte: importe 667.5 de todo, rows_total 10
+OK     sin corte y más renglones que report_max_rows: 217, como antes
+OK     con corte: no da 217, corta
+OK     con corte, informe agrupado: no da 217
+== 3. tableros
+OK     tablero completo con y sin corte
+OK     tablero: indicadores iguales con corte ([{"id":"k1","title":"Neto","value":667.5000,"format":"number"},{"id":"k2","title":"Clientes","value":6,"format":"number"},{"id":"k3","title":"Mayor","value":322.5000,"format":"number"}])
+OK     tablero: la tabla de clientes trae 2 de 6
+OK     tablero: totales de las tablas iguales
+OK     tablero sin corte: sin truncated
+Pasan: 135  Fallan: 0
+

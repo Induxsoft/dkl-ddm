@@ -161,6 +161,29 @@ Se sustituye por su expresión en el SQL: «venta neta» se define una vez y la 
 
 **Para revisar el SQL**: `cfg.report_trace` (una lista) recibe `{sql, params}` de cada consulta de un informe.
 
+### 3.9 Lo nuevo de 1.8: solo las uniones que se usan y corte pedido (`report_limit`)
+
+**Solo las uniones que usa el informe.** En `report of element` el motor ya no une todas las referencias y partes declaradas en el elemento: une las que nombra la consulta (columnas de `group` y `measure`, `where` del informe y del elemento, parámetros recibidos, `having`, orden y el alcance del elemento: `own`, `where`) y aquellas de las que cuelgan. Solo se quita una unión a la **llave de su entidad** (`LEFT JOIN` que trae un renglón a lo más), así que los renglones, los grupos y los totales no cambian. Una referencia a otra columna única se sigue uniendo siempre. `list` y la lectura de documentos no cambian.
+
+**Corte pedido: `cfg.report_limit`.** Quien llama al motor puede pedir cuántos renglones quiere (`cfg.report_limit = n`; 0 o sin poner, sin corte). El servicio de DDM de `dbext` lo usa con `limit` (200 por omisión, 2000 a lo más).
+- El corte es de los **renglones del último nivel** y va **en el SQL**, en el orden del informe (`order`, o el de los grupos): se piden `n + 1` para saber si sobran. Si el informe declara `limit` y es menor o igual que `n`, manda el del informe.
+- **`totals` y `count` son siempre de todo**: si se cortó, salen de su propia consulta (la de totales, como con `limit`); si no se cortó, como siempre. Los subtotales de los niveles de arriba que aparecen son los de todo el grupo, aunque el grupo quede cortado.
+- La respuesta trae además **`truncated`** (verdadero si faltaron renglones) y **`rows_total`** (cuántos renglones tendría completo, contados con `SELECT COUNT(*)` de la consulta de renglones sin orden ni límite; si el informe declara `limit`, a lo más ese). Sin `report_limit` la respuesta es la de siempre, sin esos campos.
+- `report_max_rows` (217) no aplica cuando hay corte: el informe contesta siempre. Sin corte, 217 como antes.
+- Con `having` y más de un `group` (los totales solo se pueden sumar de los grupos) se traen todos los grupos y se corta al armar la respuesta.
+- `report … from sql` sin `measure`: se cortan los renglones de la consulta (`n + 1`); si sobran, los totales (suma de cada columna numérica) y `count` salen de `SELECT SUM(…), COUNT(*)` sobre la consulta. Con `measure`, como un informe declarativo.
+- Tableros: `elem.api.__dash_full` (y `run: 1` de `dbext`) corta cada tabla y gráfica; los **indicadores** (`elem.kpi`) se calculan siempre con todos los renglones.
+- Con columnas de punto flotante (`double`), un total con corte (suma de SQL) puede diferir en los últimos decimales del mismo total sin corte (suma de los grupos, §3.8), como entre 1.6 y 1.7.
+- La caché de resultados distingue el corte pedido.
+
+```json
+"data": { "report": "cxc.documentos_al_corte", "rows": [ … 200 renglones … ],
+          "totals": { "saldo": 592629.61, "saldo_mn": 592629.61 }, "count": 29561,
+          "truncated": true, "rows_total": 29561, … }
+```
+
+**Armado de los renglones.** Los ciclos que arman los renglones de salida, la suma de los grupos (§3.8) y los renglones de `from sql` ya no llaman a funciones por celda (nombres de columna precalculados). Con 49,568 grupos, de 11.4 s a 7.7 s; con 60,001 renglones `from sql`, de 10.5 s a 7.6 s, con el mismo JSON. Lo que queda (unos 80 µs por renglón) es el costo del intérprete de crear cada renglón y su llave.
+
 ## 4. `dashboard`
 
 ```
@@ -374,7 +397,7 @@ tablero_miembro = "period" "default" cadena NL
 
 Parámetros: un `range` acepta `{"from", "to"}`, una palabra de periodo (`today`, `week`, `month`, `year`, `last N days`) o `"aaaa-mm-dd,aaaa-mm-dd"`; un `date`, `aaaa-mm-dd` o `today`. En el tablero, `period` con las mismas formas. Fecha de hoy: la del servidor de base de datos.
 
-Configuración (`cfg`): `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). `report_trace` (1.7): una lista que recibe `{sql, params}` de cada consulta. La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
+Configuración (`cfg`): `report_limit` (1.8; renglones que se piden, sin corte por omisión; §3.9), `report_max_rows` (10000), `report_timeout` en segundos (30; tiempo máximo de la sentencia en MySQL, PostgreSQL y Firebird, y revisión del tiempo transcurrido en todos) y `report_cache` en segundos (60; 0 la apaga). `report_trace` (1.7): una lista que recibe `{sql, params}` de cada consulta. La caché es del proceso (`Devkron.Ext.Threads`) y, si no está, solo de la ejecución.
 
 ### 9.4 Errores nuevos
 

@@ -1,0 +1,260 @@
+#include "dkli.dkh"
+#!
+program "pruebas de dkl-ddm 1.8 (report)"
+{
+	// Lo nuevo de 1.8 en report: solo las uniones que usa el informe y el corte pedido (cfg.report_limit) con los
+	// totales y la cuenta de todo. Uso: dkl pruebas18.dkl db=<conexión> model=v18.ddm [engine=<motor>]
+	#include "functions.dkh"
+	#include "serialize.dkh"
+	#include "dbr.dkh"
+	#include "../../src/element.loader.dkh"
+	#include "../../src/element.expr.dkh"
+	#include "../../src/element.query.dkh"
+	#include "../../src/element.engine.dkh"
+	#include "../../src/element.sample.dkh"
+	#include "../../src/element.xml.dkh"
+	#include "../../src/element.api.dkh"
+
+	@pasan = 0
+	@fallas = 0
+
+	verifica::cond, nombre
+	{
+		if cond
+		{
+			@pasan = @pasan + 1
+			do print("OK     " + nombre)
+		}
+		else
+		{
+			@fallas = @fallas + 1
+			do print("FALLA  " + nombre)
+		}
+		return cond
+	}
+
+	run::&cfg, el, op, p, i
+	{
+		ref res = elem.run(cfg, el, op, from.json(p), from.json(i))
+		if not(@@(res, "#ok")) { do print("        " + el + " " + op + ": " + to.json(res)) }
+		return res
+	}
+
+	// informe con un corte (0 = sin corte)
+	rep::&cfg, nombre, p, lim
+	{
+		if field.exist(cfg, "report_limit") { do field.remove(cfg, "report_limit") }
+		if lim > 0 { cfg<"report_limit">: lim }
+		ref res = elem.report(cfg, nombre, from.json(p))
+		if field.exist(cfg, "report_limit") { do field.remove(cfg, "report_limit") }
+		if not(@@(res, "#ok")) { do print("        " + nombre + ": " + to.json(res)) }
+		return @@(res, "&data")
+	}
+
+	n2::v
+	{
+		return round(v * 100, 0) / 100
+	}
+
+	// renglones del último nivel (sin subtotales), cada uno en JSON
+	ultimos::&d
+	{
+		ref out = list.create()
+		ref rl = @@(d, "&rows")
+		ng = list.count(@@(d, "&groups"))
+		for i = 0; i < list.count(rl)
+		{
+			ref r = list.obj(rl, i)
+			sub = 0
+			if field.exist(r, "subtotal") { sub = 1 }
+			if @@(r, "#level") == ng && sub == 0 { do list.addstr(out, to.json(r)) }
+		}
+		return out
+	}
+
+	subtotales::&d
+	{
+		s = ""
+		ref rl = @@(d, "&rows")
+		for i = 0; i < list.count(rl)
+		{
+			ref r = list.obj(rl, i)
+			if field.exist(r, "subtotal") { s = s + to.json(r) + "\n" }
+		}
+		return s
+	}
+
+	// totales con 2 decimales (los motores dan decimal o double)
+	tot::&d
+	{
+		s = ""
+		ref t = @@(d, "&totals")
+		ref ks = list.create_from_fields(t)
+		for i = 0; i < list.count(ks)
+		{
+			k = list.str(ks, i)
+			if field.typeof(t, k) == 2 { s = s + k + "=" + str(n2(@@(t, "#" + k))) + ";" }
+			else { s = s + k + "=" + @@(t, "$" + k) + ";" }
+		}
+		return s
+	}
+
+	// el informe con corte lim contra el mismo sin corte: totales, count, rows_total, truncated y los primeros lim
+	compara::&cfg, nombre, p, lim
+	{
+		ref b = rep(cfg, nombre, p, 0)
+		ref x = rep(cfg, nombre, p, lim)
+		ref fb = ultimos(b)
+		ref fx = ultimos(x)
+		nb = list.count(fb)
+		q = nombre + " limit " + str(lim) + ": "
+		do verifica(not(field.exist(b, "truncated")) && not(field.exist(b, "rows_total")), q + "sin corte no trae truncated ni rows_total")
+		do verifica(tot(x) == tot(b), q + "totales iguales (" + tot(x) + " / " + tot(b) + ")")
+		do verifica(@@(x, "#count") == @@(b, "#count"), q + "count de todo (" + str(@@(x, "#count")) + ")")
+		do verifica(@@(x, "#rows_total") == nb, q + "rows_total " + str(@@(x, "#rows_total")) + " = " + str(nb))
+		esp = 0
+		if nb > lim { esp = 1 }
+		tr = 0
+		if @@(x, "#truncated") { tr = 1 }
+		do verifica(tr == esp, q + "truncated " + str(tr))
+		ok = list.count(fx) == nb
+		if esp == 1 { ok = list.count(fx) == lim }
+		for i = 0; i < list.count(fx)
+		{
+			if list.str(fx, i) != list.str(fb, i) { ok = @false }
+		}
+		do verifica(ok, q + "renglones: los primeros " + str(list.count(fx)) + " de " + str(nb))
+		ss = subtotales(x)
+		sb = subtotales(b)
+		ok2 = @true
+		ref sl = split(ss, "\n")
+		for i = 0; i < list.count(sl)
+		{
+			if trim(list.str(sl, i)) != "" && not(contains(sb, list.str(sl, i))) { ok2 = @false }
+		}
+		do verifica(ok2, q + "subtotales iguales a los de sin corte")
+		return 1
+	}
+
+	sqls::&traza
+	{
+		s = ""
+		for i = 0; i < list.count(traza)
+		{
+			s = s + @@(list.obj(traza, i), "$sql") + "\n"
+		}
+		return s
+	}
+
+	ref args = commandline("=")
+	ref cfg = elem.config(@@(args, "$db"), @@(args, "$model"), "")
+	if @@(args, "$engine") != "" { cfg<"engine">: @@(args, "$engine") }
+	cfg<"report_cache">: 0
+	ref traza = list.create()
+	cfg<"report_trace*">: traza
+	eng = @@(cfg, "$engine")
+	do print("motor: " + eng)
+
+	do print("== datos")
+	do run(cfg, "r18.tipo", "create", "{}", "{\"clave\":\"MAY\",\"nombre\":\"Mayoreo\"}")
+	do run(cfg, "r18.tipo", "create", "{}", "{\"clave\":\"MEN\",\"nombre\":\"Menudeo\"}")
+	do run(cfg, "r18.cliente", "create", "{}", "{\"codigo\":\"C1\",\"nombre\":\"Uno\",\"tipo\":{\"clave\":\"MAY\"}}")
+	do run(cfg, "r18.cliente", "create", "{}", "{\"codigo\":\"C2\",\"nombre\":\"Dos\",\"tipo\":{\"clave\":\"MAY\"}}")
+	do run(cfg, "r18.cliente", "create", "{}", "{\"codigo\":\"C3\",\"nombre\":\"Tres\",\"tipo\":{\"clave\":\"MEN\"}}")
+	do run(cfg, "r18.cliente", "create", "{}", "{\"codigo\":\"C4\",\"nombre\":\"Cuatro\",\"tipo\":{\"clave\":\"MEN\"}}")
+	do run(cfg, "r18.cliente", "create", "{}", "{\"codigo\":\"C5\",\"nombre\":\"Cinco\",\"tipo\":null}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":1,\"fecha\":\"2026-03-01\",\"estado\":3,\"cliente\":{\"codigo\":\"C1\"},\"partidas\":[{\"producto\":\"A\",\"cantidad\":2,\"precio\":50},{\"producto\":\"B\",\"cantidad\":1,\"precio\":30}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":2,\"fecha\":\"2026-03-02\",\"estado\":3,\"cliente\":{\"codigo\":\"C2\"},\"partidas\":[{\"producto\":\"A\",\"cantidad\":1,\"precio\":50}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":3,\"fecha\":\"2026-03-03\",\"estado\":3,\"cliente\":{\"codigo\":\"C3\"},\"partidas\":[{\"producto\":\"B\",\"cantidad\":10,\"precio\":30},{\"producto\":\"C\",\"cantidad\":3,\"precio\":7.5}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":4,\"fecha\":\"2026-03-04\",\"estado\":1,\"cliente\":{\"codigo\":\"C2\"},\"partidas\":[{\"producto\":\"A\",\"cantidad\":1,\"precio\":1000}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":5,\"fecha\":\"2026-03-05\",\"estado\":3,\"cliente\":null,\"partidas\":[{\"producto\":\"C\",\"cantidad\":1,\"precio\":80}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":6,\"fecha\":\"2026-04-01\",\"estado\":3,\"cliente\":{\"codigo\":\"C4\"},\"partidas\":[{\"producto\":\"C\",\"cantidad\":1,\"precio\":20},{\"producto\":\"D\",\"cantidad\":4,\"precio\":10}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":7,\"fecha\":\"2026-04-02\",\"estado\":3,\"cliente\":{\"codigo\":\"C5\"},\"partidas\":[{\"producto\":\"D\",\"cantidad\":2,\"precio\":10}]}")
+	do run(cfg, "r18.venta", "create", "{}", "{\"folio\":8,\"fecha\":\"2026-04-03\",\"estado\":3,\"cliente\":{\"codigo\":\"C1\"},\"partidas\":[{\"producto\":\"E\",\"cantidad\":1,\"precio\":5}]}")
+
+	do print("== 1. solo las uniones que usa el informe")
+	tr_tipo = elem.q.ident(eng, "r18_tipo")
+	tr_cli = elem.q.ident(eng, "r18_cliente")
+	tr_ven = elem.q.ident(eng, "r18_venta")
+	do list.clear(traza)
+	ref d = rep(cfg, "r18.por_producto", "{}", 0)
+	sq = sqls(traza)
+	do verifica(contains(sq, tr_ven) && not(contains(sq, tr_cli)) && not(contains(sq, tr_tipo)), "por producto: une la venta (where del elemento) y no cliente ni tipo")
+	do verifica(n2(@@(d, "#totals/neto")) == 667.5, "por producto: neto 667.5 (" + str(@@(d, "#totals/neto")) + ")")
+	do list.clear(traza)
+	ref d = rep(cfg, "r18.por_cliente", "{}", 0)
+	sq = sqls(traza)
+	do verifica(contains(sq, tr_cli) && not(contains(sq, tr_tipo)), "por cliente: une venta y cliente, no tipo")
+	do list.clear(traza)
+	ref d = rep(cfg, "r18.por_tipo", "{}", 0)
+	sq = sqls(traza)
+	do verifica(contains(sq, tr_cli) && contains(sq, tr_tipo), "por tipo: une venta, cliente y tipo (el tipo cuelga del cliente)")
+	do verifica(list.count(@@(d, "&rows")) == 3, "por tipo: 3 renglones (MAY, MEN y sin tipo)")
+	do list.clear(traza)
+	ref d = rep(cfg, "r18.filtro_tipo", "{\"tipo\":\"MEN\"}", 0)
+	sq = sqls(traza)
+	do verifica(contains(sq, tr_tipo), "filtro por tipo: une tipo por el parámetro")
+	do verifica(n2(@@(d, "#totals/neto")) == 382.5, "filtro por tipo MEN: neto 382.5 (" + str(@@(d, "#totals/neto")) + ")")
+	do list.clear(traza)
+	ref lr = run(cfg, "r18.partida", "list", "{\"size\":100}", "{}")
+	do verifica(@@(lr, "#data/total") == 10, "list del elemento sin cambios: 10 partidas aplicadas")
+
+	do print("== 2. corte pedido (cfg.report_limit)")
+	do compara(cfg, "r18.por_cliente", "{}", 2)
+	do compara(cfg, "r18.por_cliente", "{}", 1)
+	do compara(cfg, "r18.por_cliente", "{}", 6)
+	do compara(cfg, "r18.por_cliente", "{}", 100)
+	do compara(cfg, "r18.por_producto", "{}", 3)
+	do compara(cfg, "r18.tipo_cliente", "{}", 3)
+	do compara(cfg, "r18.tipo_cliente", "{}", 1)
+	do compara(cfg, "r18.cliente_avg", "{}", 2)
+	do compara(cfg, "r18.having", "{}", 1)
+	do compara(cfg, "r18.having_dos", "{}", 2)
+	do compara(cfg, "r18.limit3", "{}", 2)
+	do compara(cfg, "r18.limit3", "{}", 5)
+	do compara(cfg, "r18.plano", "{}", 4)
+	do compara(cfg, "r18.plano", "{}", 50)
+	do compara(cfg, "r18.plano_cte", "{}", 3)
+	do compara(cfg, "r18.sql_grupo", "{}", 2)
+	do list.clear(traza)
+	ref x = rep(cfg, "r18.por_cliente", "{}", 2)
+	do verifica(list.count(traza) == 3, "por cliente con corte: renglones, cuenta y totales (3 consultas; " + str(list.count(traza)) + ")")
+	do list.clear(traza)
+	ref x = rep(cfg, "r18.por_cliente", "{}", 100)
+	do verifica(list.count(traza) == 1, "por cliente con corte que no corta: una consulta")
+	do verifica(@@(x, "#rows_total") == 6, "por cliente sin cortar: rows_total 6")
+	ref x = rep(cfg, "r18.limit3", "{}", 2)
+	do verifica(@@(x, "#rows_total") == 3, "limit 3 del informe con corte 2: rows_total 3 (" + str(@@(x, "#rows_total")) + ")")
+	ref x = rep(cfg, "r18.sin_grupo", "{}", 2)
+	do verifica(n2(@@(x, "#totals/neto")) == 667.5 && @@(x, "#rows_total") == 0 && not(@@(x, "#truncated")), "sin group: solo totales, rows_total 0 y sin cortar")
+	ref x = rep(cfg, "r18.plano", "{}", 4)
+	do verifica(n2(@@(x, "#totals/importe")) == 667.5 && n2(@@(x, "#totals/cantidad")) == 26.0 && @@(x, "#count") == 10 && list.count(@@(x, "&rows")) == 4, "from sql plano con corte: importe 667.5, cantidad 26 y count 10 de todo, 4 renglones")
+	ref x = rep(cfg, "r18.plano_cte", "{}", 3)
+	do verifica(n2(@@(x, "#totals/importe")) == 667.5 && @@(x, "#rows_total") == 10, "from sql con WITH y corte: importe 667.5 de todo, rows_total 10")
+	// sin corte, igual que antes: el tope de renglones sigue dando 217
+	cfg<"report_max_rows">: 3
+	ref rr = elem.report(cfg, "r18.plano", from.json("{}"))
+	do verifica(@@(rr, "#error/code") == 217, "sin corte y más renglones que report_max_rows: 217, como antes")
+	cfg<"report_limit">: 2
+	ref rr = elem.report(cfg, "r18.plano", from.json("{}"))
+	do verifica(@@(rr, "#ok") == 1 && @@(rr, "#data/truncated"), "con corte: no da 217, corta")
+	ref rr = elem.report(cfg, "r18.por_cliente", from.json("{}"))
+	do verifica(@@(rr, "#ok") == 1 && @@(rr, "#data/rows_total") == 6, "con corte, informe agrupado: no da 217")
+	do field.remove(cfg, "report_limit")
+	do field.remove(cfg, "report_max_rows")
+
+	do print("== 3. tableros")
+	ref b = elem.api.__dash_full(cfg, "r18.tablero", from.json("{}"))
+	cfg<"report_limit">: 2
+	ref x = elem.api.__dash_full(cfg, "r18.tablero", from.json("{}"))
+	do field.remove(cfg, "report_limit")
+	do verifica(@@(b, "#ok") == 1 && @@(x, "#ok") == 1, "tablero completo con y sin corte")
+	do verifica(to.json(@@(x, "&data/values")) == to.json(@@(b, "&data/values")), "tablero: indicadores iguales con corte (" + to.json(@@(x, "&data/values")) + ")")
+	ref xr = @@(x, "&data/results")
+	ref br = @@(b, "&data/results")
+	do verifica(list.count(@@(list.obj(xr, 0), "&rows")) == 2 && @@(list.obj(xr, 0), "#truncated") && @@(list.obj(xr, 0), "#rows_total") == 6, "tablero: la tabla de clientes trae 2 de 6")
+	do verifica(tot(list.obj(xr, 0)) == tot(list.obj(br, 0)) && tot(list.obj(xr, 1)) == tot(list.obj(br, 1)), "tablero: totales de las tablas iguales")
+	do verifica(not(field.exist(list.obj(br, 0), "truncated")), "tablero sin corte: sin truncated")
+
+	do print("Pasan: " + str(@pasan) + "  Fallan: " + str(@fallas))
+}
